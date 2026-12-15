@@ -1,0 +1,31 @@
+<title>局部与整图对比</title>
+<header><h1>画质复核</h1><nav><button id="patch">局部</button><button id="full">整图</button>
+<label><input type="checkbox" id="show"> 标记样区</label></nav></header>
+<section><img alt="旧版"><img alt="新版"><i></i><b hidden></b><input aria-label="旧版显示比例" type="range" value="50"></section>
+<footer><nav><button data-n="100">左 · 旧版</button><button data-n="50">对比</button><button data-n="0">右 · 新版</button></nav></footer>
+<output></output><p>亮峰统计仅适用于对齐的平坦区域。亮度、纹理和压缩都会影响计数。请同时观察暗部、细线和全图。</p>
+<script>
+const d = /*DATA*/;
+const el = s => document.querySelector(s);
+const area = el('section'), range = el('section input');
+function display(full) {
+  const w = full ? d.width : d.w, h = full ? d.height : d.h;
+  area.style.aspectRatio = w+'/'+h;
+  area.style.width = Math.min(w,1100)+'px';
+  area.querySelectorAll('img').forEach((a,i) => a.src = i+(full?'.jpg':'.png'));
+  Object.assign(el('b').style, {
+    left:100*(d.x-(full?0:d.left))/w+'%',top:100*(d.y-(full?0:d.top))/h+'%',
+    width:10000/w+'%',height:10000/h+'%'
+  });
+  el('#patch').classList.toggle('active',!full);
+  el('#full').classList.toggle('active',full);
+}
+el('#patch').onclick = () => display(false);
+el('#full').onclick = () => display(true);
+el('#show').onchange = () => el('b').hidden = !el('#show').checked;
+range.oninput = () => area.style.setProperty('--split',range.value+'%');
+document.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { range.value=b.dataset.n; range.oninput(); });
+el('output').textContent = '100 × 100 px　'+['平均亮度','亮峰 ≥ 5','强峰 ≥ 12'].map((s,i) =>
+  s+' '+d.stats.map(row => row[['mean','bright','strong'][i]]).join(' → ')).join('　');
+display(false);
+</script>

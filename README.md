@@ -1,0 +1,86 @@
+# RAW Retouch Workflow
+
+用 Lightroom Classic 和 Photoshop 处理背光、阴天和长焦照片。保留原片，让暗部颗粒不那么显眼，同时检查细线有没有变软。附本地选片页、可复用的修图脚本、画质对比页和 AI Agent 接口。
+
+```text
+相机预览 → 本地选片页 → 人工勾选 → 选单 JSON
+                                     ↓
+RAW → Lightroom 虚拟副本 → 快照 → 降噪、影调与主体蒙版
+                                     ├─ 满意 → 导出 JPEG
+                                     └─ 16 位 TIFF → 本地降噪 → Photoshop 分层
+                                                                   ↓
+                                          旧版 vs 新版 → 画质复核 → 交付
+```
+
+| 需要做什么 | 入口 |
+| --- | --- |
+| 不用照片先跑通流程 | [合成样图](#快速体验) |
+| 让本地 Agent 协作 | [Codex、Antigravity 和 MCP](docs/agents.md) |
+| 从 RAW 开始精修 | [操作手册](docs/editing.md) · [参数示例](agent/recipe.json) |
+| 检查颗粒、亮度和涂抹 | [局部复核](#局部复核) |
+
+## 快速体验
+
+使用 Node.js 22.12 或更新版本和 npm。在项目根目录运行以下命令。Windows PowerShell 若拦截 npm.ps1，可使用 npm.cmd。
+
+```sh
+npm ci
+npm test
+npm run demo
+```
+
+最后一条命令在 `work/demo-随机串/` 生成合成测试图和以下内容。没有 Adobe 软件或 GPU 也能运行。
+
+- `sheet/index.html` 用浏览器选片，导出包含待定、要修、跳过状态的 JSON。
+- `job/` 包含 16 位源图副本、平滑图层和透明边缘蒙版。
+- `compare/index.html` 可拖动分界线，切换整图、局部与检测框。演示对比的是中间图层，尚未经过 Photoshop。
+- `compare/report.json` 留存样区位置和两组统计。
+
+## 处理自己的照片
+
+CLI 的每个输出目录必须是新路径。命令示例基于 Windows PowerShell，输入路径请换成本机已有的文件。不同阶段可以单独使用。
+
+### 1. 选片
+
+```powershell
+node cli.js cull "E:/Session/previews" work/sheet-01
+```
+
+使用与 RAW 同主名的 JPEG 或 PNG 预览，单目录、非递归。打开输出的 index.html，完成选择后点“导出选单”。选单下载到浏览器设置的目录，刷新前请保存。缩略图适合构图初筛，焦点和抖动请回到原尺寸确认。
+
+### 2. Lightroom 显影
+
+在 Lightroom Classic 中按选单核对源文件，先建虚拟副本并保存快照。用 [手册](docs/editing.md) 控制暗部亮度和锐化。需要分层处理时导出单层 **16 位 RGB TIFF，嵌入 sRGB，方向已旋正**。保留同裁剪的旧版供比较。Node 脚本不直接解码 NEF。
+
+### 3. 准备图层与精修
+
+按需任选一种准备方式。标准路径只做轻度平滑。可选路径需要自行安装 waifu2x-ncnn-vulkan，将 models-upconv_7_photo 放在可执行文件同级，并确保本机 Vulkan 可用。
+
+```powershell
+node cli.js prepare work/export/frame.tif work/frame-01
+# 或启用本机照片模型
+node cli.js prepare work/export/frame.tif work/frame-ai C:/Tools/waifu2x/waifu2x-ncnn-vulkan.exe
+```
+
+在安装了支持 COM 和 JSX 的 Photoshop 的 Windows 桌面，使用上一步的任务目录。
+
+```powershell
+.\photoshop\finish.ps1 -Job work/frame-01 -Mix 58 -Edges 29
+```
+
+生成 `natural.psd` 与 `natural.jpg`。可选 `-Lift` 用于中间调偏暗的照片。脚本会启动或连接 Photoshop，保留其他已打开的文档，拒绝覆盖同名成片。相同任务需重跑时请用新目录。
+
+### 局部复核
+
+```powershell
+node cli.js compare work/previous/frame.jpg work/frame-01/natural.jpg work/review-01 300 250
+```
+
+打开 `work/review-01/index.html`。最后两个参数为 100×100 像素样区左上角坐标，左上角原点为 0，四周各需额外 3 像素。输入须同尺寸同构图，程序检查尺寸和方向，不自动对齐。另选一块细线密集区域观察是否有光晕。
+
+## 边界
+
+- 相机原片、照片、模型、Adobe 软件和第三方 Lightroom 桥接插件都由使用者在本地提供。
+- `work/` 默认被 Git 忽略。导出可能保留 EXIF、定位和作者信息，公开照片前自行检查。不要把工作目录整体提交。
+- 选片和对比页均可离线打开，移动页面时一并移动同目录的配图。第三方 Agent 的对话与文件权限由其客户端管理。
+- [项目技能](.agents/skills/raw-retouch/SKILL.md) 说明如何串联工具。使用 CLI 不要求安装 Agent。

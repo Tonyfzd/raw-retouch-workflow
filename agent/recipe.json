@@ -1,0 +1,40 @@
+{
+  "name": "overcast-natural",
+  "global": {
+    "Exposure2012": 0.43,
+    "Highlights2012": -26,
+    "Shadows2012": 26,
+    "Whites2012": 20,
+    "Blacks2012": -7,
+    "Contrast2012": 7,
+    "Texture": 3,
+    "Clarity2012": 4,
+    "Dehaze": 5,
+    "Vibrance": 20,
+    "Saturation": 1,
+    "Sharpness": 36,
+    "SharpenRadius": 0.8,
+    "SharpenDetail": 13,
+    "SharpenEdgeMasking": 88,
+    "LuminanceSmoothing": 27,
+    "LuminanceNoiseReductionDetail": 57,
+    "LuminanceNoiseReductionContrast": 4,
+    "ColorNoiseReduction": 25
+  },
+  "subject": {
+    "local_Exposure": 0.61,
+    "local_Shadows": 18,
+    "local_Contrast": 4,
+    "local_Highlights": -13,
+    "local_Clarity": 4,
+    "local_Texture": 3,
+    "local_Dehaze": 3,
+    "local_Sharpness": 0,
+    "local_LuminanceNoise": 7
+  },
+  "photoshop": {
+    "mix": 58,
+    "edges": 29,
+    "lift": true
+  }
+}

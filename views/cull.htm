@@ -1,0 +1,31 @@
+<title>本地选片</title>
+<header><h1>本地选片</h1><nav><output id="count"></output><button id="save">导出选单</button></nav></header>
+<p>点击缩略图查看大图。关闭页面前请导出 JSON，刷新会清空选择。</p><main></main>
+<script>
+const cards = /*DATA*/;
+const states = ['待定','要修','跳过'];
+const selection = cards.map(() => states[0]);
+const count = () => document.querySelector('#count').textContent =
+  selection.filter(x => x === states[1]).length + ' / ' + cards.length + ' 张要修';
+cards.forEach(({stem,thumb},i) => {
+  const box = document.createElement('article');
+  box.innerHTML = '<a target="_blank" rel="noopener"><img loading="lazy"></a><label><span></span><select></select></label>';
+  box.querySelector('a').href = thumb;
+  box.querySelector('img').src = thumb;
+  box.querySelector('img').alt = stem;
+  box.querySelector('span').textContent = stem;
+  const menu = box.querySelector('select');
+  states.forEach(x => menu.add(new Option(x,x)));
+  menu.onchange = () => { selection[i] = menu.value; count(); };
+  document.querySelector('main').append(box);
+});
+count();
+document.querySelector('#save').onclick = () => {
+  const rows = cards.map(({stem},i) => ({stem,status:selection[i]}));
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(rows,null,2)], {type:'application/json'}));
+  link.download = 'selection.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+};
+</script>

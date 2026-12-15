@@ -1,0 +1,8 @@
+[mcp_servers.raw_retouch]
+command = "node"
+args = ["C:/PhotoWorkflow/agent/server.js"]
+
+[mcp_servers.raw_retouch.env]
+RETOUCH_ROOT = "C:/PhotoWorkflow/work/photos"
+# RETOUCH_MODEL = "C:/Tools/waifu2x/waifu2x-ncnn-vulkan.exe"
+# RETOUCH_PHOTOSHOP = "1"

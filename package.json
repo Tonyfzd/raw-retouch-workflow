@@ -1,0 +1,19 @@
+{
+  "name": "raw-retouch-workflow",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local culling, 16-bit finishing and before/after review for Lightroom Classic and Photoshop",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "test": "node --test",
+    "demo": "node scripts/demo.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "sharp": "0.35.5",
+    "zod": "4.6.7"
+  }
+}

@@ -1,0 +1,87 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readFile, writeFile, rm, copyFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { Script } from 'node:vm';
+import sharp from 'sharp';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { peaks } from '../src/review.js';
+import { run } from '../cli.js';
+
+async function temp(t) {
+  const dir = await mkdtemp(join(tmpdir(),'retouch-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  return dir;
+}
+async function fixture(dir) {
+  const file = join(dir,'sample.tif');
+  await sharp({create:{width:300,height:160,channels:3,background:'#617597'}})
+    .toColourspace('rgb16').withIccProfile('srgb').tiff({compression:'lzw'}).toFile(file);
+  return file;
+}
+
+test('peak thresholds and flat-field baseline', () => {
+  const data = Buffer.alloc(106*106,40);
+  data[545] += 5;
+  data[606] += 12;
+  assert.deepEqual(peaks(data),{mean:40,bright:2,strong:1});
+});
+
+test('16-bit round trip, frozen source, output conflicts and depth rejection',async t => {
+  const dir = await temp(t), f = await fixture(dir), out = join(dir,'job');
+  const original = await readFile(f);
+  await run(['prepare',f,out]);
+  for (const name of ['smooth.png','edges.png']) {
+    const m = await sharp(join(out,name)).metadata();
+    assert.deepEqual([m.width,m.height,m.depth],[300,160,'ushort']);
+  }
+  assert.deepEqual(await readFile(f),original);
+  await assert.rejects(run(['prepare',f,out]),/EEXIST/);
+  await assert.rejects(run(['prepare',join(out,'input.png'),join(dir,'bad')]),/TIFF/);
+});
+
+test('contact sheet escapes names, rejects duplicate stems, checks page syntax',async t => {
+  const dir = await temp(t), f = await fixture(dir), folder = join(dir,'in');
+  await mkdir(folder);
+  const file = join(folder,'A & B $&.png');
+  await sharp(f).png().toFile(file);
+  const out = await run(['cull',folder,join(dir,'cull')]);
+  const html = await readFile(join(out,'index.html'),'utf8');
+  assert.ok(html.includes('A & B $&'));
+  new Script(html.split('<script>')[1].split('</script>')[0]);
+  await copyFile(file,join(folder,'A & B $&.jpg'));
+  await assert.rejects(run(['cull',folder,join(dir,'other')]),/重复/);
+});
+
+test('MCP stdio: handshake, local tools, no traversal, no external executable', async t => {
+  const root = await temp(t);
+  await fixture(root);
+  const client = new Client({name:'test',version:'1'});
+  await client.connect(new StdioClientTransport({
+    command:process.execPath,args:[join(import.meta.dirname,'..','agent','server.js')],
+    env:{RETOUCH_ROOT:root,RETOUCH_PHOTOSHOP:'0',RETOUCH_MODEL:''}
+  }));
+  try {
+    const names = (await client.listTools()).tools.map(o=>o.name);
+    assert.equal(names.length,4);
+    await writeFile(join(root,'choice.json'), JSON.stringify([
+      {stem:'test 01',status:'要修'}, {stem:'test 02',status:'待定'}, {stem:'test 03',status:'跳过'}
+    ]));
+    const selected = await client.callTool({name:'read_selection',arguments:{file:'choice.json'}});
+    assert.deepEqual(JSON.parse(selected.content[0].text),{stems:['test 01']});
+    const call = (name,args) => client.callTool({name,arguments:args});
+    const args = {file:'sample.tif',output:'job'};
+    assert.ok((await call('prepare_tiff',{...args,file:'../escape.tif'})).isError);
+    assert.ok((await call('prepare_tiff',{...args,ai:true})).isError);
+    assert.ok(!(await call('prepare_tiff',args)).isError);
+    assert.ok(!(await call('make_contact_sheet',{folder:'job',output:'sheet'})).isError);
+    const cmp = {before:args.file,after:'job/smooth.png',output:'report',x:4,y:4};
+    assert.ok(!(await call('compare_photos',cmp)).isError);
+    const html = await readFile(join(root,'report','index.html'),'utf8');
+    new Script(html.split('<script>')[1].split('</script>')[0]);
+    await assert.rejects(run(['compare',join(root,args.file),join(root,args.file),
+      join(root,'outside'),'0','0']),/越界/);
+  } finally { await client.close(); }
+});

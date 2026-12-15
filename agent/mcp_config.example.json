@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "raw_retouch": {
+      "command": "node",
+      "args": [
+        "C:/PhotoWorkflow/agent/server.js"
+      ],
+      "env": {
+        "RETOUCH_ROOT": "C:/PhotoWorkflow/work/photos"
+      }
+    }
+  }
+}

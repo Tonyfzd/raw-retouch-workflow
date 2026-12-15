@@ -1,0 +1,96 @@
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { z } from 'zod';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { mkdir, realpath, lstat, readFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { run } from '../cli.js';
+
+const app = new McpServer({name:'raw-retouch', version:'0.1.0'});
+const rootPath = process.env.RETOUCH_ROOT || join(import.meta.dirname,'..','work');
+if (!isAbsolute(rootPath)) throw Error('RETOUCH_ROOT must be absolute');
+await mkdir(rootPath, {recursive:true});
+const root = await realpath(rootPath);
+const model = process.env.RETOUCH_MODEL;
+const output = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
+const path = z.string().min(1).max(512);
+
+async function input(name) {
+  if (isAbsolute(name) || name.includes(':') || name.includes('\0') ||
+      name.split(/[\\/]/).some(s => !s || /^\.+$/.test(s) || /[. ]$/.test(s)))
+    throw Error('Invalid relative path');
+  const file = await realpath(resolve(root,name));
+  const rel = relative(root,file);
+  if (!rel || isAbsolute(rel) || rel === '..' || rel.startsWith('..'+sep))
+    throw Error('Path outside workspace');
+  return file;
+}
+
+let busy = false;
+function result(value, isError = false) {
+  return {content:[{type:'text',text:JSON.stringify(value)}], isError};
+}
+function tool(name, description, inputSchema, action) {
+  app.registerTool(name,{description,inputSchema},async args => {
+    if (busy) return result('Another operation is running',true);
+    busy = true;
+    try { return result(await action(args)); }
+    catch (e) { return result(e.message,true); }
+    finally { busy = false; }
+  });
+}
+
+tool('make_contact_sheet','从工作目录下的预览子目录生成选片页',
+  {folder:path,output},async a => {
+    await run(['cull',await input(a.folder),join(root,a.output)]);
+    return {page:a.output+'/index.html'};
+  });
+
+tool('read_selection','读取本地选单，只返回要修的文件主名',
+  {file:path},async a => {
+    const file = await input(a.file);
+    const stat = await lstat(file);
+    if (!file.toLowerCase().endsWith('.json') || !stat.isFile() || stat.size > 2_000_000)
+      throw Error('Expected a selection JSON');
+    const rows = z.array(z.object({
+      stem:z.string().min(1).max(255).regex(/^[^\\/:\x00-\x1f]+$/),
+      status:z.enum(['待定','要修','跳过'])
+    }).strict()).parse(JSON.parse(await readFile(file,'utf8')));
+    const keys = rows.map(row => row.stem.normalize('NFC').toLowerCase());
+    if (new Set(keys).size !== keys.length) throw Error('Duplicate stem');
+    return {stems:rows.filter(row => row.status === '要修').map(row => row.stem)};
+  });
+
+tool('prepare_tiff','从 16 位 sRGB TIFF 准备独立工作目录',
+  {file:path,output,ai:z.boolean().default(false)},async a => {
+    if (a.ai && (!model || !isAbsolute(model))) throw Error('Configure RETOUCH_MODEL first');
+    await run(['prepare',await input(a.file),join(root,a.output),...(a.ai?[model]:[])]);
+    return {job:a.output, mode:a.ai?'photo-model':'classical'};
+  });
+
+tool('compare_photos','对比两张已对齐照片的同一区域，坐标为样区左上角',
+  {before:path,after:path,output,x:z.number().int().min(3),y:z.number().int().min(3)},
+  async a => {
+    const dir = join(root,a.output);
+    await run(['compare',await input(a.before),await input(a.after),dir,a.x,a.y]);
+    return {page:a.output+'/index.html',report:JSON.parse(await readFile(join(dir,'report.json'),'utf8'))};
+  });
+
+if (process.platform === 'win32' && process.env.RETOUCH_PHOTOSHOP === '1') {
+  tool('finish_photoshop','用固定的本地 Photoshop 脚本保存新 PSD 和 JPEG',
+    {job:output,mix:z.number().int().min(0).max(100).default(58),
+      edges:z.number().int().min(1).max(100).default(29),lift:z.boolean().default(false)},async a => {
+      const dir = await input(a.job);
+      for (const name of ['source.tif','smooth.png','edges.png','ready.json']) {
+        if (!(await lstat(join(dir,name))).isFile()) throw Error('Invalid job input');
+      }
+      const script = join(import.meta.dirname,'..','photoshop','finish.ps1');
+      const ps = join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+      await promisify(execFile)(ps,['-NoProfile','-NonInteractive','-File',script,
+        '-Job',dir,'-Mix',String(a.mix),'-Edges',String(a.edges),...(a.lift?['-Lift']:[])],
+        {windowsHide:true});
+      return {psd:a.job+'/natural.psd',jpeg:a.job+'/natural.jpg'};
+    });
+}
+await app.connect(new StdioServerTransport());
