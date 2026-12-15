@@ -14,10 +14,23 @@ RAW → Lightroom 虚拟副本 → 快照 → 降噪、影调与主体蒙版
 
 | 需要做什么 | 入口 |
 | --- | --- |
+| 查调色思路、按问题纠偏 | [10 种配方与 8 项纠偏](docs/grading.md) |
 | 不用照片先跑通流程 | [合成样图](#快速体验) |
 | 让本地 Agent 协作 | [Codex、Antigravity 和 MCP](docs/agents.md) |
 | 从 RAW 开始精修 | [操作手册](docs/editing.md) · [参数示例](agent/recipe.json) |
 | 检查颗粒、亮度和涂抹 | [局部复核](#局部复核) |
+
+## 调用调色配方
+
+在 Agent 中说“调用航展背光，检查白点和涂抹，先给方案”。也可在项目根目录直接运行以下命令。
+
+```sh
+node cli.js grade
+node cli.js grade 航展背光 白点 涂抹
+npm run guide
+```
+
+最后一条命令生成本地交互手册 `work/grade.html`。选择场景和问题即可复制调用语句。查询不会读取图片或调整显影。
 
 ## 快速体验
 

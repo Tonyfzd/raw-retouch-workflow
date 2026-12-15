@@ -3,13 +3,17 @@ import { mkdir, realpath, stat } from 'node:fs/promises';
 import { prepare } from './src/prepare.js';
 import { compare, cull } from './src/review.js';
 
+import { grade, formatGrade } from './src/grade.js';
+
 const usage = [
+  'node cli.js grade [look] [issue ...]',
   'node cli.js cull <preview-dir> <new-dir>',
   'node cli.js prepare <sRGB-16.tif> <new-dir> [waifu2x-ncnn-vulkan.exe]',
   'node cli.js compare <before> <after> <new-dir> <x> <y>',
 ].join('\n');
 
 export async function run([command, ...args]) {
+  if (command === 'grade') return formatGrade(grade(args[0], args.slice(1)));
   const sizes = { cull: [2], prepare: [2, 3], compare: [5] };
   if (!Object.hasOwn(sizes, command) || !sizes[command].includes(args.length))
     throw Error(usage);

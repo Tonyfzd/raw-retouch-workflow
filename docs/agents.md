@@ -29,6 +29,7 @@ Lightroom 示例采用 Automaat lightroom-mcp 的 stdio 形式，工具集为 al
 
 | 工具 | 参数示例 |
 | --- | --- |
+| get_grade | `{}` 列表，或 `{"look":"航展背光","issues":["白点","涂抹"]}` |
 | make_contact_sheet | `{"folder":"previews","output":"sheet01"}` |
 | read_selection | `{"file":"selection.json"}` |
 | prepare_tiff | `{"file":"export/frame.tif","output":"edit01","ai":false}` |
@@ -41,10 +42,14 @@ Lightroom 示例采用 Automaat lightroom-mcp 的 stdio 形式，工具集为 al
 - RETOUCH_MODEL 必须指向可信的本机可执行文件。ai 为 true 且未设置模型路径时会返回错误。配置文件仅保存路径和开关，不需要写入 API 密钥。
 - 本服务不向外发送图片。使用云端模型的 Agent 能否访问文件、接收到哪些结果，取决于它的其他工具和客户端设置。
 
+## 调色查询
+
+`get_grade` 可单独使用，无需 Lightroom。用空参数获取场景、ID 与问题列表，或传中文全名或英文 ID。只给 issues 时采用自然通透。返回原则、逐步配方和纠偏建议，具体调用见[调色手册](grading.md)。更新旧服务后重新加载客户端即可发现工具。
+
 ## 示例任务
 
 > 读取 selection.json，只处理“要修”的 RAW。先核对同名文件和目录，取一张在虚拟副本上试修，保留旧成片。优先原生 RAW 降噪，失败则导出 16 位 sRGB TIFF。用本地模型轻度降噪，在 Photoshop 做边缘锐化，交付前后对比页和分层文件。报告实际运行的步骤，未经确认不要批量覆盖或发布照片。
 
 ## 验证和故障排查
 
-`npm test` 使用 MCP 客户端握手并实际调用四个基础工具。Photoshop 需要单独在本机验证。先跑 `npm run demo`，然后在默认配置的 work/photos 中放入合成的 target.tif，调用 prepare_tiff 和 finish_photoshop。已有导出时换一个任务名。若无法使用 COM，保留准备好的 source.tif、smooth.png 和 edges.png，检查 Photoshop 安装、脚本执行策略和当前桌面会话。
+`npm test` 使用 MCP 客户端握手并实际调用五个基础工具。Photoshop 需要单独在本机验证。先跑 `npm run demo`，然后在默认配置的 work/photos 中放入合成的 target.tif，调用 prepare_tiff 和 finish_photoshop。已有导出时换一个任务名。若无法使用 COM，保留准备好的 source.tif、smooth.png 和 edges.png，检查 Photoshop 安装、脚本执行策略和当前桌面会话。

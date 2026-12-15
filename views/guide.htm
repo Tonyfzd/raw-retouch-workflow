@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>调色与精修手册</title>
+<style>
+*{box-sizing:border-box}body{background:#111719;color:#edf3f1;margin:auto;padding:3vh 4vw 5vh;max-width:1290px;font:16px/1.7 system-ui,"Microsoft YaHei",sans-serif}
+header{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #344043;padding-bottom:16px;gap:12px}
+small,summary,h3{color:#9edacc}small{letter-spacing:.12em;font:12px monospace}
+h1,h2,h3,p{margin:0}h1{font-size:24px;font-weight:550}h2{font-size:28px;margin:10px 0}h3{font-size:14px;font-weight:550}
+main{display:grid;grid-template-columns:285px 1fr;gap:36px;margin:24px auto}
+nav{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:12px 0 22px}
+button,textarea{font:inherit;color:inherit;background:#20292d;border:1px solid #374449;border-radius:7px;padding:8px}
+button,summary{cursor:pointer}button{font-size:14px}button:hover{border-color:#acded1}button[aria-pressed=true],#copy{background:#a5dacb;color:#12211d}
+#issues button[aria-pressed=true]{background:#efca99;color:#281c10}#when,li,aside p{color:#b8c8cd;font-size:14px}
+#steps{margin:18px 0}article{padding:12px 0;border-top:1px solid #304044;display:grid;grid-template-columns:95px 1fr;gap:10px}article:last-child h3{color:#efca99}
+#fixes{border-left:3px solid #efca99;background:#292722;padding:0 18px}#fixes article{border:none}#fixes h3{color:#efca99}
+footer{margin-top:22px;background:#182123;padding:16px;border-radius:10px}
+textarea{width:100%;resize:vertical;font-size:15px;min-height:110px;margin:8px 0}
+#copy{padding:8px 16px}summary{font-size:14px}ol{padding-left:20px}li{margin:10px 0}
+@media(max-width:800px){main{display:block;margin-top:16px}nav{grid-template-columns:repeat(auto-fit,minmax(93px,1fr))}article{display:block}aside{margin-bottom:22px}header small{display:none}h2{font-size:23px}}
+</style>
+<header><h1>调色与精修手册</h1><small>RAW RETOUCH　/　LOCAL GUIDE</small></header>
+<main><aside>
+<h3>01　选择一个主方向</h3><nav id="looks"></nav>
+<h3>02　画面有哪些问题？可多选</h3><nav id="issues"></nav>
+<details><summary>用前先看 · 调整原则</summary><ol id="rules"></ol></details>
+</aside><section>
+<small id="code"></small><h2></h2><p id="when"></p>
+<div id="steps"></div><div id="fixes"></div>
+<footer>
+<h3>03　复制给本地 Agent</h3>
+<textarea id="prompt" aria-label="可编辑的调用语句"></textarea>
+<button id="copy">复制调用语句</button> <output aria-live="polite"></output>
+</footer></section></main>
+<script>
+const {looks, problems, principles, labels} = /*DATA*/;
+const el = s => document.querySelector(s);
+const chosen = new Set();
+let look = looks[0];
+function add(parent,tag,label){
+  const n=document.createElement(tag);
+  n.textContent=label;
+  parent.append(n);
+  return n;
+}
+function row(id,title,body){
+  const a=add(el(id),'article','');
+  add(a,'h3',title);
+  add(a,'p',body);
+}
+function render(){
+  el('#code').textContent=look.id.toUpperCase();
+  el('h2').textContent=look.name;
+  el('#when').textContent=look.when;
+  el('#steps').replaceChildren();
+  el('#fixes').replaceChildren();
+  for(const [key,label] of Object.entries(labels)) if(key!=='when') row('#steps',label,look[key]);
+  for(const item of problems) if(chosen.has(item.name)) row('#fixes',item.name,item.action);
+  for(const b of el('#looks').children) b.setAttribute('aria-pressed',b.textContent===look.name);
+  for(const b of el('#issues').children) b.setAttribute('aria-pressed',chosen.has(b.textContent));
+  const focus=chosen.size?'，优先处理'+[...chosen].join('、'):'';
+  el('#prompt').value='请调用 raw-retouch 的「'+look.name+'」配方'+focus+'。先看预览和当前显影，保留原片，在虚拟副本上试修一张。保持自然层次和真实纹理，交付同裁剪的前后对比，说明哪些参数因画面做了调整。';
+  el('output').textContent='';
+}
+for(const p of principles) add(el('#rules'),'li',p);
+for(const item of looks) add(el('#looks'),'button',item.name).onclick=()=>{look=item;render()};
+for(const {name} of problems) add(el('#issues'),'button',name).onclick=()=>{
+  if(chosen.has(name)) chosen.delete(name); else chosen.add(name);
+  render();
+};
+el('#copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText(el('#prompt').value);el('output').textContent='已复制'}
+  catch{el('#prompt').select();el('output').textContent='已选中，请按 Ctrl+C 复制'}
+};
+render();
+</script></html>

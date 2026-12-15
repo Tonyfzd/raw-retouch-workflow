@@ -6,6 +6,7 @@ import { mkdir, realpath, lstat, readFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { run } from '../cli.js';
+import { grade, index } from '../src/grade.js';
 
 const app = new McpServer({name:'raw-retouch', version:'0.1.0'});
 const rootPath = process.env.RETOUCH_ROOT || join(import.meta.dirname,'..','work');
@@ -40,6 +41,12 @@ function tool(name, description, inputSchema, action) {
     finally { busy = false; }
   });
 }
+
+tool('get_grade','查询调色精修思路，无参数列出配方。只返回建议，不读取或修改照片。',
+  {
+    look:z.enum(index.looks.flatMap(x => [x.id,x.name])).optional(),
+    issues:z.array(z.enum(index.issues)).optional()
+  }, async a => grade(a.look,a.issues));
 
 tool('make_contact_sheet','从工作目录下的预览子目录生成选片页',
   {folder:path,output},async a => {

@@ -65,7 +65,14 @@ test('MCP stdio: handshake, local tools, no traversal, no external executable', 
   }));
   try {
     const names = (await client.listTools()).tools.map(o=>o.name);
-    assert.equal(names.length,4);
+    assert.equal(names.length,5);
+    assert.ok(names.includes('get_grade'));
+    const query = args => client.callTool({name:'get_grade',arguments:args});
+    const menu = JSON.parse((await query({})).content[0].text);
+    assert.ok(menu.looks.some(item => item.id === 'airshow'));
+    const result = await query({look:'航展背光',issues:['白点','涂抹']});
+    assert.equal(JSON.parse(result.content[0].text).fixes.length,2);
+    assert.ok((await query({look:'未知'})).isError);
     await writeFile(join(root,'choice.json'), JSON.stringify([
       {stem:'test 01',status:'要修'}, {stem:'test 02',status:'待定'}, {stem:'test 03',status:'跳过'}
     ]));
