@@ -1,0 +1,51 @@
+# 多品牌 RAW
+
+## 两条独立路径
+
+- **Lightroom Classic** 适合需要相机配置文件、镜头校正、蒙版、AI 降噪或沿用旧显影的照片。先按机型和版本核对 [Adobe 支持表](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/camera-raw-plug-supported-cameras.html)，然后按[显影手册](editing.md)从虚拟副本开始。
+- **本地 LibRaw** 使用随 npm 依赖安装的 [libraw-wasm](https://github.com/ybouane/LibRaw-Wasm)，从传感器数据生成带 sRGB 配置的 16 位 TIFF。不需要 Adobe 账号，也不会应用 Lightroom 目录调整、XMP、裁剪或厂商创意风格。最终颜色和可见像素范围可能不同，不能直接假设与 Lightroom 版对齐。
+
+## 可识别的 21 种文件后缀
+
+| 相机系列或容器 | 后缀 |
+| --- | --- |
+| Nikon | NEF、NRW |
+| Canon | CR2、CR3、CRW |
+| Sony | ARW、SR2、SRF |
+| Fujifilm | RAF |
+| OM System / Olympus | ORF |
+| Panasonic | RW2、RAW |
+| Pentax、Leica | PEF、RWL |
+| Hasselblad、Phase One | 3FR、FFF、IIQ |
+| Samsung、Sigma、Minolta | SRW、X3F、MRW |
+| DNG，包括部分手机和相机 | DNG |
+
+文件名匹配不区分大小写，后缀用于筛选候选文件，品牌以实际元数据为准。具体机型、固件、压缩模式和编译选项影响解码。对大于 512 MiB 的单文件或超过 120 秒的单次解码，本项目会停止并提示改用外部显影。只处理可信文件。
+
+## 从选片到精修
+
+```sh
+node cli.js raw-sheet work/photos/raw work/photos/sheet01
+node cli.js develop work/photos/raw/frame.ARW work/photos/dev01
+node cli.js prepare work/photos/dev01/frame.tif work/photos/job01
+```
+
+1. 单个目录内逐张处理，不递归，不跟随目录中的符号链接。打开 sheet01/index.html。优先读取足够大的机内 JPEG，读取不到时尝试半尺寸传感器解码。预览只做选片。
+2. 查看 sheet01/manifest.json。total 为候选文件数，ready 为可选数量，skipped 按冲突组或单个失败项列出。不同后缀同主名都会跳过，分目录处理后再试。每个目录保存自己的选单和清单，read_selection 的主名只能在对应清单中使用。
+3. 从清单核实原始扩展名和源文件，单独执行 develop。只有三通道 16 位传感器解码成功才可输出 frame.tif 和 develop.json。无权访问、解码失败或未支持的压缩请转 Lightroom 或厂商软件。不要把预览放大替代原片。
+4. 可继续执行 prepare 和 [Photoshop 分层](../README.md)。切换到外部显影时，直接从已旋正的单层 16 位 sRGB TIFF 接续。每次用一个新输出目录。
+
+## 验证记录
+
+下表记录本次 Windows 本地样本结果，仅说明对应样本。四个外部文件来自 [CC0 相机测试集](https://github.com/tellodaniel/revelraw-sample-raw-files)，未包含在仓库中。
+
+| 样本 | 选片 | 直接解码 16 位 TIFF |
+| --- | --- | --- |
+| Sony α7 III · ARW | 机内预览 | 6024 × 4024 |
+| Canon 5D Mark IV · CR2 | 机内预览 | 6744 × 4502 |
+| Canon EOS R · CR3 | 机内预览 | 6742 × 4498 |
+| Fujifilm X-T4 · RAF | 机内预览 | 6246 × 4170 |
+| Nikon Z f · NEF | 机内预览 | 该样本未能解码，可用 Lightroom 路径 |
+| 合成未压缩 DNG | 半尺寸解码 | 240 × 160，已接续 prepare |
+
+用 `npm test` 可离线复测合成 DNG 和失败隔离。测试不依赖个人照片。

@@ -20,6 +20,30 @@ RAW → Lightroom 虚拟副本 → 快照 → 降噪、影调与主体蒙版
 | 从 RAW 开始精修 | [操作手册](docs/editing.md) · [参数示例](agent/recipe.json) |
 | 检查颗粒、亮度和涂抹 | [局部复核](#局部复核) |
 
+## 快速部署到本地 Agent
+
+克隆后在项目根目录用 Node.js 22.12+ 和 npm 运行以下任一命令。第一次没有 node_modules 时自动按锁文件安装依赖。更新旧项目后先执行 `npm ci`。
+
+```sh
+npm run setup
+npm run setup -- codex --install
+npm run setup -- antigravity --install
+```
+
+第一条生成所有客户端的配置和提示词，不写客户端目录。后两条分别在当前项目安装一个客户端的配置，不覆盖已有文件。可选 Claude Code、Cursor、VS Code、Gemini CLI、OpenCode，另提供 Claude Desktop 和通用 stdio 片段。
+
+**[部署指南](docs/deploy.md)　·　[通用与各 Agent 提示词](docs/prompts.md)　·　[多品牌 RAW 支持及实测](docs/raw.md)**
+
+## 直接处理多品牌 RAW
+
+```sh
+node cli.js raw-sheet work/photos/raw work/first-sheet
+node cli.js develop work/photos/raw/frame.ARW work/first-frame
+node cli.js prepare work/first-frame/frame.tif work/first-layers
+```
+
+选片页优先提取相机预览，显影命令单独解码原片。具体机型与压缩方式决定兼容性，失败时可从 Lightroom 接续。
+
 ## 调用调色配方
 
 在 Agent 中说“调用航展背光，检查白点和涂抹，先给方案”。也可在项目根目录直接运行以下命令。
@@ -63,7 +87,7 @@ node cli.js cull "E:/Session/previews" work/sheet-01
 
 ### 2. Lightroom 显影
 
-在 Lightroom Classic 中按选单核对源文件，先建虚拟副本并保存快照。用 [手册](docs/editing.md) 控制暗部亮度和锐化。需要分层处理时导出单层 **16 位 RGB TIFF，嵌入 sRGB，方向已旋正**。保留同裁剪的旧版供比较。Node 脚本不直接解码 NEF。
+在 Lightroom Classic 中按选单核对源文件，先建虚拟副本并保存快照。用 [手册](docs/editing.md) 控制暗部亮度和锐化。需要分层处理时导出单层 **16 位 RGB TIFF，嵌入 sRGB，方向已旋正**。保留同裁剪的旧版供比较。本地 LibRaw 分支不读取 Lightroom 调整。
 
 ### 3. 准备图层与精修
 

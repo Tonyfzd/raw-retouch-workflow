@@ -9,11 +9,14 @@
   },
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
+    "setup": "node agent/setup.js",
+    "doctor": "node agent/doctor.js",
     "demo": "node scripts/demo.js",
     "guide": "node scripts/guide.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
+    "libraw-wasm": "1.6.0",
     "sharp": "0.35.5",
     "zod": "4.6.7"
   }

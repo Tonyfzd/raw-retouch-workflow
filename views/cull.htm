@@ -13,7 +13,12 @@ cards.forEach(({stem,thumb},i) => {
   box.querySelector('a').href = thumb;
   box.querySelector('img').src = thumb;
   box.querySelector('img').alt = stem;
-  box.querySelector('span').textContent = stem;
+  box.querySelector('span').textContent = cards[i].file || stem;
+  if (cards[i].kind) {
+    const note = document.createElement('p');
+    note.textContent = cards[i].camera+' · '+(cards[i].kind==='embedded'?'机内预览':'RAW 解码预览');
+    box.append(note);
+  }
   const menu = box.querySelector('select');
   states.forEach(x => menu.add(new Option(x,x)));
   menu.onchange = () => { selection[i] = menu.value; count(); };

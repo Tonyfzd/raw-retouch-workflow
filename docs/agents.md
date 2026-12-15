@@ -2,6 +2,8 @@
 
 项目提供一个运行在本机的 stdio MCP 服务和 [项目技能](../.agents/skills/raw-retouch/SKILL.md)。外部 Lightroom MCP 负责 RAW 和目录操作。Photoshop 可直接通过本项目的固定脚本连接，无需另装 Photoshop MCP。
 
+第一次接入推荐使用[多客户端快速部署](deploy.md)与[提示词库](prompts.md)。以下脚本保留原有双文件接口。
+
 ## 生成本机配置
 
 在项目根目录运行 `npm ci` 后，执行 `node agent/configure.js`。脚本按实际路径生成以下文件，不改客户端已有配置。重复执行会更新这两份生成文件。
@@ -30,6 +32,8 @@ Lightroom 示例采用 Automaat lightroom-mcp 的 stdio 形式，工具集为 al
 | 工具 | 参数示例 |
 | --- | --- |
 | get_grade | `{}` 列表，或 `{"look":"航展背光","issues":["白点","涂抹"]}` |
+| raw_contact_sheet | `{"folder":"raw","output":"raw01"}` |
+| develop_raw | `{"file":"raw/frame.ARW","output":"dev01"}` |
 | make_contact_sheet | `{"folder":"previews","output":"sheet01"}` |
 | read_selection | `{"file":"selection.json"}` |
 | prepare_tiff | `{"file":"export/frame.tif","output":"edit01","ai":false}` |
@@ -52,4 +56,4 @@ Lightroom 示例采用 Automaat lightroom-mcp 的 stdio 形式，工具集为 al
 
 ## 验证和故障排查
 
-`npm test` 使用 MCP 客户端握手并实际调用五个基础工具。Photoshop 需要单独在本机验证。先跑 `npm run demo`，然后在默认配置的 work/photos 中放入合成的 target.tif，调用 prepare_tiff 和 finish_photoshop。已有导出时换一个任务名。若无法使用 COM，保留准备好的 source.tif、smooth.png 和 edges.png，检查 Photoshop 安装、脚本执行策略和当前桌面会话。
+`npm test` 使用 MCP 客户端握手并实际调用七个基础工具。Photoshop 需要单独在本机验证。先跑 `npm run demo`，然后在默认配置的 work/photos 中放入合成的 target.tif，调用 prepare_tiff 和 finish_photoshop。已有导出时换一个任务名。若无法使用 COM，保留准备好的 source.tif、smooth.png 和 edges.png，检查 Photoshop 安装、脚本执行策略和当前桌面会话。

@@ -20,6 +20,12 @@ description: 在本地按选单从 Lightroom Classic RAW 虚拟副本开始精�
 2. `get_selected_photos` 检查连接，`search_photos` 找候选。核对扩展名、源目录、时间、虚拟副本标志。遇同名跨目录、同名多张 RAW 或无法确认的路径时，隔离该项并报告。禁止将同名预览直接作为编辑目标。
 3. 一次处理一张，保留 RAW、当前显影和已交付成片。禁止把本机目录编号当成稳定标识。输出采用新的任务目录。默认只做本地交付。
 
+## 多品牌 RAW
+
+先读 docs/raw.md。按文件所在目录、实际文件名、机型和拍摄信息核对，不把所有文件当成 NEF。直接选 RAW 用 raw_contact_sheet，核对 manifest.json 的 skipped 与同名冲突。机内 JPEG 只能用作预览。遇到同场多机位，按品牌、机型、光线分组校色，每组各取一帧确认白平衡和颜色，避免跨机复制同一组绝对参数。
+
+如果用户选择本地解码或没有 Lightroom，可对已确认的原片调用 develop_raw，再将成功生成的 frame.tif 交给 prepare_tiff。此路径不读取 Lightroom 显影、裁剪或蒙版。解码失败就隔离该照片，用已支持机型的 Lightroom 或厂商软件导出 16 位 sRGB TIFF，不得回退为预览图加工。提示词见 docs/prompts.md。
+
 ## Lightroom Classic
 
 1. 用 `get_photo_metadata` 传 `sections: ["developSettings"]`，查看主片和基准版本的设置、裁剪和尺寸。用 `create_virtual_copies` 创建一次。记录返回的 `copies[0].copy_id`，回读确认 masterPhotoId。后续写入只传新的副本 ID。若操作超时，先检查已有副本再决定是否重试。

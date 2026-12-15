@@ -2,7 +2,7 @@ import { readdir, writeFile, readFile } from 'node:fs/promises';
 import { join, parse } from 'node:path';
 import sharp from 'sharp';
 
-async function page(out, view, data) {
+export async function page(out, view, data) {
   const read = file => readFile(new URL('../views/' + file, import.meta.url), 'utf8');
   const json = JSON.stringify(data).replaceAll('<', '\\u003c');
   const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +

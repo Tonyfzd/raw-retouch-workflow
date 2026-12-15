@@ -12,7 +12,7 @@ async function neural(executable, out, width, height) {
   const enlarged = join(out, 'model-2x.png');
   execFileSync(exe, ['-i', join(out, 'input.png'), '-o', enlarged,
     '-m', model, '-s', '2', '-n', '2', '-t', '512', '-j', '1:1:1'],
-    { windowsHide: true, timeout: 300000, stdio: 'inherit' });
+    { windowsHide: true, timeout: 300000, stdio: ['ignore','ignore','inherit'] });
   const m = await sharp(enlarged).metadata();
   if (m.width !== width * 2 || m.height !== height * 2)
     throw Error('模型输出尺寸异常');

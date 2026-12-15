@@ -48,6 +48,20 @@ tool('get_grade','查询调色精修思路，无参数列出配方。只返回�
     issues:z.array(z.enum(index.issues)).optional()
   }, async a => grade(a.look,a.issues));
 
+tool('raw_contact_sheet','从单个 RAW 目录制作选片页，报告同名冲突和解码失败',
+  {folder:path,output},async a => {
+    const dir = join(root,a.output);
+    await run(['raw-sheet',await input(a.folder),dir]);
+    const {total,ready} = JSON.parse(await readFile(join(dir,'manifest.json'),'utf8'));
+    return {total,ready,skipped:total-ready,page:a.output+'/index.html',manifest:a.output+'/manifest.json'};
+  });
+
+tool('develop_raw','用本地 LibRaw 解码一张原片至 16 位 TIFF，不读取 Lightroom 调整',
+  {file:path,output},async a => {
+    await run(['develop',await input(a.file),join(root,a.output)]);
+    return {tiff:a.output+'/frame.tif',report:a.output+'/develop.json'};
+  });
+
 tool('make_contact_sheet','从工作目录下的预览子目录生成选片页',
   {folder:path,output},async a => {
     await run(['cull',await input(a.folder),join(root,a.output)]);
@@ -100,4 +114,12 @@ if (process.platform === 'win32' && process.env.RETOUCH_PHOTOSHOP === '1') {
       return {psd:a.job+'/natural.psd',jpeg:a.job+'/natural.jpg'};
     });
 }
+const prompts = JSON.parse(await readFile(new URL('./prompts.json',import.meta.url),'utf8'));
+app.registerPrompt('retouch_start',{
+  description:'通用摄影工作流及当前客户端的操作提示',
+  argsSchema:{client:z.enum(Object.keys(prompts)).optional()}
+},async ({client='generic'})=>({
+  messages:[{role:'user', content:{type:'text',
+    text:[prompts.generic,client==='generic'?'':prompts[client]].filter(Boolean).join('\n\n')}}]
+}));
 await app.connect(new StdioServerTransport());
