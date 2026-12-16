@@ -11,6 +11,8 @@ try {
     'develop_raw','prepare_tiff','compare_photos']) {
     if (!names.includes(name)) throw Error('未发现工具 '+name);
   }
+  if (s.env.RETOUCH_ZPROCESS === '1' && !['zprocess_check','zprocess_tiff'].every(n => names.includes(n)))
+    throw Error('Z Process tools missing');
   const answer = await c.callTool({name:'get_grade',arguments:{look:'natural'}});
   if (answer.isError || JSON.parse(answer.content[0].text).look.id!=='natural')
     throw Error('调色查询失败');

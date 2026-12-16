@@ -20,7 +20,7 @@ async function neural(executable, out, width, height) {
     .removeAlpha().toColourspace('srgb').raw().toBuffer();
 }
 
-export async function prepare(file, out, executable) {
+export async function checkTiff(file) {
   const m = await sharp(file).metadata();
   const { width, height } = m;
   const rgb = m.icc?.toString('latin1').replaceAll('\0', '');
@@ -29,6 +29,11 @@ export async function prepare(file, out, executable) {
       (m.orientation ?? 1) !== 1 || (m.pages ?? 1) !== 1)
     throw Error('请导出已旋正的单层 16 位 RGB TIFF，嵌入 sRGB 配置文件');
   if (width < 10 || height < 10) throw Error('图像太小');
+  return { width, height };
+}
+
+export async function prepare(file, out, executable) {
+  const { width, height } = await checkTiff(file);
   await copyFile(file, join(out, 'source.tif'));
   const input = join(out, 'input.png');
   await sharp(file).toColourspace('srgb').png().toFile(input);

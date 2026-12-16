@@ -1,0 +1,24 @@
+{
+  "format": "zprocess-workflow",
+  "version": 1,
+  "name": "RAW-scunet",
+  "author": "ShibaInuEZIO",
+  "summary": "Low-strength SCUNet trial for shadow noise",
+  "steps": [
+    {
+      "step": "core.denoise",
+      "args": {
+        "denoise": 0.16,
+        "denoise_method": "scunet",
+        "denoise_region": "protect_subject"
+      }
+    },
+    {
+      "step": "core.export",
+      "args": {
+        "format": "tif",
+        "bits": 16
+      }
+    }
+  ]
+}

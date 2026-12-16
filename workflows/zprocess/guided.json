@@ -1,0 +1,24 @@
+{
+  "format": "zprocess-workflow",
+  "version": 1,
+  "name": "RAW-guided",
+  "author": "ShibaInuEZIO",
+  "summary": "Gentle guided denoising with subject protection requested",
+  "steps": [
+    {
+      "step": "core.denoise",
+      "args": {
+        "denoise": 0.2,
+        "denoise_method": "guided",
+        "denoise_region": "protect_subject"
+      }
+    },
+    {
+      "step": "core.export",
+      "args": {
+        "format": "tif",
+        "bits": 16
+      }
+    }
+  ]
+}

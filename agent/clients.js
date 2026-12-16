@@ -21,6 +21,10 @@ export async function servers(root, lightroom) {
   const env = {RETOUCH_ROOT:await realpath(photos)};
   if (process.env.RETOUCH_MODEL) env.RETOUCH_MODEL = await realpath(process.env.RETOUCH_MODEL);
   if (process.env.RETOUCH_PHOTOSHOP === '1') env.RETOUCH_PHOTOSHOP = '1';
+  if (process.env.RETOUCH_ZPROCESS === '1') {
+    env.RETOUCH_ZPROCESS = '1';
+    if (process.env.ZPROCESS_DATA_ROOT) env.ZPROCESS_DATA_ROOT = await realpath(process.env.ZPROCESS_DATA_ROOT);
+  }
   const result = {
     raw_retouch: {command:process.execPath,args:[join(base,'agent','server.js')],env}
   };

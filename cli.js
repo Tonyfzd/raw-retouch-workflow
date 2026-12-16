@@ -6,7 +6,11 @@ import { compare, cull } from './src/review.js';
 
 import { grade, formatGrade } from './src/grade.js';
 
+import { checkZProcess, zProcess } from './src/zprocess.js';
+
 const usage = [
+  'node cli.js zprocess-check <guided|scunet|overcast>',
+  'node cli.js zprocess <sRGB-16.tif> <new-dir> <guided|scunet|overcast>',
   'node cli.js raw-sheet <raw-dir> <new-dir>',
   'node cli.js develop <raw-file> <new-dir>',
   'node cli.js grade [look] [issue ...]',
@@ -17,7 +21,8 @@ const usage = [
 
 export async function run([command, ...args]) {
   if (command === 'grade') return formatGrade(grade(args[0], args.slice(1)));
-  const sizes = { 'raw-sheet':[2], develop:[2], cull: [2], prepare: [2, 3], compare: [5] };
+  if (command === 'zprocess-check' && args.length === 1) return checkZProcess(args[0]);
+  const sizes = { zprocess:[3], 'raw-sheet':[2], develop:[2], cull: [2], prepare: [2, 3], compare: [5] };
   if (!Object.hasOwn(sizes, command) || !sizes[command].includes(args.length))
     throw Error(usage);
 
@@ -34,6 +39,7 @@ export async function run([command, ...args]) {
   // Atomic reservation. Even an empty existing folder is left untouched.
   await mkdir(resolve(out, '..'), { recursive: true });
   await mkdir(out);
+  if (command === 'zprocess') return zProcess(source, out, args[2]);
   if (command === 'raw-sheet') await rawSheet(source,out);
   if (command === 'develop') await develop(source,out);
   if (command === 'cull') await cull(source, out);

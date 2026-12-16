@@ -1,0 +1,29 @@
+{
+  "format": "zprocess-workflow",
+  "version": 1,
+  "name": "RAW-overcast",
+  "author": "ShibaInuEZIO",
+  "summary": "A small exposure and saturation lift for flat overcast light",
+  "steps": [
+    {
+      "step": "core.color",
+      "args": {
+        "exposure": 0.15,
+        "saturation": 0.05
+      }
+    },
+    {
+      "step": "core.tone",
+      "args": {
+        "tonal_contrast": 0.04
+      }
+    },
+    {
+      "step": "core.export",
+      "args": {
+        "format": "tif",
+        "bits": 16
+      }
+    }
+  ]
+}

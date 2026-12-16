@@ -117,6 +117,19 @@ node cli.js compare work/previous/frame.jpg work/frame-01/natural.jpg work/revie
 
 打开 `work/review-01/index.html`。最后两个参数为 100×100 像素样区左上角坐标，左上角原点为 0，四周各需额外 3 像素。输入须同尺寸同构图，程序检查尺寸和方向，不自动对齐。另选一块细线密集区域观察是否有光晕。
 
+## 可选接入 Z Process
+
+安装并启动 [Z Process Community 工作站](https://github.com/ryugen1221/z-process-community#use) 后，可在 Lightroom 或 LibRaw 显影与 Photoshop 分层之间试修一张 **16 位 sRGB TIFF**。保留原片和现有流程。三套配方由 ShibaInuEZIO 编写，工作站和模型由上游项目提供。
+
+```sh
+node cli.js zprocess-check guided
+node cli.js zprocess work/export/frame.tif work/zp-01 guided
+```
+
+可选 `guided` 轻度降噪、`scunet` AI 降噪或 `overcast` 阴天提亮。查看 `work/zp-01/zprocess.json` 中的文件名、实际处理区域和警告。使用过降噪后，Photoshop 的 Mix 从 0 开始。
+
+[接入指南、MCP 参数和可复制提示词](docs/zprocess.md) · [三套工作站配方](workflows/zprocess) · [上游本机接口](https://github.com/ryugen1221/z-process-community/blob/main/API.md)
+
 ## 边界
 
 - 相机原片、照片、模型、Adobe 软件和第三方 Lightroom 桥接插件都由使用者在本地提供。

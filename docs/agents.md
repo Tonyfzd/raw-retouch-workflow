@@ -48,6 +48,10 @@ Lightroom 示例采用 Automaat lightroom-mcp 的 stdio 形式，工具集为 al
 - RETOUCH_MODEL 必须指向可信的本机可执行文件。ai 为 true 且未设置模型路径时会返回错误。配置文件仅保存路径和开关，不需要写入 API 密钥。
 - 本服务不向外发送图片。使用云端模型的 Agent 能否访问文件、接收到哪些结果，取决于它的其他工具和客户端设置。
 
+## 可选 Z Process 工具
+
+按[接入指南](zprocess.md)启用 `zprocess_check` 与 `zprocess_tiff`。启用这两个工具后，本地服务有 9 个工具，Windows 同时开启 Photoshop 时有 10 个。
+
 ## 调色查询
 
 `get_grade` 可单独使用，无需 Lightroom。用空参数获取场景、ID 与问题列表，或传中文全名或英文 ID。只给 issues 时采用自然通透。返回原则、逐步配方和纠偏建议，具体调用见[调色手册](grading.md)。更新旧服务后重新加载客户端即可发现工具。

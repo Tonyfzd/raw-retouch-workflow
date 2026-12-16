@@ -5,6 +5,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { mkdir, realpath, lstat, readFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { recipes } from '../src/zprocess.js';
 import { run } from '../cli.js';
 import { grade, index } from '../src/grade.js';
 
@@ -89,6 +90,18 @@ tool('prepare_tiff','从 16 位 sRGB TIFF 准备独立工作目录',
     await run(['prepare',await input(a.file),join(root,a.output),...(a.ai?[model]:[])]);
     return {job:a.output, mode:a.ai?'photo-model':'classical'};
   });
+
+if (process.env.RETOUCH_ZPROCESS === '1') {
+  const recipe = z.enum(recipes);
+  tool('zprocess_check','检查本机 Z Process 模块和配方，不读取照片',
+    {recipe}, a => run(['zprocess-check',a.recipe]));
+  tool('zprocess_tiff','单张 16 位 sRGB TIFF 试修，返回独立 TIFF、实际降噪区域和警告',
+    {file:path,output,recipe},async a => {
+      const report = await run(['zprocess',await input(a.file),join(root,a.output),a.recipe]);
+      return {...report,tiff:a.output+'/'+report.tiff,receipt:a.output+'/'+report.receipt,
+        report:a.output+'/zprocess.json'};
+    });
+}
 
 tool('compare_photos','对比两张已对齐照片的同一区域，坐标为样区左上角',
   {before:path,after:path,output,x:z.number().int().min(3),y:z.number().int().min(3)},

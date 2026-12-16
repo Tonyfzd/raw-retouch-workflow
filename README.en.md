@@ -90,6 +90,19 @@ Run `npm run setup` to generate local configuration snippets. For a project inst
 - [English prompts for eight clients](docs/prompts.en.md)
 - [Ten grading recipes and eight troubleshooting checks](docs/grading.en.md)
 
+## Optional Z Process integration
+
+Install and launch the [Z Process Community workstation](https://github.com/ryugen1221/z-process-community#use) to try one **16-bit sRGB TIFF** between Lightroom or LibRaw development and Photoshop. The original workflow remains available. ShibaInuEZIO wrote the three recipes. The upstream project supplies the workstation and models.
+
+```sh
+node cli.js zprocess-check guided
+node cli.js zprocess work/export/frame.tif work/zp-01 guided
+```
+
+Choose `guided` for gentle smoothing, `scunet` for AI denoising or `overcast` for a modest lift in flat light. Check the filename, actual processing region and warnings in `work/zp-01/zprocess.json`. After denoising, start with Mix at 0 in Photoshop.
+
+[Setup, MCP arguments and prompt](docs/zprocess.en.md) · [Three recipes](workflows/zprocess) · [Upstream local API](https://github.com/ryugen1221/z-process-community/blob/main/API.md)
+
 ## Local files and privacy
 
 Keep job files under the Git-ignored `work/` directory. Keep each offline HTML page with its companion files. Check exported images for location, author and camera metadata before sharing. The local MCP server processes files on your computer. Review your assistant's file permissions and cloud settings separately.

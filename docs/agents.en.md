@@ -45,6 +45,10 @@ Generated configurations set `RETOUCH_ROOT` to `work/photos/` by default. Launch
 - Windows exposes `finish_photoshop` with `RETOUCH_PHOTOSHOP=1`. It uses PowerShell, Photoshop COM and the included JSX. No separate Photoshop MCP server is required.
 - The server needs no API key and processes images locally. Review the client's cloud settings and other file tools to control what your assistant can access or transmit.
 
+## Optional Z Process tools
+
+Follow the [integration guide](zprocess.en.md) to enable `zprocess_check` and `zprocess_tiff`. The server then offers nine tools, or ten with Photoshop enabled on Windows.
+
 ## Look up a recipe
 
 Use `get_grade` independently of Lightroom. Pass an English look ID or a full Chinese look name. Supplying only issues selects the natural recipe. See the [English guide](grading.en.md) for the exact issue strings and translated advice.
