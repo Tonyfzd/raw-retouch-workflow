@@ -1,5 +1,7 @@
 # 多品牌 RAW
 
+**简体中文** · [English](raw.en.md)
+
 ## 两条独立路径
 
 - **Lightroom Classic** 适合需要相机配置文件、镜头校正、蒙版、AI 降噪或沿用旧显影的照片。先按机型和版本核对 [Adobe 支持表](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/camera-raw-plug-supported-cameras.html)，然后按[显影手册](editing.md)从虚拟副本开始。

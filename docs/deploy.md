@@ -1,5 +1,7 @@
 # 本地快速部署
 
+**简体中文** · [English](deploy.en.md)
+
 需要 Node.js 22.12+ 和 npm。命令在克隆后的项目根目录执行。Windows PowerShell 如拦截 npm.ps1，用 npm.cmd。现有旧版项目请先执行 `npm ci` 更新依赖。
 
 ```sh

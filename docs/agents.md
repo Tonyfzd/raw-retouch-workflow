@@ -1,5 +1,7 @@
 # 本地 AI Agent 接入
 
+**简体中文** · [English](agents.en.md)
+
 项目提供一个运行在本机的 stdio MCP 服务和 [项目技能](../.agents/skills/raw-retouch/SKILL.md)。外部 Lightroom MCP 负责 RAW 和目录操作。Photoshop 可直接通过本项目的固定脚本连接，无需另装 Photoshop MCP。
 
 第一次接入推荐使用[多客户端快速部署](deploy.md)与[提示词库](prompts.md)。以下脚本保留原有双文件接口。

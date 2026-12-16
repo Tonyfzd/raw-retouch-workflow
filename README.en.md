@@ -1,0 +1,95 @@
+# RAW Retouch Workflow
+
+[简体中文](README.md) · **English**
+
+Cull a shoot, develop a selected RAW file, and compare the finished photo with the original edit. The workflow runs locally. You can use the command line, connect an AI assistant over MCP, or hand off a 16-bit TIFF from Lightroom Classic to Photoshop.
+
+**Try the demo with no camera files, Adobe apps, or GPU.** The browser pages and built-in grading responses currently use Simplified Chinese. This guide translates the controls and includes [English prompts](docs/prompts.en.md) you can paste into your assistant.
+
+## Quick start
+
+Install Node.js 22.12 or later and npm. In a terminal, run the following commands. On Windows, use `npm.cmd` if PowerShell blocks `npm.ps1`.
+
+```sh
+git clone https://github.com/Tonyfzd/raw-retouch-workflow.git
+cd raw-retouch-workflow
+npm ci
+npm test
+npm run demo
+```
+
+Open the folder printed by the last command. Each run creates a new `work/demo-…` directory.
+
+| Open | What to try |
+| --- | --- |
+| `sheet/index.html` | Mark a frame for editing and export the selection as JSON. |
+| `compare/index.html` | Drag the divider over the synthetic test pattern. Compare the original with the smoothing layer before Photoshop blending. |
+| `compare/report.json` | Check the sample coordinates, mean brightness and local peak counts. |
+| `job/` | Inspect the source TIFF, smoothing layer and transparent edge mask. |
+
+## Work on a photo
+
+Run commands from the repository root. Replace sample input paths with your own. **Choose a fresh output directory for every run**, including retries after a failed decode.
+
+### 1. Select frames
+
+Put one camera folder under `work/photos/raw/`. Choose one of these commands depending on your source files.
+
+```sh
+node cli.js raw-sheet work/photos/raw work/sheet-01
+node cli.js cull work/photos/previews work/sheet-02
+```
+
+The first command scans RAW files and writes a manifest of previews and skipped files. The second uses existing JPEG or PNG previews. Open the generated `index.html` and click a thumbnail to inspect it. Save your selections before refreshing.
+
+| On screen | Meaning |
+| --- | --- |
+| 待定 · 要修 · 跳过 | Undecided · Edit · Skip |
+| 导出选单 | Download `selection.json` |
+| 局部 · 整图 · 标记样区 | Detail · Full frame · Show sample box |
+| 左 · 旧版 / 对比 / 右 · 新版 | Before · Split view · After |
+
+### 2. Develop one selected frame
+
+For Lightroom edits, create a virtual copy and a snapshot. Export a flattened, correctly oriented **16-bit RGB TIFF with an embedded sRGB profile**. See [Lightroom and Photoshop](docs/editing.en.md).
+
+For a local conversion without Adobe software, try a supported RAW file with LibRaw.
+
+```sh
+node cli.js develop work/photos/raw/frame.ARW work/dev-01
+node cli.js prepare work/dev-01/frame.tif work/layers-01
+```
+
+An embedded preview can work even when sensor decoding fails. Check [camera compatibility and tested samples](docs/raw.en.md) if a file fails. To use your Lightroom export, pass its TIFF path to `prepare` instead.
+
+### 3. Finish in Photoshop on Windows
+
+The optional script requires desktop Photoshop with COM and JSX support. Run it in PowerShell.
+
+```powershell
+.\photoshop\finish.ps1 -Job work/layers-01 -Mix 58 -Edges 29
+```
+
+The script creates `natural.psd` and `natural.jpg` in the job folder. Use `-Lift` if the midtones need more light. For optional GPU denoising, see [layer preparation](docs/editing.en.md#prepare-layers).
+
+### 4. Check the result
+
+Use images with the same crop, orientation and pixel dimensions. The last two arguments give the top-left corner of a 100 × 100 pixel patch, measured from the upper left. Leave a three-pixel margin on all sides.
+
+```sh
+node cli.js compare work/previous/frame.jpg work/layers-01/natural.jpg work/review-01 300 250
+```
+
+Open `work/review-01/index.html`. Check the full image, a flat shadow and a fine edge at comparable brightness. A darker export can reduce the peak count while losing detail.
+
+## Use an AI assistant
+
+Run `npm run setup` to generate local configuration snippets. For a project installation, choose your client in the [setup guide](docs/deploy.en.md).
+
+- [MCP tools and example arguments](docs/agents.en.md)
+- [English prompts for eight clients](docs/prompts.en.md)
+- [Ten grading recipes and eight troubleshooting checks](docs/grading.en.md)
+
+## Local files and privacy
+
+Keep job files under the Git-ignored `work/` directory. Keep each offline HTML page with its companion files. Check exported images for location, author and camera metadata before sharing. The local MCP server processes files on your computer. Review your assistant's file permissions and cloud settings separately.

@@ -1,5 +1,7 @@
 # 可复制的修图提示词
 
+**简体中文** · [English](prompts.en.md)
+
 从通用提示词开始，加入一个任务和对应客户端补充语句。替换目录、文件名和样区坐标。运行 `npm run setup` 后，每个客户端的 `work/clients/<id>/PROMPT.md` 已合并通用提示和客户端建议。支持 MCP Prompts 的客户端也可以请求 `retouch_start`，参数示例为 `{"client":"codex"}`。
 
 ## 通用提示词
