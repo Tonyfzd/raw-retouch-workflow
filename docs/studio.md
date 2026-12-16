@@ -1,4 +1,4 @@
-# RAW Studio 使用指南
+# ShibaRAW 使用指南
 
 **简体中文** · [English](studio.en.md) · [首页](../README.md)
 

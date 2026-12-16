@@ -132,7 +132,7 @@ export async function serve(root,{port=4317,source,open=false}={}){
 if(process.argv[1]===fileURLToPath(import.meta.url)){
   const {values}=parseArgs({options:{source:{type:'string'},open:{type:'boolean'}}});
   const root=resolve(import.meta.dirname,'../work/studio');
-  serve(root,values).then(({url})=>console.log('RAW Studio  ·  '+url+'  ·  Ctrl+C 停止服务'))
+  serve(root,values).then(({url})=>console.log('ShibaRAW — AI Photography Workflow  ·  '+url+'  ·  Ctrl+C 停止服务'))
     .catch(async e=>{
       if(values.open&&!values.source&&e.code==='EADDRINUSE'){
         const url='http://127.0.0.1:4317';

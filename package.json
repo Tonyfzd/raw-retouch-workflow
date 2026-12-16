@@ -2,7 +2,7 @@
   "name": "raw-retouch-workflow",
   "version": "0.1.0",
   "private": true,
-  "description": "Local culling, 16-bit finishing and before/after review for Lightroom Classic and Photoshop",
+  "description": "ShibaRAW — AI Photography Workflow. Your photos. Your style. Your local AI.",
   "type": "module",
   "engines": {
     "node": ">=22.12.0"

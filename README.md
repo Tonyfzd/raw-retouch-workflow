@@ -1,10 +1,12 @@
-# RAW Retouch Workflow
+# ShibaRAW — AI Photography Workflow
+
+*Your photos. Your style. Your local AI.*
 
 **简体中文** · [English](README.en.md)
 
 用 Lightroom Classic 和 Photoshop 处理背光、阴天和长焦照片。保留原片，让暗部颗粒不那么显眼，同时检查细线有没有变软。附本地选片页、可复用的修图脚本、画质对比页和 AI Agent 接口。
 
-## RAW Studio 本地工作台
+## ShibaRAW 本地工作台
 
 安装 Node.js 22.12+ 后，在仓库根目录执行以下命令。首次使用可点「试用合成示例」，在同一个页面完成选片、降噪对比、任务恢复和成片核对。
 

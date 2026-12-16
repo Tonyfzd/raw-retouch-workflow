@@ -1,4 +1,4 @@
-# RAW Studio guide
+# ShibaRAW guide
 
 [简体中文](studio.md) · **English** · [Home](../README.en.md)
 

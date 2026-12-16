@@ -207,7 +207,7 @@ function render(){
  status()
  const length=state.items?.length
  if(!length){
- main.innerHTML=`<div class="welcome"><div class="ridge"><div class="sun"></div></div><small>RAW STUDIO &nbsp; / &nbsp; 01</small><h1>从一组照片开始</h1><p>在本机选片、比较降噪版本，逐张核对交付。</p>
+ main.innerHTML=`<div class="welcome"><div class="ridge"><div class="sun"></div></div><small>ShibaRAW — AI Photography Workflow</small><h1>Your photos. Your style. Your local AI.</h1><p>在本机选片、比较降噪版本，逐张核对交付。</p>
  <div class="row">${btn('new','导入照片','primary')}${btn('demo','试用合成示例')}${state.source?btn('source','读取 '+esc(state.source)):''}</div></div>`
  return
  }
@@ -234,7 +234,7 @@ async function dispatch(op,value){
  if(op==='new')return newProject()
  if(op==='projects')return modal(`<h2>切换项目</h2>${state.projects.map(p=>btn('switch',esc(p.name)+' · '+p.count,'wide',`data-value="${p.id}"`)).join('')}${btn('new','＋ 新建项目','primary wide')}`)
  if(op==='switch'){dialog.close();reset(value);return refresh(true)}
- if(op==='help')return modal('<h2>选片快捷键</h2><p>← / →　切换照片</p><p>P　要修　 X　跳过　 U　待定</p><p>0 – 5　设置星级</p><p>空格　大图预览　　 Esc　关闭弹窗</p><p>选片与星级自动保存到本机。AI 仅给出建议，不会删除照片。</p>')
+ if(op==='help')return modal('<small>ShibaRAW — AI Photography Workflow</small><h2>选片快捷键</h2><p>← / →　切换照片</p><p>P　要修　 X　跳过　 U　待定</p><p>0 – 5　设置星级</p><p>空格　大图预览　　 Esc　关闭弹窗</p><p>选片与星级自动保存到本机。AI 仅给出建议，不会删除照片。</p>')
  if(op==='health')return check()
  if(op==='upload')return $('#files').click()
  if(op==='demo'||op==='source'){dialog.close();toast('正在建立项目…');return action(op)}
