@@ -4,6 +4,19 @@
 
 用 Lightroom Classic 和 Photoshop 处理背光、阴天和长焦照片。保留原片，让暗部颗粒不那么显眼，同时检查细线有没有变软。附本地选片页、可复用的修图脚本、画质对比页和 AI Agent 接口。
 
+## RAW Studio 本地工作台
+
+安装 Node.js 22.12+ 后，在仓库根目录执行以下命令。首次使用可点「试用合成示例」，在同一个页面完成选片、降噪对比、任务恢复和成片核对。
+
+```sh
+npm ci
+npm run studio -- --open
+```
+
+[工作台使用指南](docs/studio.md) · [English guide](docs/studio.en.md) · 默认仅监听 `127.0.0.1:4317`。工作台使用本地轻量模型评估预览图清晰度，选片由用户确认。可直接使用两个本地滤镜，按需连接 Z Process。
+
+## 原有命令行和 Adobe 流程
+
 ```text
 相机预览 → 本地选片页 → 人工勾选 → 选单 JSON
                                      ↓

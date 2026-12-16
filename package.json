@@ -8,6 +8,7 @@
     "node": ">=22.12.0"
   },
   "scripts": {
+    "studio": "node studio/server.js",
     "test": "node --test \"test/*.test.js\"",
     "setup": "node agent/setup.js",
     "doctor": "node agent/doctor.js",

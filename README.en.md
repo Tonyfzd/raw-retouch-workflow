@@ -6,6 +6,17 @@ Cull a shoot, develop a selected RAW file, and compare the finished photo with t
 
 **Try the demo with no camera files, Adobe apps, or GPU.** The browser pages and built-in grading responses currently use Simplified Chinese. This guide translates the controls and includes [English prompts](docs/prompts.en.md) you can paste into your assistant.
 
+## RAW Studio
+
+Install Node.js 22.12 or later and run the following from the repository root.
+
+```sh
+npm ci
+npm run studio -- --open
+```
+
+Open the [studio guide](docs/studio.en.md) for the Chinese controls. Try the synthetic set, rank similar frames, compare denoising variants and verify a JPEG delivery. The local server binds to `127.0.0.1:4317`. It includes two offline filters and optional Z Process integration. The preview classifier makes suggestions and leaves the final choice to you.
+
 ## Quick start
 
 Install Node.js 22.12 or later and npm. In a terminal, run the following commands. On Windows, use `npm.cmd` if PowerShell blocks `npm.ps1`.

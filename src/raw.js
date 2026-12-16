@@ -54,6 +54,17 @@ export async function develop(file,out) {
   },null,2));
 }
 
+export async function rawPreview(file) {
+  const data = await decode(file,true);
+  if (data.kind !== 'embedded') return {data, image:rgb(data)};
+  const image = sharp(data.data);
+  const meta = await image.metadata();
+  if (meta.orientation && meta.orientation !== 1) image.autoOrient();
+  else if (meta.width>=meta.height && [3,5,6].includes(data.flip))
+    image.rotate(({3:180,5:270,6:90})[data.flip]);
+  return {data, image};
+}
+
 export async function rawSheet(folder,out) {
   const entries = await readdir(folder,{withFileTypes:true});
   const candidates = entries.filter(e => e.isFile() && isRaw(e.name))
@@ -72,16 +83,8 @@ export async function rawSheet(folder,out) {
     }
     const [file] = group;
     try {
-      const data = await decode(join(folder,file),true);
+      const {data,image} = await rawPreview(join(folder,file));
       const thumb = cards.length+'.jpg';
-      let image;
-      if (data.kind==='embedded') {
-        image = sharp(data.data);
-        const meta = await image.metadata();
-        if (meta.orientation && meta.orientation !== 1) image.autoOrient();
-        else if (meta.width>=meta.height && [3,5,6].includes(data.flip))
-          image.rotate(({3:180,5:270,6:90})[data.flip]);
-      } else image = rgb(data);
       await image.resize({width:1400,height:1400,fit:'inside',withoutEnlargement:true})
         .jpeg({quality:92}).toFile(join(out,thumb));
       cards.push({file,stem:parse(file).name,thumb,camera:data.camera,kind:data.kind});

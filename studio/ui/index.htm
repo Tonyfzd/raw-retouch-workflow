@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>RAW Studio · 本地摄影工作台</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<header><div class="brand"><svg viewBox="0 0 36 36" width="31" height="31" fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="18" cy="18" r="16"/><path d="M9 5l14 7 8 15M3 14l14-5M4 25l8-14M14 33l-5-14M26 32L12 25M33 21l-14 7M22 3l5 15"/></svg>RAW <b>Studio</b></div>
+<button id="project" data-do="projects"></button><div class="spacer"></div><span id="disk"></span>
+<button class="top" data-do="help">快捷键 <kbd>?</kbd></button>
+<button class="primary" data-do="new">＋ 新建项目</button></header>
+<div class="frame"><aside><small>工作流程</small><nav id="nav"></nav><div class="spacer"></div><section id="connect"></section><div class="foot">RAW RETOUCH &nbsp; / &nbsp; LOCAL</div></aside>
+<main id="main"></main></div>
+<dialog id="dialog"></dialog><div role="status" id="toast"></div>
+<input id="files" type="file" multiple hidden><input id="selection" type="file" accept=".json" hidden>
+<script type="module" src="app.js"></script></body></html>

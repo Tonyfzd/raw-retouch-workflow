@@ -1,0 +1,219 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, statSync, lstatSync } from 'node:fs';
+import { copyFile, writeFile, mkdir } from 'node:fs/promises';
+import { join, parse } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { Worker } from 'node:worker_threads';
+import { isRaw } from '../src/raw.js';
+import { group } from './vision.js';
+import { engines, processFrame, hash } from './process.js';
+
+export const supported=name=>isRaw(name)||/\.(jpg|jpeg|png|tiff?|webp)$/i.test(name);
+const pending=j=>['running','queued'].includes(j.status);
+const get=(list,id)=>{const item=list.find(i=>i.id===id);if(!item)throw Error('未找到记录');return item;};
+function hasOutput(f){
+  const out=f.delivery;
+  if(!out||out.engine!==f.choice)return false;
+  try {
+    const st=lstatSync(out.file);
+    return st.isFile()&&st.size===out.size&&st.mtimeMs===out.time;
+  } catch{return false;}
+}
+function filename(f) {
+  return String(f.id).padStart(4,'0')+'_'+parse(f.name).name.slice(0,80).replace(/[<>:"/\\|?*\x00-\x1f]/g,'_')+'.jpg';
+}
+
+// Keep synchronous pixel loops and external model calls off the HTTP thread.
+function execute(f,job,dir){
+  if(job.type!=='version')return processFrame(f,job,dir);
+  return new Promise((resolve,reject)=>{
+    const w=new Worker(new URL('./worker.js',import.meta.url),{workerData:{f,job,dir},execArgv:[]});
+    w.once('message',m=>m.error?reject(Error(m.error)):resolve(m.value));
+    w.once('exit',()=>reject(Error('处理进程已退出')));
+    w.once('error',reject);
+  });
+}
+
+export class Book {
+  constructor(root,run=execute){
+    this.root=root;
+    this.run=run;
+    mkdirSync(root,{recursive:true});
+    this.path=join(root,'studio.json');
+    this.data=existsSync(this.path)?JSON.parse(readFileSync(this.path,'utf8')):{projects:[],paused:false,rev:0};
+    for(const p of this.data.projects)for(const j of p.jobs)if(j.status==='running'){
+      j.status='failed';j.error='上次运行中断，请检查输出再重试';this.data.paused=true;
+    }
+    this.save();
+  }
+  save(){
+    this.data.rev++;
+    const temp=this.path+'.tmp';
+    writeFileSync(temp,JSON.stringify(this.data),{flush:true});
+    renameSync(temp,this.path);
+  }
+  create(name){
+    const p={id:randomUUID(),name:name.trim().slice(0,80)||'未命名项目',items:[],jobs:[],created:Date.now(),batches:[]};
+    mkdirSync(join(this.root,p.id));
+    this.data.projects.unshift(p);
+    this.save();
+    return p;
+  }
+  project(id){return get(this.data.projects,id);}
+  add(p,sources){
+    const added=sources.map(({file,name})=>{
+      const st=lstatSync(file);
+      if(!st.isFile()||!supported(name))throw Error('不支持的照片');
+      return {source:file,name,time:st.mtimeMs,size:st.size,versions:{},choice:'original',mark:'hold',stars:0};
+    });
+    for(const f of added){
+      f.id=p.items.length+1;p.items.push(f);
+      this.enqueue(p,f,'scan');
+    }
+    this.save();
+  }
+  enqueue(p,f,type,engine){
+    if(p.jobs.some(j=>j.frame===f.id&&j.type===type&&j.engine===engine&&pending(j)))return;
+    p.jobs.push({id:randomUUID(),type,engine,frame:f.id,status:'queued',attempt:0});
+  }
+  action(p,a){
+    if(a.op==='pause')this.data.paused=true;
+    else if(a.op==='resume')this.data.paused=false;
+    else if(a.op==='retry'){
+      const j=get(p.jobs,a.job);
+      if(j.status!=='failed'||p.jobs.some(k=>k.frame===j.frame&&k.type===j.type&&k.engine===j.engine&&pending(k)))
+        throw Error('此任务不可重试');
+      const f=get(p.items,j.frame);
+      if((j.type==='scan'&&f.analysis)||(j.type==='version'&&f.versions[j.engine])||
+          (j.type==='export'&&(hasOutput(f)||f.choice!==j.engine||f.mark!=='edit')))throw Error('任务已过期');
+      j.status='queued';delete j.error;
+    }else if(a.op==='cancel'){
+      const job=get(p.jobs,a.job);
+      if(job.status!=='queued'||job.type==='scan')throw Error('不可取消');
+      job.status='cancelled';
+    }else if(a.op==='selection'){
+      const changes=this.matchSelection(p,a.rows);
+      for(const [f,mark] of changes)f.mark=mark;
+    }else if(a.op==='batch'||a.op==='trial'){
+      const targets=a.op==='batch'?p.items.filter(f=>f.mark==='edit'):[get(p.items,a.frame)];
+      if(!targets.length||targets.some(f=>!f.analysis))throw Error('没有可用选片');
+      if(!Array.isArray(a.engines)||!a.engines.length||!a.engines.every(x=>engines.includes(x)))throw Error('请选择处理引擎');
+      for(const f of targets){
+        for(const e of new Set(['original',...a.engines]))if(!f.versions[e])this.enqueue(p,f,'version',e);
+      }
+    }else if(a.op==='export'){
+      const selected=p.items.filter(f=>f.mark==='edit');
+      if(!selected.length)throw Error('请先标记要修照片');
+      for(const f of selected)if(!hasOutput(f)){
+        if(!f.versions.original)this.enqueue(p,f,'version','original');
+        this.enqueue(p,f,'export',f.choice);
+      }
+    }else if(a.op==='pack'){
+      const rows=this.inventory(p);
+      if(!rows.length||rows.some(r=>!r.ready))throw Error('请补齐导出后再汇总');
+      this.enqueue(p,get(p.items,rows[0].id),'pack');
+    }else if(a.op==='mark'){
+      const f=get(p.items,a.frame);
+      if(!f.analysis)throw Error('请等待分析完成');
+      if(['edit','skip','hold'].includes(a.mark))f.mark=a.mark;
+      if(Number.isInteger(a.stars)&&a.stars>=0&&a.stars<=5)f.stars=a.stars;
+      if(engines.includes(a.choice)&&f.versions[a.choice])f.choice=a.choice;
+    }else throw Error('未知操作');
+    this.save();
+  }
+  stems(p){
+    const key=name=>name.normalize('NFC').toLowerCase();
+    const map=new Map();
+    for(const f of p.items){
+      const stem=key(parse(f.name).name);
+      if(map.has(stem))throw Error('同主名冲突，请按机位分项目使用旧版选单');
+      map.set(stem,f);
+    }
+    return map;
+  }
+  selection(p){
+    this.stems(p);
+    return p.items.map(f=>({stem:parse(f.name).name,status:{edit:'要修',hold:'待定',skip:'跳过'}[f.mark]}));
+  }
+  matchSelection(p,rows){
+    if(!Array.isArray(rows)||!rows.length)throw Error('空选单');
+    const map=this.stems(p);
+    const result=new Map();
+    for(const row of rows){
+      const f=map.get(row.stem.normalize('NFC').toLowerCase());
+      const mark={要修:'edit',待定:'hold',跳过:'skip'}[row.status];
+      if(!f||!f.analysis||result.has(f)||typeof mark!=='string')throw Error('选单有重名、缺图或状态无效，请核对来源');
+      result.set(f,mark);
+    }
+    return result;
+  }
+  async step(){
+    if(this.data.paused||this.busy)return false;
+    const p=this.data.projects.find(x=>x.jobs.some(j=>j.status==='queued'));
+    if(!p)return false;
+    const j=p.jobs.find(x=>x.status==='queued');
+    const f=get(p.items,j.frame);
+    if(j.type==='export'&&(f.choice!==j.engine||f.mark!=='edit')){
+      j.status='cancelled';this.save();return true;
+    }
+    this.busy=true;
+    j.status='running';j.started=Date.now();j.attempt++;delete j.error;delete j.duration;
+    const dir=join(this.root,p.id,randomUUID());
+    j.folder=dir;
+    this.save();
+    try{
+      if(j.type==='pack')await this.pack(p,j,dir);
+      else {
+        const result=await this.run(f,j,dir);
+        if(j.type==='scan'){Object.assign(f,result);group(p.items);}
+        if(j.type==='version')f.versions[j.engine]=result;
+        if(j.type==='export')f.delivery={...result,time:statSync(result.file).mtimeMs};
+      }
+      j.status='done';
+    }catch(e){
+      j.error=String(e.message).slice(0,350);
+      const retryable=['EBUSY','EMFILE','ENFILE'].includes(e.code)&&j.attempt===1&&j.type!=='pack';
+      j.status=retryable?'queued':'failed';
+      if(retryable)await new Promise(r=>setTimeout(r,400));
+    }
+    finally{j.duration=Date.now()-j.started;this.busy=false;this.save();}
+    return true;
+  }
+  async drain(){
+    while(await this.step())await new Promise(resolve=>setImmediate(resolve));
+  }
+  async pack(p,j,dir){
+    const rows=this.inventory(p);
+    if(!rows.length||rows.some(r=>!r.ready))throw Error('交付不齐，请先补导缺少的照片');
+    await mkdir(dir);
+    for(const row of rows){
+      const f=get(p.items,row.id);
+      const file=join(dir,row.filename);
+      await copyFile(f.delivery.file,file,1);
+      if(await hash(file)!==row.sha256){
+        f.delivery.time=-1;throw Error('文件校验失败，请重新导出 '+row.name);
+      }
+    }
+    if(JSON.stringify(rows)!==JSON.stringify(this.inventory(p)))throw Error('选片或版本有变，请重新汇总');
+    await writeFile(join(dir,'manifest.json'),JSON.stringify(rows,null,2),{flag:'wx'});
+    p.batches.unshift({dir,count:rows.length,created:Date.now()});
+  }
+  inventory(p){
+    return p.items.filter(f=>f.mark==='edit').map(f=>{
+      const ready=hasOutput(f);
+      return {id:f.id,name:f.name,filename:filename(f),engine:f.choice,ready,
+        ...(ready&&{sha256:f.delivery.sha256,width:f.delivery.width,height:f.delivery.height})};
+    });
+  }
+  view(p){
+    const projects=this.data.projects.map(({id,name,items})=>({id,name,count:items.length}));
+    const {paused,rev}=this.data;
+    if(!p)return {projects,paused,rev};
+    const items=p.items.map(f=>{
+      const {source,delivery,thumb,preview,versions,analysis,...rest}=f;
+      const a=analysis&&{...analysis,signature:undefined};
+      return {...rest,analysis:a,versions:Object.fromEntries(Object.entries(versions).map(([id,v])=>[id,v.qa]))};
+    });
+    const jobs=p.jobs.map(({folder,...j})=>j);
+    return {projects,paused,rev,items,jobs,id:p.id,name:p.name,batches:p.batches,inventory:this.inventory(p)};
+  }
+}
