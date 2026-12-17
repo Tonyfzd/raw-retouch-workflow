@@ -1,7 +1,10 @@
+import {gradePage,mountEditor,toneCommand,toneInput,titleOf} from './editor.js'
+let gradeBase=''
 const $=q=>document.querySelector(q), main=$('#main'), dialog=$('#dialog')
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const icons={
  select:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+ grade:'M4 5h4m4 0h8M4 12h10m4 0h2M4 19h3m4 0h9 M8 5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0M14 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0M7 19a2 2 0 1 0 4 0a2 2 0 1 0 -4 0',
  lab:'M8 3h8 M10 3v7L3 20q0 1 1 1h16q1 0 1-1l-7-10V3 M7 15h10',
  queue:'M10 5h11M10 12h11M10 19h11M3 5l1 1 2-3 M3 12l1 1 2-3 M3 19l1 1 2-3',
  deliver:'M3 13v7h18v-7M12 3v12m-5-5 5 5 5-5',
@@ -10,7 +13,7 @@ const icons={
  play:'M6 3l15 9-15 9z',check:'M4 12l5 5L20 6', eye:'M2 12Q12 -3 22 12Q12 27 2 12M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0'
 }
 const icon=n=>`<svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round" viewBox="0 0 24 24"><path d="${icons[n]}"/></svg>`
-const titles={select:'智能选片',lab:'降噪实验室',queue:'任务队列',deliver:'成片交付'}
+const titles={select:'智能选片',lab:'降噪实验室',grade:'调色工作室',queue:'任务队列',deliver:'成片交付'}
 const marks={edit:'要修',hold:'待定',skip:'跳过'}, labels={soft:'疑似偏软',pick:'优选',review:'待复核',unknown:'纹理不足',light:'检查曝光',similar:'相似帧'}
 const engines={original:'基准显影',local:'局部平滑',median:'中值滤波',guided:'Z · Guided',scunet:'Z · SCUNet',waifu2x:'waifu2x'}
 const tasks={scan:'预览分析',version:'生成版本',export:'导出 JPEG',pack:'汇总交付'}
@@ -90,7 +93,7 @@ function detail(f){
  <div class="metric">高光截断 / 暗部截断<b>${a.white}% / ${a.dark}%</b></div>
  <p>${f.similar>1?btn('group',`相似组 · ${f.similar} 张 ${icon('arrow')}`,'link'):'未发现相似帧'}</p>
  <p>分数来自预览图的边缘模型，仅供参考。请放大核对实际焦点。</p>
- ${btn('lab','比较降噪版本 '+icon('arrow'),'primary wide')}</section>`
+ ${btn('grade','进入调色工作室 '+icon('arrow'),'primary wide')}${btn('lab','比较降噪版本','wide')}</section>`
 }
 function sheet(){
  const all=state.items, data=list(),pages=Math.max(1,Math.ceil(data.length/pageSize))
@@ -123,10 +126,10 @@ function lab(){
  if(!f?.analysis)return `<div class="blank">请先在选片页选中一张已分析的照片${btn('select','回到选片')}</div>`
  const k=Object.keys(f.versions),qa=f.versions, base=qa.original
  const key=id+'/'+f.id
- if(!orders.has(key)||orders.get(key).length!==k.length)orders.set(key,k.filter(x=>x!=='original').sort(()=>Math.random()-.5))
+ if(!orders.has(key)||orders.get(key).length!==k.filter(e=>e!=='original').length)orders.set(key,k.filter(x=>x!=='original').sort(()=>Math.random()-.5))
  const vs=blind?['original',...orders.get(key)].filter(x=>qa[x]):k
  if(!qa[variant])variant=vs.at(-1)
- const label=e=>blind&&e!=='original'?'版本 '+String.fromCharCode(64+vs.indexOf(e)):engines[e]
+ const label=e=>blind&&e!=='original'?'版本 '+String.fromCharCode(64+vs.indexOf(e)):titleOf(f,e,engines)
  const a=qa[variant],pt=manualPoint?.key===key?manualPoint.point:f.analysis[region]
  const renderImg=v=>`<img class="proof" style="${zoom?`width:${Math.min(base.width,850)*zoom}px;height:${Math.min(base.height,650)*zoom}px`:''}" src="${photo(f,zoom?'crop':'view',v,pt)}">`
  const dataRow=(name,sub)=>`<div class="metric">${name}<b>${sub}</b></div>`
@@ -142,7 +145,7 @@ function lab(){
  <div class="spacer"></div>${['shadow','detail'].map(r=>btn('region',r==='shadow'?'暗部':'细节',region===r&&zoom&&manualPoint?.key!==key?'active':'',`data-value="${r}"`)).join('')}</div>
  <p>拖动分隔线比较两侧。全图模式下按住 Shift 单击可选取放大位置，右侧指标仍取自动样区。默认基准是独立显影或导入的图像。</p>
  <div class="row"><b>${base.width} × ${base.height}</b><div class="spacer"></div>
- ${btn('choose',f.choice===variant&&f.mark==='edit'?'已选作交付版本':icon('check')+' 选用并标记要修','primary')}</div>`:
+ ${btn('tograde','继续调色')}${btn('choose',f.choice===variant&&f.mark==='edit'?'已选作交付版本':icon('check')+' 选用并标记要修','primary')}</div>`:
  `<div class="compare"><img class="proof" src="${photo(f,'view')}"></div><p>这是选片预览。勾选右侧引擎，生成独立的基准和试修版本。RAW 使用 LibRaw 显影，不应用 Lightroom 调整。</p>`}
  </div><div class="inspector"><section class="details">
  <small>可用引擎</small>${Object.keys(engines).slice(1).map(e=>{
@@ -182,7 +185,7 @@ function queue(){
  <p>${done} / ${total} 已完成 · ${failed} 失败 · ${eta?'按最近同类任务估计还需约 '+Math.ceil(eta/1000)+' 秒 · ':''}暂停将在当前任务结束后生效，关闭网页不影响本机服务。</p>
  <div class="track"><div style="width:${total?done/total*100:0}%"></div></div></div>
  <div class="filters">${Object.entries({all:'全部',...stages}).map(([k,v])=>btn('jobfilter',v,jobFilter===k?'active':'',`data-value="${k}"`)).join('')}</div>
- <div class="table">${rows.slice(0,queueLimit).map(j=>`<div class="tr"><div><b>${esc(state.items[j.frame-1]?.name)}</b><p>${tasks[j.type]} ${engines[j.engine]||''} · 第 ${j.attempt||1} 次</p>
+ <div class="table">${rows.slice(0,queueLimit).map(j=>`<div class="tr"><div><b>${esc(state.items[j.frame-1]?.name)}</b><p>${j.grade?'渲染调色':tasks[j.type]} ${titleOf(state.items[j.frame-1],j.engine,engines)} · 第 ${j.attempt||1} 次</p>
  ${j.error?`<p class="warn">${esc(j.error)}</p>`:''}</div><em class="${j.status}">${stages[j.status]}</em>
  <span>${j.duration!=null?(j.duration/1000).toFixed(1)+' s':'—'}</span>
  <div>${j.status==='failed'?btn('retry','重试','',`data-value="${j.id}"`):j.status==='queued'&&j.type!=='scan'?btn('cancel','取消','',`data-value="${j.id}"`):''}</div></div>`).join('')||'<p>没有符合条件的任务</p>'}</div>
@@ -196,7 +199,7 @@ function deliver(){
  <div class="toolbar">${btn('export','补齐导出 · '+(rows.length-ready),'primary',ready===rows.length?'disabled':'')}
  ${btn('pack','校验并汇总到新文件夹','',!rows.length||ready!==rows.length?'disabled':'')}${btn('inventory','下载核对清单')}${btn('verify','刷新核对')}</div></div>
  ${state.batches.map((b,i)=>`<div class="panel"><b>已交付快照 · ${b.count} 张 · ${new Date(b.created).toLocaleString()}</b><p>${esc(b.dir)}</p>${!i&&navigator.userAgent.includes('Windows')?btn('reveal','打开最新文件夹'):''}</div>`).join('')}
- <div class="table">${rows.map(r=>`<div class="tr"><div><b>${esc(r.name)}</b><p>${engines[r.engine]} · ${r.ready?r.width+' × '+r.height:'等待导出'}</p></div><em class="${r.ready?'done':'pending'}">${r.ready?'已就绪':'缺少'}</em>
+ <div class="table">${rows.map(r=>`<div class="tr"><div><b>${esc(r.name)}</b><p>${titleOf(state.items[r.id-1],r.engine,engines)} · ${r.ready?r.width+' × '+r.height:'等待导出'}</p></div><em class="${r.ready?'done':'pending'}">${r.ready?'已就绪':'缺少'}</em>
  ${btn('edit','换版本','',`data-value="${r.id}"`)}${r.ready?`<a href="${photo({id:r.id},'final')}" download>下载</a>`:'<span></span>'}</div>`).join('')||'<p>回到智能选片，标记要修的照片。</p>'}</div>`
 }
 function render(){
@@ -207,7 +210,7 @@ function render(){
  status()
  const length=state.items?.length
  if(!length){
- main.innerHTML=`<div class="welcome"><div class="ridge"><div class="sun"></div></div><small>ShibaRAW — AI Photography Workflow</small><h1>Your photos. Your style. Your local AI.</h1><p>在本机选片、比较降噪版本，逐张核对交付。</p>
+ main.innerHTML=`<div class="welcome"><div class="ridge"><div class="sun"></div></div><small>ShibaRAW — AI Photography Workflow</small><h1>Your photos. Your style. Your local AI.</h1><p>在本机选片、对比降噪、调整色彩，逐张核对交付。</p>
  <div class="row">${btn('new','导入照片','primary')}${btn('demo','试用合成示例')}${state.source?btn('source','读取 '+esc(state.source)):''}</div></div>`
  return
  }
@@ -216,12 +219,13 @@ function render(){
  <div class="stats"><span><b>${length}</b> 照片</span><span><b>${state.inventory.length}</b> 要修</span>
  <span><b>${state.inventory.filter(r=>r.ready).length}</b> 就绪</span></div></div>
  ${work||fail||state.paused?`<button class="notice" data-do="queue">${state.paused?'已暂停 · ':''}${work} 项排队或执行中 &nbsp; ${fail?fail+' 项失败，查看原因':'查看队列'} ${icon('arrow')}</button>`:''}
- ${{select:sheet,lab,queue,deliver}[tab]()}`
+ ${{select:sheet,lab,grade:()=>gradePage({f:get(),id,engines,btn,icon,esc,photo,selected:state.inventory.length,force:gradeBase,state,toast,render,action}),queue,deliver}[tab]()}`
+ if(tab==='grade'){gradeBase='';mountEditor()}
  if(restore&&$('#search')){$('#search').focus();$('#search').setSelectionRange(pos,pos)}
 }
 
 function walk(n){
- const l=tab==='lab'?state.items.filter(f=>f.analysis):list()
+ const l=['lab','grade'].includes(tab)?state.items.filter(f=>f.analysis):list()
  if(!l.length)return
  const idx=Math.max(0,Math.min(l.length-1,l.findIndex(f=>f.id===focus)+n))
  focus=l[idx].id;variant='';page=Math.floor(idx/pageSize);render()
@@ -239,6 +243,8 @@ async function dispatch(op,value){
  if(op==='upload')return $('#files').click()
  if(op==='demo'||op==='source'){dialog.close();toast('正在建立项目…');return action(op)}
  if(!id)return newProject()
+ if(op.startsWith('tone-'))return toneCommand(op.slice(5),value)
+ if(op==='tograde'){gradeBase=variant;op='grade'}
  if(op in titles){tab=op;main.scrollTop=0;render();return}
  if(op==='filter'){filter=value;page=0;focus=list()[0]?.id||1}
  if(op==='group'){currentGroup=f.group;filter='group';page=0}
@@ -295,7 +301,7 @@ document.addEventListener('keydown',e=>{
  if(dialog.open||e.ctrlKey||e.metaKey||e.altKey||['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return
  const k=e.key.toLowerCase()
  if(k==='?')return safe(dispatch)('help')
- if(!id||!['select','lab'].includes(tab))return
+ if(!id||!['select','lab','grade'].includes(tab))return
  if(k==='arrowright'||k==='arrowleft')return walk(k==='arrowright'?1:-1)
  if(tab!=='select'||!list().length)return
  if(k===' '){e.preventDefault();return safe(dispatch)('expand')}
@@ -304,6 +310,7 @@ document.addEventListener('keydown',e=>{
 })
 main.addEventListener('input',e=>{
  const el=e.target
+ if(tab==='grade')toneInput(el)
  if(el.id==='split'){split=el.value;$('#proof').style.setProperty('--split',split+'%')}
  if(el.id==='search'){search=el.value;page=0;render()}
  if(el.id==='sort'){sort=el.value;page=0;focus=list()[0]?.id||1;render()}

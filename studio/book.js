@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, statSync, lstatSync } from 'node:fs';
 import { copyFile, writeFile, mkdir } from 'node:fs/promises';
 import { join, parse } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { settings } from './ui/color.js';
+import { randomUUID, createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { isRaw } from '../src/raw.js';
 import { group } from './vision.js';
@@ -71,9 +72,9 @@ export class Book {
     }
     this.save();
   }
-  enqueue(p,f,type,engine){
+  enqueue(p,f,type,engine,grade){
     if(p.jobs.some(j=>j.frame===f.id&&j.type===type&&j.engine===engine&&pending(j)))return;
-    p.jobs.push({id:randomUUID(),type,engine,frame:f.id,status:'queued',attempt:0});
+    p.jobs.push({id:randomUUID(),type,engine,grade,frame:f.id,status:'queued',attempt:0});
   }
   action(p,a){
     if(a.op==='pause')this.data.paused=true;
@@ -93,6 +94,25 @@ export class Book {
     }else if(a.op==='selection'){
       const changes=this.matchSelection(p,a.rows);
       for(const [f,mark] of changes)f.mark=mark;
+    }else if(a.op==='grade'||a.op==='gradeBatch'){
+      const params=settings(a.params);
+      if(!Object.values(params).some(Boolean))throw Error('请先调整参数或选择预设');
+      const batch=a.op==='gradeBatch';
+      const targets=batch?p.items.filter(f=>f.mark==='edit'):[get(p.items,a.frame)];
+      if(!targets.length||targets.some(f=>!f.analysis))throw Error('没有可用选片');
+      // A batch preserves each frame's chosen denoiser and replaces the color pass.
+      const jobs=targets.map(f=>{
+        const base=batch?(f.versions[f.choice]?.qa.grade?.base??f.choice):a.base;
+        if(!engines.includes(base)||(base!=='original'&&!f.versions[base]))
+          throw Error('找不到调色底图');
+        const grade={base,params};
+        const engine='grade-'+createHash('sha256').update(JSON.stringify(grade)).digest('hex').slice(0,16);
+        return {f,grade,engine};
+      });
+      for(const {f,grade,engine} of jobs){
+        if(!f.versions.original)this.enqueue(p,f,'version','original');
+        if(!f.versions[engine])this.enqueue(p,f,'version',engine,grade);
+      }
     }else if(a.op==='batch'||a.op==='trial'){
       const targets=a.op==='batch'?p.items.filter(f=>f.mark==='edit'):[get(p.items,a.frame)];
       if(!targets.length||targets.some(f=>!f.analysis))throw Error('没有可用选片');
@@ -116,7 +136,7 @@ export class Book {
       if(!f.analysis)throw Error('请等待分析完成');
       if(['edit','skip','hold'].includes(a.mark))f.mark=a.mark;
       if(Number.isInteger(a.stars)&&a.stars>=0&&a.stars<=5)f.stars=a.stars;
-      if(engines.includes(a.choice)&&f.versions[a.choice])f.choice=a.choice;
+      if(typeof a.choice==='string'&&Object.hasOwn(f.versions,a.choice))f.choice=a.choice;
     }else throw Error('未知操作');
     this.save();
   }
@@ -200,7 +220,7 @@ export class Book {
   inventory(p){
     return p.items.filter(f=>f.mark==='edit').map(f=>{
       const ready=hasOutput(f);
-      return {id:f.id,name:f.name,filename:filename(f),engine:f.choice,ready,
+      return {id:f.id,name:f.name,filename:filename(f),engine:f.choice,ready,grade:f.versions[f.choice]?.qa.grade,
         ...(ready&&{sha256:f.delivery.sha256,width:f.delivery.width,height:f.delivery.height})};
     });
   }

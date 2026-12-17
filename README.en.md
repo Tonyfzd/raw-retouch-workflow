@@ -17,7 +17,9 @@ npm ci
 npm run studio -- --open
 ```
 
-Open the [studio guide](docs/studio.en.md) for the Chinese controls. Try the synthetic set, rank similar frames, compare denoising variants and verify a JPEG delivery. The local server binds to `127.0.0.1:4317`. It includes two offline filters and optional Z Process integration. The preview classifier makes suggestions and leaves the final choice to you.
+Open the [studio guide](docs/studio.en.md) for the Chinese controls. Try the synthetic set, rank similar frames, compare denoising variants, grade a frame and verify a JPEG delivery. The local server binds to `127.0.0.1:4317`. It includes two offline filters and optional Z Process integration. The preview classifier makes suggestions and leaves the final choice to you.
+
+The [color editor](docs/studio.en.md#调色工作室--color-editor) offers ten starting looks, automatic light adjustments and eight color bands. Start from a baseline or denoised image, save a local recipe, generate a separate 16-bit sRGB TIFF and choose a version for JPEG delivery.
 
 ## Quick start
 

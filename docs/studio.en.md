@@ -33,6 +33,19 @@ Drag the divider, switch between fit and 100%, 200% or 400%, or Shift-click the 
 
 Measurements use fixed 100 × 100 patches. Shadow readouts include mean brightness, [bright peaks](editing.en.md) and a noise estimate from the median absolute Laplacian. The detail ratio compares strong gradients. Inspect differences in brightness above 3 levels or edge ratios outside 80–120%. Texture can affect the estimates. Check actual pixels before judging smoothing or halos.
 
+## 调色工作室 · Color editor
+
+1. Choose a frame and open **调色工作室**, or select a variant in the denoise lab and click **继续调色**. The **底图** menu switches between the baseline and available denoised images.
+2. Pick one of ten thumbnails based on the [grading guide](grading.en.md). Each look replaces the current global settings. Undo restores the previous settings. Local masking and Photoshop instructions in the guide remain separate.
+3. **光线** controls exposure in 0.01 EV steps, contrast, highlights, shadows, whites and blacks. **自动明暗** estimates exposure, highlights and shadows from the base preview. **色彩** controls warmth, tint, vibrance, saturation and monochrome blending. **分色饱和度** adjusts red, orange, yellow, green, cyan, blue, purple and magenta. Click a numeric value to reset that control.
+4. Drag the **前后对比** divider. RGB histograms and clipping percentages use the graded preview. **曝光警告** shows pixels with a clipped high channel in red and pure black pixels in blue. Overlays stay out of exports.
+5. **生成全尺寸版本** queues a separate 16-bit sRGB TIFF. For RAW files, the first run develops the full sensor data through LibRaw. The result may differ from an embedded preview. Color adjustments operate on developed RGB. Clipped channels cannot be recovered. Import an existing rendered TIFF to preserve Lightroom edits.
+6. Download the TIFF or click **选用此版并标记要修** and export from Delivery. Reload the base and parameters from **已生成版本**. Use the denoise lab to inspect a rendered version at 100%. Resetting controls leaves rendered files intact.
+
+The browser keeps drafts per frame and up to 40 edits of undo history during a session. **复制参数** and **粘贴参数** copy values between frames. Use **导出配方** and **导入配方** for a portable `ShibaRAW-color.json` file containing global settings and a format version. This format is separate from XMP and Z Process workflows.
+
+**同步到要修** asks for confirmation before generating candidates for the Edit selection only. Each frame keeps its chosen baseline or denoiser. For a previously graded image, processing starts from its underlying base. Identical versions are reused. Check each result before changing its delivery choice. The batch manifest includes the chosen grade and base.
+
 ## 任务队列 · Queue
 
 Projects share a serial queue. **暂停全部项目** pauses after the current job. **继续全部项目** resumes. Failed jobs remain isolated. Some temporary file errors trigger one retry. On restart, interrupted jobs are flagged and the queue pauses for review. Inspect existing output, then use **重试** and resume. Each attempt gets a fresh directory. Recover a failed base before its dependent jobs.

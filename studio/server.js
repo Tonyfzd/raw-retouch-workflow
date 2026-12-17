@@ -43,8 +43,8 @@ export async function serve(root,{port=4317,source,open=false}={}){
         req.headers['sec-fetch-site']==='cross-site')throw Error('Local requests only');
       const url=new URL(req.url,'http://'+host), path=url.pathname;
       const q=key=>url.searchParams.get(key);
-      if(req.method==='GET'&&['/','/app.js','/style.css'].includes(path)){
-        res.setHeader('Content-Type',({'/':'text/html','/app.js':'text/javascript','/style.css':'text/css'})[path]+'; charset=utf-8');
+      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js'].includes(path)){
+        res.setHeader('Content-Type',({'/':'text/html','/app.js':'text/javascript','/color.js':'text/javascript','/editor.js':'text/javascript','/style.css':'text/css'})[path]+'; charset=utf-8');
         return res.end(await readFile(join(ui,path==='/'?'index.htm':path.slice(1))));
       }
       const p=q('id')?book.project(q('id')):book.data.projects[0];
@@ -66,6 +66,11 @@ export async function serve(root,{port=4317,source,open=false}={}){
         if(path==='/photo'){
           const f=p.items.find(x=>x.id===Number(q('f')));
           const mode=q('type'),v=Object.hasOwn(f.versions,q('v'))?f.versions[q('v')]:null;
+          if(mode==='master'&&v?.qa.grade){
+            res.setHeader('Content-Type','image/tiff');
+            res.setHeader('Content-Disposition','attachment; filename="ShibaRAW-'+f.id+'-'+q('v')+'.tif"');
+            return await pipeline(createReadStream(v.file),res);
+          }
           if(mode==='crop'&&v){
             const {width,height}=v.qa;
             const w=Math.min(width,850),h=Math.min(height,650);

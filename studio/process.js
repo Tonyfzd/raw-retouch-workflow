@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import { settings, transform } from './ui/color.js';
 import { createReadStream } from 'node:fs';
 import { mkdir, lstat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -42,14 +43,32 @@ async function base(f,dir){
   await checkTiff(file);
   return file;
 }
-async function version(f,dir,engine){
+async function renderColor(input,dir,params){
+  const {data,info:{width,height,channels}}=await sharp(input).toColourspace('rgb16')
+    .raw({depth:'ushort'}).toBuffer({resolveWithObject:true});
+  if(channels!==3)throw Error('调色需要 RGB 图像');
+  const pixels=new Uint16Array(data.buffer,data.byteOffset,data.byteLength/2);
+  transform(pixels,3,settings(params));
+  const file=join(dir,'graded.tif');
+  await sharp(pixels,{raw:{width,height,channels}}).toColourspace('rgb16')
+    .withIccProfile('srgb').tiff({compression:'lzw'}).toFile(file);
+  await checkTiff(file);
+  return file;
+}
+
+async function version(f,dir,engine,grade){
   const original=f.versions.original;
   const warnings=[];
   let file;
   if(engine==='original')file=await base(f,dir);
   else {
     if(!original)throw Error('基准显影未完成，请先重试基准任务');
-    if(engine==='local'||engine==='waifu2x'){
+    if(grade){
+      const input=f.versions[grade.base];
+      if(!input)throw Error('调色底图缺失');
+      file=await renderColor(input.file,dir,grade.params);
+      warnings.push(...input.qa.warnings.filter(w=>w.includes('Subject protection')));
+    }else if(engine==='local'||engine==='waifu2x'){
       if(engine==='waifu2x'&&!process.env.RETOUCH_MODEL)throw Error('请先配置 RETOUCH_MODEL');
       await prepare(original.file,dir,engine==='local'?undefined:process.env.RETOUCH_MODEL);
       file=join(dir,'smooth.png');
@@ -66,6 +85,7 @@ async function version(f,dir,engine){
   const meta=await sharp(file).metadata();
   if(meta.depth!=='ushort'||meta.channels!==3)throw Error('未能保留 16 位 RGB');
   const qa=await quality(file,f.analysis,original?.qa);
+  if(grade)qa.grade=grade;
   qa.warnings.push(...warnings);
   const preview=join(dir,'view.jpg');
   await sharp(file).resize(2000,2000,{fit:'inside',withoutEnlargement:true}).jpeg({quality:96}).toFile(preview);
@@ -77,7 +97,7 @@ export async function processFrame(f,job,dir){
   await mkdir(dir,{recursive:false});
   let value;
   if(job.type==='scan')value=await scan(f,dir);
-  if(job.type==='version')value=await version(f,dir,job.engine);
+  if(job.type==='version')value=await version(f,dir,job.engine,job.grade);
   if(job.type==='export'){
     const v=f.versions[job.engine];
     if(!v)throw Error('请先生成所选版本');
