@@ -6,11 +6,23 @@ import { settings } from './ui/color.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { isRaw } from '../src/raw.js';
+import { eligible, stageDng, verifyDng } from './recovery.js';
 import { group } from './vision.js';
 import { engines, processFrame, hash } from './process.js';
 
 export const supported=name=>isRaw(name)||/\.(jpg|jpeg|png|tiff?|webp)$/i.test(name);
-const pending=j=>['running','queued'].includes(j.status);
+const pending=j=>['running','queued','blocked'].includes(j.status);
+const baseline=j=>j.type==='version'&&j.engine==='original';
+const downstream=j=>j.type==='export'||j.type==='version'&&!baseline(j);
+const lastBase=(p,f)=>p.jobs.findLast(j=>j.frame===f.id&&baseline(j));
+function resumeFrame(p,f){
+  for(const j of p.jobs){
+    if(j.frame!==f.id||j.status!=='blocked')continue;
+    const valid=j.type==='export'?f.mark==='edit'&&f.choice===j.engine&&!hasOutput(f):
+      f.mark!=='skip'&&(!j.requestMark||f.mark===j.requestMark)&&!f.versions[j.engine];
+    j.status=valid?'queued':'cancelled';
+  }
+}
 const get=(list,id)=>{const item=list.find(i=>i.id===id);if(!item)throw Error('未找到记录');return item;};
 function hasOutput(f){
   const out=f.delivery;
@@ -29,7 +41,7 @@ function execute(f,job,dir){
   if(job.type!=='version')return processFrame(f,job,dir);
   return new Promise((resolve,reject)=>{
     const w=new Worker(new URL('./worker.js',import.meta.url),{workerData:{f,job,dir},execArgv:[]});
-    w.once('message',m=>m.error?reject(Error(m.error)):resolve(m.value));
+    w.once('message',m=>m.error?reject(Object.assign(Error(m.error),{code:m.code})):resolve(m.value));
     w.once('exit',()=>reject(Error('处理进程已退出')));
     w.once('error',reject);
   });
@@ -66,7 +78,7 @@ export class Book {
   project(id){return get(this.data.projects,id);}
   async deleteProject(id){
     const p=this.project(id);
-    if(p.jobs.some(j=>j.status==='running'))throw Error('项目有任务正在运行，请先暂停并等待当前任务结束');
+    if(this.recovering?.p===p||p.jobs.some(j=>j.status==='running'))throw Error('项目有任务正在运行，请先暂停并等待当前任务结束');
     const dir=resolve(join(this.root,p.id));
     if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(p.id)||dirname(dir)!==resolve(this.root))throw Error('项目目录异常');
     if(existsSync(dir)&&!lstatSync(dir).isDirectory())throw Error('项目目录异常');
@@ -89,7 +101,43 @@ export class Book {
   }
   enqueue(p,f,type,engine,grade){
     if(p.jobs.some(j=>j.frame===f.id&&j.type===type&&j.engine===engine&&pending(j)))return;
-    p.jobs.push({id:randomUUID(),type,engine,grade,frame:f.id,status:'queued',attempt:0});
+    const job={id:randomUUID(),type,engine,grade,frame:f.id,status:'queued',attempt:0};
+    if(!f.versions.original&&lastBase(p,f)?.status==='failed'){
+      if(baseline(job))return; // Only an explicit retry can repeat a failed decode.
+      if(downstream(job))job.status='blocked';
+    }
+    if(downstream(job))job.requestMark=f.mark;
+    p.jobs.push(job);
+  }
+  async recover(p,jobId,op,candidateId,upload){
+    const j=get(p.jobs,jobId), f=get(p.items,j.frame);
+    if(this.recovering||lastBase(p,f)!==j||!eligible(f,j))throw Error('Recovery unavailable. Refresh the queue.');
+    this.recovering={p,f};
+    try{
+      if(op==='manual'||op==='adobe'){
+        if(f.candidate||!!upload!==(op==='manual'))throw Error('Candidate already pending or invalid request');
+        try{f.candidate=await stageDng(f,join(this.root,p.id),upload);}
+        catch(e){
+          if(e.message==='Frame mismatch'||e.message==='Aspect mismatch')throw Error('机型、拍摄参数或比例不符，或时间缺失 / Frame mismatch or missing metadata');
+          if(e.message==='RAW / XMP changed')throw Error('原片或 XMP 已变化 / Source or sidecar changed');
+          throw Error('无法转换或校验 DNG，请检查源文件、格式和磁盘空间 / DNG conversion or verification failed');
+        }
+      }else{
+        const c=f.candidate;
+        if(!c||c.info.id!==candidateId)throw Error('Candidate expired');
+        if(op==='accept'){
+          try{await verifyDng(f,c);}
+          catch{throw Error('源文件或候选已变化，请放弃并重新核对 / Recovery integrity check failed');}
+          f.versions.original=c.version;
+          f.recovery={method:c.info.method,sourceSha256:c.sums[0],dngSha256:c.sha,at:Date.now()};
+          j.status='done';j.recovered=c.info.method;delete j.error;
+          resumeFrame(p,f);
+        }else if(op!=='reject')throw Error('Invalid recovery action');
+        delete f.candidate;
+      }
+      this.save();
+      return f.candidate?.info??null;
+    }finally{this.recovering=null;}
   }
   action(p,a){
     if(a.op==='pause')this.data.paused=true;
@@ -106,7 +154,7 @@ export class Book {
       for(const j of p.jobs){
         if(j.status!=='failed'||p.jobs.some(k=>k.frame===j.frame&&k.type===j.type&&k.engine===j.engine&&pending(k)))continue;
         const f=p.items.find(i=>i.id===j.frame);
-        if(!f||(j.type==='scan'&&f.analysis)||(j.type==='version'&&f.versions[j.engine])||
+        if(!f||baseline(j)&&(this.recovering?.f===f||f.candidate)||(j.type==='scan'&&f.analysis)||(j.type==='version'&&f.versions[j.engine])||
             (j.type==='export'&&(hasOutput(f)||f.choice!==j.engine||f.mark!=='edit')))continue;
         j.status='queued';delete j.error;count++;
       }
@@ -118,13 +166,17 @@ export class Book {
       if(j.status!=='failed'||p.jobs.some(k=>k.frame===j.frame&&k.type===j.type&&k.engine===j.engine&&pending(k)))
         throw Error('此任务不可重试');
       const f=get(p.items,j.frame);
+      if(baseline(j)&&(this.recovering?.f===f||f.candidate))throw Error('Review the DNG first');
       if((j.type==='scan'&&f.analysis)||(j.type==='version'&&f.versions[j.engine])||
           (j.type==='export'&&(hasOutput(f)||f.choice!==j.engine||f.mark!=='edit')))throw Error('任务已过期');
       j.status='queued';delete j.error;
     }else if(a.op==='cancel'){
       const job=get(p.jobs,a.job);
-      if(job.status!=='queued'||job.type==='scan')throw Error('不可取消');
+      if(!['queued','blocked'].includes(job.status)||job.type==='scan')throw Error('不可取消');
       job.status='cancelled';
+      if(baseline(job))for(const task of p.jobs){
+        if(task.frame===job.frame&&downstream(task)&&pending(task))task.status='cancelled';
+      }
     }else if(a.op==='selection'){
       const changes=this.matchSelection(p,a.rows);
       for(const [f,mark] of changes)f.mark=mark;
@@ -214,8 +266,11 @@ export class Book {
     if(j.type==='export'&&(f.choice!==j.engine||f.mark!=='edit')){
       j.status='cancelled';this.save();return true;
     }
+    if(downstream(j)&&!f.versions.original){
+      j.status='blocked';this.save();return true;
+    }
     this.busy=true;
-    j.status='running';j.started=Date.now();j.attempt++;delete j.error;delete j.duration;
+    j.status='running';j.started=Date.now();j.attempt++;delete j.error;delete j.duration;delete j.code;
     const dir=join(this.root,p.id,randomUUID());
     j.folder=dir;
     this.save();
@@ -225,13 +280,18 @@ export class Book {
         const result=await this.run(f,j,dir);
         if(j.type==='scan'){Object.assign(f,result);group(p.items);}
         if(j.type==='version')f.versions[j.engine]=result;
+        if(baseline(j))resumeFrame(p,f);
         if(j.type==='export')f.delivery={...result,time:statSync(result.file).mtimeMs};
       }
       j.status='done';
     }catch(e){
+      if(typeof e.code==='string')j.code=e.code;
       j.error=String(e.message).replaceAll(f.source,()=>f.name).slice(0,350);
       const retryable=['EBUSY','EMFILE','ENFILE'].includes(e.code)&&j.attempt===1&&j.type!=='pack';
       j.status=retryable?'queued':'failed';
+      if(!retryable&&baseline(j))for(const task of p.jobs){
+        if(task.frame===f.id&&downstream(task)&&task.status==='queued')task.status='blocked';
+      }
       if(retryable)await new Promise(r=>setTimeout(r,400));
     }
     finally{j.duration=Date.now()-j.started;this.busy=false;this.save();}
@@ -259,7 +319,7 @@ export class Book {
   inventory(p){
     return p.items.filter(f=>f.mark==='edit').map(f=>{
       const ready=hasOutput(f);
-      return {id:f.id,name:f.name,filename:filename(f),engine:f.choice,ready,grade:f.versions[f.choice]?.qa.grade,
+      return {id:f.id,name:f.name,filename:filename(f),engine:f.choice,ready,recovery:f.recovery?.method,grade:f.versions[f.choice]?.qa.grade,
         ...(ready&&{sha256:f.delivery.sha256,width:f.delivery.width,height:f.delivery.height})};
     });
   }
@@ -268,13 +328,16 @@ export class Book {
     const {paused,rev}=this.data;
     if(!p)return {projects,paused,rev};
     const items=p.items.map(f=>{
-      const {source,delivery,thumb,preview,versions,analysis,...rest}=f;
+      const {source,delivery,thumb,preview,versions,analysis,candidate,recovery,...rest}=f;
       const a=analysis&&{...analysis,signature:undefined};
-      return {...rest,analysis:a,versions:Object.fromEntries(Object.entries(versions).map(([id,v])=>[id,v.qa]))};
+      return {...rest,raw:isRaw(source),analysis:a,candidate:candidate?.info,recovery:recovery?.method,versions:Object.fromEntries(Object.entries(versions).map(([id,v])=>[id,v.qa]))};
     });
+    const bases=new Map();
+    for(const j of p.jobs)if(baseline(j))bases.set(j.frame,j.id);
     const jobs=p.jobs.map(({folder,...j})=>{
       const frame=j.error&&p.items[j.frame-1];
       if(frame?.source)j.error=j.error.replaceAll(frame.source,()=>frame.name);
+      if(frame&&eligible(frame,j)&&bases.get(frame.id)===j.id)j.canRecover=true;
       return j;
     });
     return {projects,paused,rev,items,jobs,id:p.id,genre:p.genre??'general',name:p.name,batches:p.batches,inventory:this.inventory(p)};

@@ -1,5 +1,5 @@
 // Minimal uncompressed 16-bit RGGB DNG for offline decoder tests.
-export function dng() {
+export function dng({timestamp}={}) {
   const w = 240, h = 160, start = 1024;
   const b = Buffer.alloc(start+w*h*2);
   b.write('II'); b.writeUInt16LE(42,2); b.writeUInt32LE(8,4);
@@ -26,6 +26,7 @@ export function dng() {
   field(259,3,[1]); field(262,3,[32803]); field(271,2,Buffer.from('Test\0'));
   field(272,2,Buffer.from('Studio\0')); field(273,4,[start]); field(274,3,[1]);
   field(277,3,[1]); field(278,4,[h]); field(279,4,[w*h*2]); field(284,3,[1]);
+  if(timestamp)field(306,2,Buffer.from(timestamp+'\0'));
   field(33421,3,[2,2]); field(33422,1,[0,1,1,2]);
   field(50706,1,[1,4,0,0]); field(50707,1,[1,1,0,0]);
   field(50708,2,Buffer.from('Test Studio\0')); field(50717,4,[65535]);

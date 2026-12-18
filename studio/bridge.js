@@ -52,7 +52,7 @@ export function handleStudio(book,{op,args}){
     const matches=p.items.filter(f=>a.mark==='all'||f.mark===a.mark);
     return {revision,genre:p.genre??'general',total:matches.length,items:slice(matches).map(f=>({
       frame:f.id,name:f.name,mark:f.mark,stars:f.stars,score:f.analysis?.score??null,
-      choice:f.choice,versions:Object.keys(f.versions)
+      choice:f.choice,recovery:f.recovery?.method,versions:Object.keys(f.versions)
     }))};
   }
   const f=p.items.find(i=>i.id===a.frame);
@@ -69,10 +69,12 @@ export function handleStudio(book,{op,args}){
   if(!qa){
     const job=p.jobs.findLast(j=>j.type==='version'&&j.frame===f.id&&j.engine===key);
     return {revision,version:key,status:job?.status??'missing',
-      ...(job?.status==='failed'&&job.error?{error:publicFailure}:{})};
+      ...(job?.status==='failed'&&job.error?{error:publicFailure}:{}),
+      ...(job?.status==='failed'&&job.code==='RAW_DECODE'?{code:'RAW_DECODE'}:{}),
+      ...(job?.status==='blocked'?{code:'BASE_REQUIRED'}:{})};
   }
   const metrics=s=>s&&({mean:s.mean,noise:s.noise,chroma:s.chroma,bright:s.bright});
-  return {revision,version:key,status:'ready',width:qa.width,height:qa.height,
+  return {revision,version:key,status:'ready',recovery:f.recovery?.method,width:qa.width,height:qa.height,
     flatSample:!!f.analysis?.flat,
     shadow:metrics(qa.shadow),delta:qa.delta,retained:qa.retained,
     review:reviewQa(p.genre??'general',qa,f.versions.original?.qa)};

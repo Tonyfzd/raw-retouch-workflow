@@ -64,9 +64,9 @@ export async function hash(file){
   for await(const chunk of createReadStream(file)) hash.update(chunk);
   return hash.digest('hex');
 }
-async function guard(f){
+export async function guard(f){
   const st=await lstat(f.source);
-  if(!st.isFile()||st.size!==f.size||st.mtimeMs!==f.time)throw Error('输入文件已变动，请新建项目');
+  if(!st.isFile()||st.size!==f.size||st.mtimeMs!==f.time)throw Object.assign(Error('输入文件已变动，请新建项目'),{code:'SOURCE_CHANGED'});
 }
 async function scan(f,dir){
   const raw=isRaw(f.source);
@@ -77,7 +77,7 @@ async function scan(f,dir){
   const analysis=await analyze(preview);
   const meta=await sharp(raw?preview:f.source).metadata();
   const parsed=raw?null:parseExif(meta.exif);
-  return {preview,thumb,analysis,camera:data?.camera||parsed?.camera||'',
+  return {preview,thumb,analysis,sensor:data?.sensor,camera:data?.camera||parsed?.camera||'',
     exif:data?.exif||parsed?.exif||null,kind:data?.kind||meta.format,
     width:meta.autoOrient?.width||meta.width,height:meta.autoOrient?.height||meta.height};
 }

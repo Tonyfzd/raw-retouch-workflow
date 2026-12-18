@@ -5,5 +5,5 @@ const {f,job,dir}=workerData;
 try{
   parentPort.postMessage({value:await processFrame(f,job,dir)});
 }catch(e){
-  parentPort.postMessage({error:String(e.message)});
+  parentPort.postMessage({error:String(e.message),code:e.code});
 }

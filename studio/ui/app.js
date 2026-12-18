@@ -1,3 +1,4 @@
+import {recoveryDialog} from './recovery.js'
 import {genres,reviewQa} from './genres.js'
 import {gradePage,mountEditor,toneCommand,toneInput,titleOf} from './editor.js'
 import {t,getLang,setLang} from './i18n.js'
@@ -18,7 +19,7 @@ const icon=n=>`<svg width="18" height="18" fill="none" stroke="currentColor" str
 const tabKeys=['select','lab','grade','queue','deliver']
 const markKeys=['edit','hold','skip']
 const engineKeys=['original','local','refine','median','guided','scunet','waifu2x']
-const stageKeys=['queued','running','failed','done','cancelled']
+const stageKeys=['queued','running','failed','blocked','done','cancelled']
 const mapOf=(keys,prefix)=>Object.fromEntries(keys.map(k=>[k,t(prefix+k)]))
 const titles=()=>mapOf(tabKeys,'tab_')
 const marks=()=>mapOf(markKeys,'mark_')
@@ -237,6 +238,56 @@ function lab(){
  })()}
  </section></div></div>`
 }
+let reviewJob, recovering=false
+function showDng(job){
+ reviewJob=job
+ const frame=state.items[job.frame-1], c=frame.candidate
+ modal(recoveryDialog({frame,convert:state.converter,english:getLang()==='en',esc,btn,
+  photo:photo(frame,'view'),candidate:c&&{...c,url:photo(frame,'candidate',c.id)}}))
+}
+async function recover(op,file){
+ if(recovering||!reviewJob)return
+ const job=reviewJob, frame=state.items[job.frame-1]
+ const url=path('recover')+'&job='+job.id+'&op='+op+'&candidate='+(frame.candidate?.id||'')
+ recovering=true
+ modal('<p role="status">'+t('dngWait')+'</p>')
+ try{
+  await api(url,file||{})
+  await refresh(true)
+  if(dialog.open&&reviewJob===job){
+   if(op==='manual'||op==='adobe')showDng(job)
+   else dialog.close()
+  }
+ }catch(e){
+  if(dialog.open)dialog.close()
+  await refresh(true)
+  toast(e.message)
+ }finally{recovering=false}
+}
+dialog.addEventListener('change',e=>{
+ if(e.target.id==='dngFile'&&e.target.files[0])void recover('manual',e.target.files[0])
+})
+function failureHint(job){
+ const messages={
+  RAW_DECODE:['全尺寸解码失败，可能是压缩模式不支持或数据损坏。','Full decode failed. Unsupported compression or damaged data is possible.'],
+  RAW_OPEN:['无法打开 RAW，请检查格式及文件完整性。','Cannot open this RAW. Check its format and integrity.'],
+  RAW_TIMEOUT:['解码超时，请检查存储设备或使用外部显影。','Decode timed out. Check storage or use an external developer.'],
+  RAW_LIMIT:['RAW 超过 512 MiB，请使用外部显影。','RAW exceeds 512 MiB. Use an external developer.'],
+  SOURCE_CHANGED:['源文件已变化，请在新项目中重新导入。','Source changed. Reimport into a new project.'],
+  ENOSPC:['磁盘空间不足，请检查输出目录。','Insufficient space. Check the output disk.']
+ }
+ const hint=Object.hasOwn(messages,job.code)?messages[job.code][getLang()==='en'?1:0]:job.error
+ return esc([job.code,hint].filter(Boolean).join(' · '))
+}
+function jobButtons(j){
+ const attr='data-value="'+j.id+'"'
+ if(j.status==='failed'){
+  const pending=state.items[j.frame-1]?.candidate
+  const restore=j.canRecover?btn('recoverDng',t(pending?'reviewDng':'recoverDng'),'primary',attr):''
+  return restore+(pending&&j.canRecover?'':btn('retry',t('retry'),'',attr))
+ }
+ return ['queued','blocked'].includes(j.status)&&j.type!=='scan'?btn('cancel',t('cancel'),'',attr):''
+}
 function queue(){
  const jobs=state.jobs,failed=jobs.filter(j=>j.status==='failed').length, E=engines(), T=tasks(), S=stages()
  const done=jobs.filter(j=>j.status==='done').length
@@ -253,7 +304,9 @@ function queue(){
   eta+=samples.reduce((s,v)=>s+v,0)/samples.length
  }
  const rows=jobs.filter(j=>jobFilter==='all'||j.status===jobFilter)
- const rank={running:0,failed:1,queued:2,done:3,cancelled:4}
+ const rank={running:0,failed:1,blocked:2,queued:3,done:4,cancelled:5}
+ const raw=state.items.filter(f=>f.raw&&f.versions.original)
+ const fallback=raw.filter(f=>f.recovery).length
  rows.sort((a,b)=>rank[a.status]-rank[b.status]||(a.status==='done'?b.started-a.started:0))
  const total=jobs.filter(j=>j.status!=='cancelled').length
  const finished=jobs.filter(j=>['done','cancelled'].includes(j.status)).length
@@ -261,13 +314,14 @@ function queue(){
  ${failed?btn('retryAll',t('retryAllFailed',{n:failed})):''}
  ${finished?btn('clearJobs',t('clearFinished')):''}
  ${btn('pause',state.paused?t('resumeAll'):t('pauseAll'),'primary')}</div>
+ ${raw.length?'<p>'+t('dngStats',{native:raw.length-fallback,fallback})+'</p>':''}
  <p>${t('queueSummary',{done,total,failed})}${eta?t('queueEta',{sec:Math.ceil(eta/1000)}):''}${t('queueFooter')}</p>
  <div class="track"><div style="width:${total?done/total*100:0}%"></div></div></div>
  <div class="filters">${Object.entries({all:t('filter_all'),...S}).map(([k,v])=>btn('jobfilter',v,jobFilter===k?'active':'',`data-value="${k}"`)).join('')}</div>
  <div class="table">${rows.slice(0,queueLimit).map(j=>`<div class="tr"><div><b>${esc(state.items[j.frame-1]?.name)}</b><p>${j.grade?t('task_grade'):T[j.type]} ${titleOf(state.items[j.frame-1],j.engine,E)} · ${t('attemptN',{n:j.attempt||1})}</p>
- ${j.error?`<p class="warn">${esc(j.error)}</p>`:''}</div><em class="${j.status}">${S[j.status]}</em>
+ ${j.error?`<p class="warn">${failureHint(j)}</p>`:""}${j.recovered?`<p>DNG · ${esc(j.recovered)}</p>`:""}</div><em class="${j.status}">${S[j.status]}</em>
  <span>${j.duration!=null?(j.duration/1000).toFixed(1)+' s':'—'}</span>
- <div>${j.status==='failed'?btn('retry',t('retry'),'',`data-value="${j.id}"`):j.status==='queued'&&j.type!=='scan'?btn('cancel',t('cancel'),'',`data-value="${j.id}"`):''}</div></div>`).join('')||`<p>${t('noJobs')}</p>`}</div>
+ <div class="job-buttons">${jobButtons(j)}</div></div>`).join('')||`<p>${t('noJobs')}</p>`}</div>
  ${rows.length>queueLimit?btn('more',t('loadMore')):''}`
 }
 let queueLimit=100
@@ -381,6 +435,10 @@ async function dispatch(op,value){
  }
  if(op==='more')queueLimit+=100
  if(op==='jobfilter'){jobFilter=value;queueLimit=100}
+ if(op==='recoverDng')return recovering?toast(t('dngWait')):showDng(state.jobs.find(j=>j.id===value))
+ if(op==='convertDng')return recover('adobe')
+ if(op==='acceptDng')return recover('accept')
+ if(op==='rejectDng')return recover('reject')
  if(op==='retry'||op==='cancel')return action(op,{job:value})
  if(op==='retryAll'){await action('retryAll');return toast(t('retriedAll'))}
  if(op==='clearJobs'){await action('clearJobs');return toast(t('clearedFinished'))}

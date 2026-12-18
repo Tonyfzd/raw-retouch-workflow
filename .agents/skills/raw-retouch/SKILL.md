@@ -15,6 +15,10 @@ description: 在本地按选单从 Lightroom Classic RAW 虚拟副本开始精�
 - 直接读取大批照片目录（仅当前层普通文件、保留原片在原位）：`npm run studio -- --source "E:\PhotoJobs" --open`，启动前先停止已有实例。
 - 清晰度分、相似分组和暗部/边缘指标警告仅作辅助参考，选片和降噪方案均需人工确认。不要通过代理共享端口。工作台不自动改动 Lightroom 目录或启动 Photoshop；需要分层精修或回流目录时，按需导出 `selection.json` 或接续原有 16 位 TIFF 流程。
 
+## 基准显影失败
+
+遇到 `RAW_DECODE` 或 `BASE_REQUIRED` 时先看任务队列和[恢复说明](../../../docs/studio.md#恢复单张-raw)。只在工作台由用户对照并确认单张候选。不要重复试修、自动批转或用机内预览替代显影。报告时单列原生显影和 DNG 恢复，复核亮度、白平衡和暗部细节。
+
 ## 题材复核
 
 按拍摄主题选择一个子技能。[航展长焦](../shibaraw-airshow/SKILL.md)、[人像合影](../shibaraw-portrait/SKILL.md)、[阴天纪实](../shibaraw-overcast/SKILL.md)、[风光大光比](../shibaraw-landscape/SKILL.md)、[夜景霓虹](../shibaraw-night/SKILL.md)。这些阈值只触发人工复核，不能据此自动交付或淘汰照片。

@@ -19,6 +19,8 @@ npm run studio -- --open
 
 Open the [studio guide](docs/studio.en.md) for the controls. Try the synthetic set, rank similar frames, compare denoising variants, grade a frame and verify a JPEG delivery. The local server binds to `127.0.0.1:4317`. It includes three local filters and optional Z Process integration. The preview classifier makes suggestions and leaves the final choice to you.
 
+**v0.8 · [Recover a RAW frame](docs/studio.en.md#recover-one-raw-frame)** — If a RAW previews successfully but pixel decoding fails, open **Job Queue → Recover**. Convert a separate copy or supply a matching DNG. Compare both views before resuming valid tasks for that frame. Other photos can continue.
+
 [Subject skills and MCP setup](docs/studio.en.md#subject-review-and-mcp) · [Multi-camera RAW benchmark](docs/raw.en.md#batch-verification)
 
 Choose Airshow, Group portraits, Overcast, High-contrast landscape or Night neon in the denoise lab. This changes review prompts only. Your pixels and delivery choices stay intact.

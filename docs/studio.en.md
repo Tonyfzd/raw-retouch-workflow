@@ -46,6 +46,15 @@ The browser keeps drafts per frame and up to 40 edits of undo history during a s
 
 **同步到要修** asks for confirmation before generating candidates for the Edit selection only. Each frame keeps its chosen baseline or denoiser. For a previously graded image, processing starts from its underlying base. Identical versions are reused. Check each result before changing its delivery choice. The batch manifest includes the chosen grade and base.
 
+## Recover one RAW frame
+
+1. Open **Job Queue → Recover** when a non-DNG file previews successfully but full pixel decoding fails (`RAW_DECODE`). Retry older jobs once to obtain a failure code. For an unreadable file, a timeout, changed input or insufficient storage, check the source and disk first or use Lightroom.
+2. Convert a separate copy using an existing [Adobe DNG Converter](https://community.adobe.com/havfw69955/attachments/havfw69955/camera-raw/23452/1/DNG%20Converter%20Command%20Line.pdf#page=1) installation with `-c`, or select a full-size lossless DNG of the same frame (512 MiB maximum). Studio detects the default Windows and macOS locations. Automatic conversion was tested on Windows. Manual linking is available on other platforms. Studio does not install software, convert in bulk or apply sidecar edits.
+3. Studio checks the DNG container, camera, capture second, aspect ratio and RAW dimensions (2% tolerance), plus exposure and focal length when available on both files. Missing camera or time blocks linking. These checks cannot establish the compression history of a supplied file. **Burst frames may share a timestamp.** Verify markings, people and movement against the camera preview. The right image previews the full decode. Large brightness or color shifts trigger a warning. Check shadows and detail at 100% before delivery.
+4. Confirm the frame. Studio verifies SHA-256 for the input, adjacent matching XMP files, candidate DNG, TIFF and preview before resuming valid dependent jobs. Cancelled, skipped or stale requests stay inactive. A paused queue needs a manual resume. Close the dialog to review later or discard the association. Allow disk space for recovery files, including failed or discarded attempts retained inside the local project.
+
+Studio counts native and recovered baselines separately. The inventory records the recovery method. MCP can read `blocked` and `recovery` but cannot submit or approve DNGs. The RAW benchmark still measures native decoding. On Windows eight of nine sample combinations decoded natively. A Nikon Z f frame recovered at 6064 × 4040. All nine source hashes matched. Results apply only to these samples.
+
 ## Job Queue
 
 Projects share a serial queue. **Pause All** pauses after the current job; **Resume All** resumes. Failed jobs remain isolated and can be re-queued individually or via **Retry All Failed**, while finished history can be tidied with **Clear Finished**. Some temporary file errors trigger one retry. On restart, interrupted jobs are flagged and the queue pauses for review. Inspect existing output, then retry and resume. Each attempt gets a fresh directory. Recover a failed base before its dependent jobs.

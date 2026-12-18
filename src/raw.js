@@ -22,19 +22,19 @@ function decode(file,preview) {
     worker.stdout.resume();
     worker.stderr.resume();
     const timer = setTimeout(() => {
-      reject(Error('RAW 解码超时'));
+      reject(Object.assign(Error('RAW 解码超时'),{code:'RAW_TIMEOUT'}));
       worker.terminate();
     },120000);
     worker.once('message',msg => {
       clearTimeout(timer);
-      if (msg.error) reject(Error(msg.error));
+      if (msg.error) reject(Object.assign(Error(msg.error),{code:msg.code}));
       else accept(msg);
       worker.terminate();
     });
     worker.once('error',err => { clearTimeout(timer); reject(err); });
     worker.once('exit',code => {
       clearTimeout(timer);
-      reject(Error('解码器已退出 '+code));
+      reject(Object.assign(Error('解码器已退出 '+code),{code:'RAW_WORKER'}));
     });
   });
 }

@@ -9,6 +9,7 @@ import { parseArgs } from 'node:util';
 import { execFile } from 'node:child_process';
 import sharp from 'sharp';
 import { startBridge, clearBridge, matchToken, handleStudio } from './bridge.js';
+import { canConvert } from './recovery.js';
 import { capabilities } from './engines.js';
 import { Book, supported } from './book.js';
 import { ProfileStore } from './profile.js';
@@ -47,8 +48,8 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         req.headers['sec-fetch-site']==='cross-site')throw Error('Local requests only');
       const url=new URL(req.url,'http://'+host), path=url.pathname;
       const q=key=>url.searchParams.get(key);
-      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/i18n.js','/reference.js','/genres.js','/xmp.js'].includes(path)){
-        res.setHeader('Content-Type',({'/':'text/html','/app.js':'text/javascript','/color.js':'text/javascript','/editor.js':'text/javascript','/i18n.js':'text/javascript','/reference.js':'text/javascript','/genres.js':'text/javascript','/xmp.js':'text/javascript','/style.css':'text/css'})[path]+'; charset=utf-8');
+      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/xmp.js'].includes(path)){
+        res.setHeader('Content-Type',({'/':'text/html','/app.js':'text/javascript','/color.js':'text/javascript','/editor.js':'text/javascript','/i18n.js':'text/javascript','/reference.js':'text/javascript','/genres.js':'text/javascript','/recovery.js':'text/javascript','/xmp.js':'text/javascript','/style.css':'text/css'})[path]+'; charset=utf-8');
         return res.end(await readFile(join(ui,path==='/'?'index.htm':path.slice(1))));
       }
       const p=q('id')?book.project(q('id')):book.data.projects[0];
@@ -57,7 +58,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         if(path==='/profiles')return send(res,{profiles:profiles.list()});
         if(path==='/state'){
           if(q('rev')===String(book.data.rev)&&p?.id===q('id'))return send(res,{unchanged:true});
-          return send(res,{...book.view(p),profiles:profiles.list(),engines:capabilities(null),source:source&&basename(source),waifu:!!process.env.RETOUCH_MODEL});
+          return send(res,{...book.view(p),converter:canConvert(),profiles:profiles.list(),engines:capabilities(null),source:source&&basename(source),waifu:!!process.env.RETOUCH_MODEL});
         }
         if(path==='/health'){
           const disk=await statfs(root);
@@ -80,6 +81,10 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         if(path==='/photo'){
           const f=p.items.find(x=>x.id===Number(q('f')));
           const mode=q('type'),v=Object.hasOwn(f.versions,q('v'))?f.versions[q('v')]:null;
+          if(mode==='candidate'&&f.candidate&&q('v')===f.candidate.info.id){
+            res.setHeader('Content-Type','image/jpeg');
+            return await pipeline(createReadStream(f.candidate.version.preview),res);
+          }
           if(mode==='master'&&v?.qa.grade){
             res.setHeader('Content-Type','image/tiff');
             res.setHeader('Content-Disposition','attachment; filename="ShibaRAW-'+f.id+'-'+q('v')+'.tif"');
@@ -104,6 +109,13 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
       if(path==='/agent'){
         if(!token||!matchToken(req.headers['x-studio-session'],token))throw Error('Studio bridge disabled or session expired');
         return send(res,handleStudio(book,await body(req)));
+      }
+      if(path==='/recover'){
+        if(!p||!q('id'))throw Error('Select a project');
+        const op=q('op');
+        const candidate=await book.recover(p,q('job'),op,q('candidate'),op==='manual'?req:null);
+        void book.drain();
+        return send(res,{candidate});
       }
       if(path==='/file'){
         const name=q('name'),size=Number(req.headers['content-length']);
