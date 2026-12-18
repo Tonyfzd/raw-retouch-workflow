@@ -1,0 +1,4 @@
+interface:
+  display_name: "ShibaRAW · overcast"
+  short_description: "Review overcast photos with local ShibaRAW QA"
+  default_prompt: "Use $shibaraw-overcast to assess my selected photos before editing."

@@ -31,7 +31,7 @@ Built-in cross-platform engines include **Local Smooth** (edge-aware local smoot
 
 Drag the divider, switch between Fit and 100%, 200% or 400%, or Shift-click the Fit view to set the zoom center and recompute live 100 × 100 custom patch QA metrics via `/qa` (click **Auto Patch** to restore automatic regions). **Blind Mode** hides candidate labels. **Use & Mark Pick** selects the version for delivery.
 
-Measurements use 100 × 100 patches. Readouts include mean brightness, [bright peaks](editing.en.md), luminance noise (median absolute Laplacian), and chroma noise (Cb/Cr Laplacian). The edge retention ratio compares strong gradients. Inspect brightness shifts above 3 levels, edge ratios outside 80–120%, or rising chroma noise. Texture can affect estimates; check actual pixels before judging smoothing or halos.
+Measurements use 100 × 100 patches. Readouts include mean brightness, [bright peaks](editing.en.md), luminance noise (median absolute Laplacian), and chroma noise (Cb/Cr Laplacian). The edge retention ratio compares strong gradients. Under General, inspect brightness shifts above 3 levels, edge ratios outside 80–120%, or rising chroma noise. Texture can affect estimates; check actual pixels before judging smoothing or halos.
 
 ## 调色工作室 · Color editor
 
@@ -55,3 +55,41 @@ Projects share a serial queue. **Pause All** pauses after the current job; **Res
 Only Edit photos count. The default is the baseline unless you choose a variant. **补齐导出** fills missing or outdated full-size sRGB JPEGs. **校验并汇总到新文件夹** copies the current selection to a fresh folder and verifies each SHA-256 digest. A successful batch includes a manifest with filenames, versions, dimensions and hashes. Check disk space before bulk processing. Previous batches stay separate.
 
 The web application leaves Lightroom catalogs untouched and does not launch Photoshop. Use the [Adobe workflow](editing.en.md) for layered output or catalog import.
+
+## Subject review and MCP
+
+The denoise lab remembers a subject per project. It updates guidance for existing versions and custom Shift-click samples without changing images or delivery choices. These are starting points, not calibrated pass criteria. Compare the same region at similar brightness. Texture and deliberate tone changes affect the readings. Missing metrics remain unavailable.
+
+| Skill | ID | Absolute luma shift | Edge ratio | Max chroma increase | Suggested trial |
+| --- | --- | ---: | ---: | ---: | --- |
+| [Airshow](../.agents/skills/shibaraw-airshow/SKILL.md) | `airshow` | 3 | 90-115% | 1 | `local` |
+| [Group portraits](../.agents/skills/shibaraw-portrait/SKILL.md) | `portrait` | 3 | 85-110% | 1 | `local` |
+| [Overcast](../.agents/skills/shibaraw-overcast/SKILL.md) | `overcast` | 4 | 82-115% | 1.2 | `local` |
+| [High-contrast landscape](../.agents/skills/shibaraw-landscape/SKILL.md) | `landscape` | 3 | 90-118% | 1.2 | `refine` |
+| [Night neon](../.agents/skills/shibaraw-night/SKILL.md) | `night` | 2 | 78-112% | 0.8 | `local` |
+
+Open the repository in a client that recognizes project skills or point the agent to one of the linked instructions. Select the subject in Studio. No color preset is applied automatically.
+
+### Enable local collaboration
+
+Stop any existing Studio process. Run the commands below at the repository root. On macOS or Linux use `export RETOUCH_STUDIO=1` and `npm`. Enable only for trusted clients. This exposes **all Studio project and frame names**, independently of the ordinary file tools' `RETOUCH_ROOT`.
+
+```powershell
+$env:RETOUCH_STUDIO = "1"
+npm.cmd run setup -- all
+npm.cmd run studio:agent -- --open
+```
+
+For an existing MCP setup, add `RETOUCH_STUDIO = "1"` to the environment of `raw_retouch` and reload your client. Otherwise merge the generated snippet from `work/clients/`. Ordinary `npm run studio` leaves the bridge off. The loopback server shares a session token with the local installation through `work/studio/agent-session.json`. Keep it private. Do not forward the port. Stop the server to end access.
+
+1. List projects with `studio_projects`. Pass `project` to `studio_selection` for picks. Both support `offset` and `limit` up to 100 rows per page. Optional `mark` values are `edit`, `hold`, `skip` and `all`.
+2. With permission, send `project`, `frame`, `engine` and the selection's `revision` as `expectedRevision` to `studio_trial`. Only one picked frame and one of `local`, `refine` or `median` are allowed. Recheck any stale selection. Resume a paused queue from Studio.
+3. Request `studio_qa` with `project`, `frame` and a candidate `version` such as `refine`. Omitting the version checks the delivery choice. Wait for `ready` and inspect metrics, warnings and missing values. A trial does not select, export or edit a Lightroom photo.
+
+> Read my picks from the airshow project. Try refine on the first pick only. Review shadow chroma and wing edges under Airshow. Leave delivery unchanged.
+
+### Engines and XMP
+
+The [adapter registry](../studio/engines.js) handles three local filters, two Z Process recipes and waifu2x. Adapters provide `id`, `provider`, `available` and `run({input,dir,model})`, returning `{file,warnings}` at the original dimensions in 16-bit RGB. Add translations, recipe allowlisting and tests for new adapters. Community files cannot register executables.
+
+A ShibaRAW airshow preset was imported into Lightroom Classic 15.2.1. Look up the UUID again by group and name after import, then read back the settings with `get_develop_preset`. The reverse mapping uses supported fields present in the exported preset. Matching settings do not imply identical rendering.

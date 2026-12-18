@@ -1,0 +1,4 @@
+interface:
+  display_name: "ShibaRAW · landscape"
+  short_description: "Review landscape photos with local ShibaRAW QA"
+  default_prompt: "Use $shibaraw-landscape to assess my selected photos before editing."

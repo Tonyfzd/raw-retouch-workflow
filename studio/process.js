@@ -5,11 +5,11 @@ import { mkdir, lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { isRaw, rawPreview, develop } from '../src/raw.js';
-import { prepare, checkTiff, compose16 } from '../src/prepare.js';
-import { zProcess } from '../src/zprocess.js';
+import { checkTiff } from '../src/prepare.js';
+import { runEngine } from './engines.js';
 import { analyze, quality } from './vision.js';
 
-export const engines=['original','local','refine','median','guided','scunet','waifu2x'];
+export { engines } from './engines.js';
 
 // Minimal zero-dependency EXIF reader for JPEG/TIFF/WebP previews.
 export function parseExif(buf){
@@ -119,18 +119,10 @@ async function version(f,dir,engine,grade){
       if(!input)throw Error('调色底图缺失');
       file=await renderColor(input.file,dir,grade.params);
       warnings.push(...input.qa.warnings.filter(w=>w.includes('Subject protection')));
-    }else if(engine==='local'||engine==='refine'||engine==='waifu2x'){
-      if(engine==='waifu2x'&&!process.env.RETOUCH_MODEL)throw Error('请先配置 RETOUCH_MODEL');
-      await prepare(original.file,dir,engine==='waifu2x'?process.env.RETOUCH_MODEL:undefined);
-      file=engine==='refine'?await compose16(dir,join(dir,'refined.tif')):join(dir,'smooth.png');
-    }else if(engine==='median'){
-      file=join(dir,'median.tif');
-      await sharp(original.file).pipelineColourspace('rgb16').median(3)
-        .toColourspace('rgb16').withIccProfile('srgb').tiff({compression:'lzw'}).toFile(file);
     }else {
-      const report=await zProcess(original.file,dir,engine);
-      file=join(dir,report.tiff);
-      warnings.push(...report.warnings);
+      const result=await runEngine(engine,original.file,dir);
+      file=result.file;
+      warnings.push(...result.warnings);
     }
   }
   const meta=await sharp(file).metadata();

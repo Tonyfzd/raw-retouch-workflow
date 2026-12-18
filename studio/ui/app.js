@@ -1,3 +1,4 @@
+import {genres,reviewQa} from './genres.js'
 import {gradePage,mountEditor,toneCommand,toneInput,titleOf} from './editor.js'
 import {t,getLang,setLang} from './i18n.js'
 let gradeBase=''
@@ -181,6 +182,13 @@ function sheet(){
 }
 function ext(s){return s.split('.').at(-1).toUpperCase()}
 
+function reviewPanel(qa,base){
+ const genre=state.genre||'general'
+ const {limits:l,flags,unavailable}=reviewQa(genre,qa,base)
+ return `<p>${t('limits',{delta:l.maxDelta,min:l.minEdge,max:l.maxEdge,chroma:l.maxChromaDelta})}</p>
+ ${flags.map(k=>`<p class="warn">${t('qa_'+k)}</p>`).join('')}
+ ${unavailable.length?'<p>'+t('qa_missing')+'</p>':!flags.length?'<p>'+t('qa_noFlag')+'</p>':''}`
+}
 function lab(){
  const f=get(), E=engines()
  if(!f?.analysis)return `<div class="blank">${t('labPickFirst')}${btn('select',t('backToSelect'))}</div>`
@@ -208,8 +216,8 @@ function lab(){
  ${btn('tograde',t('continueGrade'))}${btn('choose',f.choice===variant&&f.mark==='edit'?t('selectedDelivery'):icon('check')+' '+t('chooseAndMark'),'primary')}</div>`:
  `<div class="compare"><img class="proof" src="${photo(f,'view')}"></div><p>${t('labPreviewNote')}</p>`}
  </div><div class="inspector"><section class="details">
- <small>${t('availableEngines')}</small>${engineKeys.slice(1).map(e=>{
- const ok=['local','refine','median'].includes(e)||e==='waifu2x'&&state.waifu||e==='guided'&&health.active||e==='scunet'&&health.active?.some(x=>x.includes('denoise_models'))
+ <div class="row"><small>${t('genre')}</small><select id="genre" aria-label="${t('genre')}">${Object.keys(genres).map(k=>`<option value="${k}" ${state.genre===k?'selected':''}>${t('genre_'+k)}</option>`).join('')}</select></div>
+ <small>${t('availableEngines')}</small>${(health.engines??state.engines??[]).map(({id:e,available:ok})=>{
  return `<label class="${ok?'':'off'}"><input type="checkbox" data-engine="${e}" ${chosen.has(e)&&ok?'checked':''} ${ok?'':'disabled'}>${E[e]}<div class="spacer"></div>${!ok?t('disconnected'):qa[e]?'✓':''}</label>`}).join('')}
  ${btn('trial',icon('play')+' '+t('genSingle'),'primary wide')}${btn('batch',t('genBatch',{n:state.inventory.length}),'wide')}
  <p>${t('engineBatchNote')}</p>
@@ -224,7 +232,8 @@ function lab(){
   ${dataRow(t('chromaNoise'),`${bStat?.chroma??'—'} / ${cStat?.chroma??'—'}`)}
   ${dataRow(t('brightPeaks'),`${bStat?.bright??'—'} / ${cStat?.bright??'—'}`)}
   ${dataRow(t('edgeRatio'),ret==null?'—':ret+'%')}
-  ${warns.map(w=>`<p class="warn">${esc(w)}</p>`).join('')}<p>${t('qaFootnote')}</p>`
+  ${reviewPanel(custom||a,base)}
+  ${warns.filter(w=>!['亮度变化','边缘减弱','反差增强','暗部彩噪','彩噪升高'].some(prefix=>w.startsWith(prefix))).map(w=>`<p class="warn">${esc(w)}</p>`).join('')}<p>${t('qaFootnote')}</p>`
  })()}
  </section></div></div>`
 }
@@ -410,6 +419,7 @@ main.addEventListener('input',e=>{
  if(el.id==='split'){split=el.value;$('#proof').style.setProperty('--split',split+'%')}
  if(el.id==='search'){search=el.value;page=0;render()}
  if(el.id==='sort'){sort=el.value;page=0;focus=list()[0]?.id||1;render()}
+ if(el.id==='genre')return safe(action)('genre',{genre:el.value})
  const key=el.dataset.engine
  if(key)el.checked?chosen.add(key):chosen.delete(key)
 })

@@ -1,0 +1,4 @@
+interface:
+  display_name: "ShibaRAW · portrait"
+  short_description: "Review portrait photos with local ShibaRAW QA"
+  default_prompt: "Use $shibaraw-portrait to assess my selected photos before editing."

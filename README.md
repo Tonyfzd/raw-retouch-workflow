@@ -15,7 +15,11 @@ npm ci
 npm run studio -- --open
 ```
 
-[工作台使用指南](docs/studio.md) · [English guide](docs/studio.en.md) · 默认仅监听 `127.0.0.1:4317`。工作台使用本地轻量模型评估预览图清晰度，选片由用户确认。可直接使用两个本地滤镜，按需连接 Z Process。
+[工作台使用指南](docs/studio.md) · [English guide](docs/studio.en.md) · 默认仅监听 `127.0.0.1:4317`。工作台使用本地轻量模型评估预览图清晰度，选片由用户确认。可直接使用局部平滑、边缘精修和中值滤波，按需连接 Z Process。
+
+[题材 Skill 与 MCP 联调](docs/studio.md#题材复核与-agent-协作) · [多品牌 RAW 压测](docs/raw.md#批量复测)
+
+在降噪实验室选择航展长焦、人像合影、阴天纪实、风光大光比或夜景霓虹。切换题材只调整复核提示，照片和交付选择保持不变。
 
 打开[调色工作室](docs/studio.md#调色工作室)，从基准或降噪版开始，试用十套风格、自动明暗和八个色域的饱和度调整。可在本地保存配方，生成独立的 16 位 sRGB TIFF，并指定用于 JPEG 交付的版本。
 

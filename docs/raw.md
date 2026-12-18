@@ -39,7 +39,7 @@ node cli.js prepare work/photos/dev01/frame.tif work/photos/job01
 
 ## 验证记录
 
-下表记录本次 Windows 本地样本结果，仅说明对应样本。四个外部文件来自 [CC0 相机测试集](https://github.com/tellodaniel/revelraw-sample-raw-files)，未包含在仓库中。
+下表记录本次 Windows 本地样本结果，仅说明对应样本。八个外部文件来自 [CC0 相机测试集](https://github.com/tellodaniel/revelraw-sample-raw-files)，未包含在仓库中。
 
 | 样本 | 选片 | 直接解码 16 位 TIFF |
 | --- | --- | --- |
@@ -47,7 +47,21 @@ node cli.js prepare work/photos/dev01/frame.tif work/photos/job01
 | Canon 5D Mark IV · CR2 | 机内预览 | 6744 × 4502 |
 | Canon EOS R · CR3 | 机内预览 | 6742 × 4498 |
 | Fujifilm X-T4 · RAF | 机内预览 | 6246 × 4170 |
-| Nikon Z f · NEF | 机内预览 | 该样本未能解码，可用 Lightroom 路径 |
+| Nikon Z 6 · NEF | 机内预览 | 6064 × 4040 |
+| OM Digital OM-1 · ORF | 机内预览 | 5220 × 3912 |
+| Panasonic DC-G9 · RW2 | 机内预览 | 5208 × 3904 |
+| Ricoh GR III · DNG | 机内预览 | 6020 × 4024 |
+| Nikon Z f · NEF | 机内预览 | 直接解码失败，单独转无损 DNG 后得到 6064 × 4040 |
 | 合成未压缩 DNG | 半尺寸解码 | 240 × 160，已接续 prepare |
 
 用 `npm test` 可离线复测合成 DNG 和失败隔离。测试不依赖个人照片。
+
+## 批量复测
+
+```sh
+npm run bench:raw -- --limit 100 --full first work/sample-files work/shoot
+```
+
+换成一个或多个可信的 RAW 目录。每个目录按文件名排序后均匀抽取最多 100 个普通文件，不递归。用 `--full none` 只测选片，`first` 对每种相机和后缀组合试解第一张成功扫描的照片，`all` 逐张显影。全尺寸 TIFF 会占用大量磁盘空间。输出保存在独立的 `work/raw-bench-<时间戳>/` 中，`report.json` 记录机型、尺寸、耗时和处理前后 SHA-256 是否一致。扫描失败、显影失败或文件校验不一致都返回非零退出码。
+
+Windows 实测 100 张 Nikon Z f NEF 和上述 8 张公开样片，108 张均可预览，108 张校验一致。9 个组合中 8 个能直接输出全尺寸 16 位 TIFF。Z f 这张 NEF 可另用 [Adobe DNG Converter](https://community.adobe.com/havfw69955/attachments/havfw69955/camera-raw/23452/1/DNG%20Converter%20Command%20Line.pdf#page=1) 的 `-c -d <独立空目录> <文件.NEF>` 转无损 DNG，再单独复测该目录。脚本不会自动调用转换器。请保留 NEF 并核对转换后的颜色与细节。

@@ -1,0 +1,4 @@
+interface:
+  display_name: "ShibaRAW · airshow"
+  short_description: "Review airshow photos with local ShibaRAW QA"
+  default_prompt: "Use $shibaraw-airshow to assess my selected photos before editing."

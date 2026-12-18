@@ -10,6 +10,8 @@
   },
   "scripts": {
     "studio": "node studio/server.js",
+    "studio:agent": "node studio/server.js --agent",
+    "bench:raw": "node scripts/raw-bench.js",
     "test": "node --test \"test/*.test.js\"",
     "setup": "node agent/setup.js",
     "doctor": "node agent/doctor.js",

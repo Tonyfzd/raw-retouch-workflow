@@ -44,7 +44,7 @@ node cli.js prepare work/photos/dev01/frame.tif work/photos/job01
 
 ## Sample results
 
-The following results come from Windows tests on individual files. The four public camera files came from the [CC0 sample collection](https://github.com/tellodaniel/revelraw-sample-raw-files). The repository includes a synthetic DNG generator so `npm test` can verify the decoding path offline.
+The following results come from Windows tests on individual files. The eight public camera files came from the [CC0 sample collection](https://github.com/tellodaniel/revelraw-sample-raw-files). The repository includes a synthetic DNG generator so `npm test` can verify the decoding path offline.
 
 | Sample | Preview | 16-bit TIFF |
 | --- | --- | --- |
@@ -52,5 +52,19 @@ The following results come from Windows tests on individual files. The four publ
 | Canon EOS 5D Mark IV, CR2 | Embedded | 6744 × 4502 |
 | Canon EOS R, CR3 | Embedded | 6742 × 4498 |
 | Fujifilm X-T4, RAF | Embedded | 6246 × 4170 |
-| Nikon Z f, NEF | Embedded | Local decode failed on this sample. Use Lightroom. |
+| Nikon Z 6, NEF | Embedded | 6064 × 4040 |
+| OM Digital OM-1, ORF | Embedded | 5220 × 3912 |
+| Panasonic DC-G9, RW2 | Embedded | 5208 × 3904 |
+| Ricoh GR III, DNG | Embedded | 6020 × 4024 |
+| Nikon Z f, NEF | Embedded | Direct decode failed. A separate lossless DNG conversion yielded 6064 × 4040. |
 | Synthetic uncompressed DNG | Half-size sensor decode | 240 × 160, verified through layer preparation |
+
+## Batch verification
+
+```sh
+npm run bench:raw -- --limit 100 --full first work/sample-files work/shoot
+```
+
+Supply one or more trusted RAW directories. The command samples up to 100 regular files evenly per directory in filename order, without recursion. Use `--full none` for previews only, `first` for the first successful scan per camera and extension, or `all` for every frame. Allow disk space for full-size TIFFs. Each run creates a separate `work/raw-bench-<timestamp>/` folder. Its `report.json` records camera, dimensions, timing and whether the source SHA-256 matched before and after processing. A failed scan, decode or integrity check returns a nonzero exit code.
+
+On Windows, 100 Nikon Z f NEFs and the eight public samples above yielded 108 previews and 108 matching hashes. Direct full-resolution 16-bit TIFF development succeeded for eight of nine camera and extension combinations. For the failing Z f file, we separately ran [Adobe DNG Converter](https://community.adobe.com/havfw69955/attachments/havfw69955/camera-raw/23452/1/DNG%20Converter%20Command%20Line.pdf#page=1) with `-c -d <new-empty-folder> <file.NEF>` and verified the resulting lossless DNG in a second run. The benchmark never runs the converter automatically. Keep the NEF and verify color and detail after conversion.

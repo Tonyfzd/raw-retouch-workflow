@@ -47,5 +47,5 @@ npm run setup -- codex --root 'E:\PhotoJobs' --lightroom 'C:\Tools\lightroom-mcp
 
 1. 在客户端打开项目并重新加载 MCP，按客户端要求确认信任。调用 get_grade，参数为 `{"look":"自然通透"}`。根据客户端支持情况使用 retouch_start，或复制生成的 PROMPT.md。
 2. 终端执行 `npm run doctor` 可复查本地服务。它使用当前进程的环境变量，检查本项目 stdio 通信；不检查 IDE 是否加载、Lightroom 是否在线或 Photoshop 是否安装。
-3. 使用 `npm test` 检查解码、工作台和 MCP 调用。默认 7 个工具；Windows 启用 Photoshop 后为 8 个；启用 Z Process 后为 9 个，同时开启 Photoshop 为 10 个。各客户端的配置格式与本地服务分别验证，未逐个登录所有客户端。
+3. 使用 `npm test` 检查解码、工作台和 MCP 调用。默认 7 个工具；Windows 启用 Photoshop 后为 8 个；启用 Z Process 后为 9 个，同时开启 Photoshop 为 10 个。开启 [Studio 协作](studio.md#题材复核与-agent-协作) 另加 4 个。各客户端的配置格式与本地服务分别验证，未逐个登录所有客户端。
 4. 如需撤回，移除本次增加的 raw_retouch 条目或独立插件目录，保留原有其他设置。项目生成的本地配置不纳入 Git。

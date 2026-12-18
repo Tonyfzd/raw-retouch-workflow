@@ -1,6 +1,12 @@
 // Bilingual UI dictionary (zh / en) for ShibaRAW Studio.
 export const dict = {
   zh: {
+    genre_general:'通用', genre_airshow:'航展长焦', genre_portrait:'人像合影', genre_overcast:'阴天纪实',
+    genre_landscape:'风光大光比', genre_night:'夜景霓虹',
+    genre: '题材复核', limits: '亮度差 ≤ {delta} · 边缘 {min}–{max}% · 彩噪增量 ≤ {chroma}',
+    qa_luma: '先匹配亮度再比较噪声', qa_soft: '放大检查细节是否被抹掉', qa_halo: '检查高反差边缘白边',
+    qa_chroma: '检查暗部色斑', qa_missing: '有指标无法比较，请目视复核',
+    qa_noFlag: '可比较的指标在提示范围内，仍需目视确认',
     workflow: '工作流程',
     shortcuts: '快捷键',
     newProjectBtn: '＋ 新建项目',
@@ -295,6 +301,12 @@ export const dict = {
     adjustFirst: '请先调整调色参数'
   },
   en: {
+    genre_general:'General', genre_airshow:'Airshow', genre_portrait:'Group portraits', genre_overcast:'Overcast',
+    genre_landscape:'High-contrast landscape', genre_night:'Night neon',
+    genre: 'Subject review', limits: 'Luma shift ≤ {delta} · edges {min}–{max}% · chroma rise ≤ {chroma}',
+    qa_luma: 'Match brightness before judging noise', qa_soft: 'Check for lost detail at 100%', qa_halo: 'Inspect high-contrast edges for halos',
+    qa_chroma: 'Check shadow color blotches', qa_missing: 'Some metrics unavailable. Inspect visually.',
+    qa_noFlag: 'Comparable metrics within bounds. Inspect visually.',
     workflow: 'Workflow',
     shortcuts: 'Shortcuts',
     newProjectBtn: '+ New Project',

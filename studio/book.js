@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, copyFileSync, statSync, lstatSync } from 'node:fs';
 import { copyFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { dirname, join, parse, resolve } from 'node:path';
+import { genres } from './ui/genres.js';
 import { settings } from './ui/color.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
@@ -93,7 +94,10 @@ export class Book {
   action(p,a){
     if(a.op==='pause')this.data.paused=true;
     else if(a.op==='resume')this.data.paused=false;
-    else if(a.op==='rename'){
+    else if(a.op==='genre'){
+      if(typeof a.genre!=='string'||!Object.hasOwn(genres,a.genre))throw Error('Unknown QA genre');
+      p.genre=a.genre;
+    }else if(a.op==='rename'){
       const name=typeof a.name==='string'?a.name.trim().slice(0,80):'';
       if(!name)throw Error('请输入项目名称');
       p.name=name;
@@ -273,6 +277,6 @@ export class Book {
       if(frame?.source)j.error=j.error.replaceAll(frame.source,()=>frame.name);
       return j;
     });
-    return {projects,paused,rev,items,jobs,id:p.id,name:p.name,batches:p.batches,inventory:this.inventory(p)};
+    return {projects,paused,rev,items,jobs,id:p.id,genre:p.genre??'general',name:p.name,batches:p.batches,inventory:this.inventory(p)};
   }
 }

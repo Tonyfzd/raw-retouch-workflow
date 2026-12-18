@@ -13,6 +13,8 @@ try {
   }
   if (s.env.RETOUCH_ZPROCESS === '1' && !['zprocess_check','zprocess_tiff'].every(n => names.includes(n)))
     throw Error('Z Process tools missing');
+  if (s.env.RETOUCH_STUDIO === '1' && !['projects','selection','qa','trial'].every(op=>names.includes('studio_'+op)))
+    throw Error('Studio tools missing');
   const answer = await c.callTool({name:'get_grade',arguments:{look:'natural'}});
   if (answer.isError || JSON.parse(answer.content[0].text).look.id!=='natural')
     throw Error('调色查询失败');

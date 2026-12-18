@@ -29,7 +29,7 @@ npm run studio -- --open
 - 基准来自 LibRaw 的全尺寸显影或用户导入的照片。LibRaw 不继承 Lightroom 调整。需要保留已有显影时导入单层、已旋正的 16 位 sRGB TIFF。源 JPEG 转成 16 位工作文件不会恢复丢失的信息。
 - 本地内置三个跨平台引擎：「局部平滑」（边缘保护平滑）、「边缘精修」（纯 Node 16 位合成，对应 Photoshop 分层混合与蒙版高反差锐化）与「中值滤波」（3 × 3 邻域）。可选 [Z Process](zprocess.md) 的 Guided、SCUNet。waifu2x 需要启动前配置 [RETOUCH_MODEL](agents.md)。侧栏刷新按钮用于检查本机连接。
 - 拖动分隔线，选择全图或 100%、200%、400%。全图按 Shift 单击可改变放大中心，并自动调用本机 `/qa` 实时重算该处 100 × 100 自定义样区的画质指标（可点「恢复自动」切回默认暗部/细节统计）。盲选隐藏候选名称，可切换显示。点击「选用并标记要修」才会改变交付选择。
-- 指标使用 100 × 100 像素样区。暗部统计平均亮度、[亮峰](editing.md)、基于拉普拉斯响应中位数的亮噪估值与色差通道（Cb/Cr）彩噪估值。边缘强度比对比细节区域的强梯度。亮度变化超过 3 级、边缘强度比低于 80% 或高于 120%、或暗部彩噪明显升高时提示复核。纹理会混入噪声统计。警告是目视复核线索，不能直接证明有涂抹或白边。
+- 指标使用 100 × 100 像素样区。暗部统计平均亮度、[亮峰](editing.md)、基于拉普拉斯响应中位数的亮噪估值与色差通道（Cb/Cr）彩噪估值。边缘强度比对比细节区域的强梯度。使用通用标准时，亮度变化超过 3 级、边缘强度比低于 80% 或高于 120%、或暗部彩噪明显升高时提示复核。纹理会混入噪声统计。警告是目视复核线索，不能直接证明有涂抹或白边。
 
 ## 调色工作室
 
@@ -55,3 +55,43 @@ npm run studio -- --open
 「成片交付」只统计当前要修的照片。没有手动选择其他版本时按基准导出。先点「补齐导出」生成全尺寸 sRGB JPEG，再点「校验并汇总到新文件夹」。汇总时逐张检查 SHA-256，成功后写入 `manifest.json`，包含源文件名、所选版本、尺寸、输出文件名及校验值。文件缺失或版本变更时重新补齐，旧批次保持独立。新建批次前请检查磁盘余量，特别是多引擎全尺寸 TIFF。
 
 工作台不会自动修改 Lightroom 目录或启动 Photoshop。需要分层或回流时可继续使用[原有流程](editing.md)。工作台仅供可信本机用户使用，不要通过代理共享端口。
+
+## 题材复核与 Agent 协作
+
+降噪实验室右侧的「题材复核」按项目保存，对已生成的版本和 Shift 点击的自定义样区都生效。切换标准不会改动照片、选片或交付。以下是初始提示值，未经统计标定。先核对同位置和相近亮度，再比较亮噪与彩噪。纹理、刻意提亮和锐化都可能触发提示。缺失指标不会补成零。
+
+| 题材 Skill | ID | 亮度差绝对值上限 | 边缘强度比 | 彩噪增量上限 | 可试引擎 |
+| --- | --- | ---: | ---: | ---: | --- |
+| [航展长焦](../.agents/skills/shibaraw-airshow/SKILL.md) | `airshow` | 3 | 90-115% | 1 | `local` |
+| [人像合影](../.agents/skills/shibaraw-portrait/SKILL.md) | `portrait` | 3 | 85-110% | 1 | `local` |
+| [阴天纪实](../.agents/skills/shibaraw-overcast/SKILL.md) | `overcast` | 4 | 82-115% | 1.2 | `local` |
+| [风光大光比](../.agents/skills/shibaraw-landscape/SKILL.md) | `landscape` | 3 | 90-118% | 1.2 | `refine` |
+| [夜景霓虹](../.agents/skills/shibaraw-night/SKILL.md) | `night` | 2 | 78-112% | 0.8 | `local` |
+
+在仓库根目录打开支持项目技能的客户端，或让 Agent 按表中的链接读取一个技能。选片后在工作台确认题材。技能不会自动套用调色预设。
+
+### 开启本机协作
+
+先停掉已运行的普通工作台。在仓库根目录运行以下命令。macOS 或 Linux 使用 `export RETOUCH_STUDIO=1` 和 `npm`。仅连接可信客户端，Agent 能看到当前工作台中**所有项目和照片名称**。授权范围独立于普通文件工具的 `RETOUCH_ROOT`。
+
+```powershell
+$env:RETOUCH_STUDIO = "1"
+npm.cmd run setup -- all
+npm.cmd run studio:agent -- --open
+```
+
+已有 MCP 配置时只需在 `raw_retouch` 的环境变量中加入 `RETOUCH_STUDIO = "1"` 并重载客户端。首次配置可从 `work/clients/` 合并对应片段。普通 `npm run studio` 不启用协作。协作服务只监听本机，用 `work/studio/agent-session.json` 配对同一安装目录的客户端。不要共享此文件或转发端口。关闭协作服务即可停止访问。
+
+1. 用 `studio_projects` 列项目。用 `studio_selection` 传入 `project`，默认只列要修。两者支持 `offset` 和 `limit`，每页最多 100 条。可选标记有 `edit`、`hold`、`skip`、`all`。
+2. 用户同意后，`studio_trial` 传入 `project`、`frame`、`engine` 和选单返回的 `revision`（参数名 `expectedRevision`）。只允许单张要修帧和 `local`、`refine`、`median`。状态变化需重新核对，队列暂停时需在工作台继续。
+3. 用 `studio_qa` 传入 `project`、`frame` 和候选 `version`，例如 `refine`。省略版本则检查当前交付选择。等到 `ready` 后核对指标、缺项和提示。生成候选不会选用、导出或修改 Lightroom 目录。
+
+示例提示词
+
+> 读取航展项目里标为要修的照片。只给第一张生成一版 refine，按航展长焦标准比较暗部彩噪和机翼边缘。保留现有交付选择。
+
+### 引擎和 XMP
+
+[适配器表](../studio/engines.js) 管理三种本地滤镜、两种 Z Process 配方与 waifu2x。适配器实现 `id`、`provider`、`available` 和 `run({input,dir,model})`，返回 `{file,warnings}`。输出须保持原尺寸和 16 位 RGB。新增引擎还需补齐界面翻译、配方允许列表和测试。社区文件不能注册可执行程序。
+
+Lightroom Classic 15.2.1 实测可导入 ShibaRAW 航展预设。导入后按预设组与名称重新查询 UUID，再用 `get_develop_preset` 核对设置。反向导入以 Lightroom 实际保存的支持字段为准。参数一致不保证显影效果相同。

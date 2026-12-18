@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { execFile } from 'node:child_process';
 import sharp from 'sharp';
+import { startBridge, handleStudio } from './bridge.js';
+import { capabilities } from './engines.js';
 import { Book, supported } from './book.js';
 import { ProfileStore } from './profile.js';
 import { samples } from './demo.js';
@@ -32,9 +34,9 @@ async function body(req){
 }
 const send=(res,value)=>{res.setHeader('Content-Type','application/json; charset=utf-8');res.end(JSON.stringify(value));};
 
-export async function serve(root,{port=4317,source,open=false}={}){
+export async function serve(root,{port=4317,source,open=false,agent=false}={}){
   if(source)source=await realpath(source);
-  let book,profiles,host;
+  let book,profiles,host,token;
   const server=http.createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
@@ -45,8 +47,8 @@ export async function serve(root,{port=4317,source,open=false}={}){
         req.headers['sec-fetch-site']==='cross-site')throw Error('Local requests only');
       const url=new URL(req.url,'http://'+host), path=url.pathname;
       const q=key=>url.searchParams.get(key);
-      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/i18n.js','/reference.js','/xmp.js'].includes(path)){
-        res.setHeader('Content-Type',({'/':'text/html','/app.js':'text/javascript','/color.js':'text/javascript','/editor.js':'text/javascript','/i18n.js':'text/javascript','/reference.js':'text/javascript','/xmp.js':'text/javascript','/style.css':'text/css'})[path]+'; charset=utf-8');
+      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/i18n.js','/reference.js','/genres.js','/xmp.js'].includes(path)){
+        res.setHeader('Content-Type',({'/':'text/html','/app.js':'text/javascript','/color.js':'text/javascript','/editor.js':'text/javascript','/i18n.js':'text/javascript','/reference.js':'text/javascript','/genres.js':'text/javascript','/xmp.js':'text/javascript','/style.css':'text/css'})[path]+'; charset=utf-8');
         return res.end(await readFile(join(ui,path==='/'?'index.htm':path.slice(1))));
       }
       const p=q('id')?book.project(q('id')):book.data.projects[0];
@@ -55,12 +57,12 @@ export async function serve(root,{port=4317,source,open=false}={}){
         if(path==='/profiles')return send(res,{profiles:profiles.list()});
         if(path==='/state'){
           if(q('rev')===String(book.data.rev)&&p?.id===q('id'))return send(res,{unchanged:true});
-          return send(res,{...book.view(p),profiles:profiles.list(),source:source&&basename(source),waifu:!!process.env.RETOUCH_MODEL});
+          return send(res,{...book.view(p),profiles:profiles.list(),engines:capabilities(null),source:source&&basename(source),waifu:!!process.env.RETOUCH_MODEL});
         }
         if(path==='/health'){
           const disk=await statfs(root);
           const active=await checkZProcess('guided').then(r=>r.active).catch(()=>null);
-          return send(res,{active,free:Math.floor(disk.bavail*disk.bsize/2**30)});
+          return send(res,{active,engines:capabilities(active),free:Math.floor(disk.bavail*disk.bsize/2**30)});
         }
         if(path==='/selection'||path==='/inventory'){
           res.setHeader('Content-Disposition','attachment; filename="'+path.slice(1)+'.json"');
@@ -99,6 +101,10 @@ export async function serve(root,{port=4317,source,open=false}={}){
         }
       }
       if(req.method!=='POST'||req.headers['x-studio']!=='local'||req.headers.origin!=='http://'+host)throw Error('Invalid local action');
+      if(path==='/agent'){
+        if(!token||req.headers['x-studio-session']!==token)throw Error('Studio bridge disabled or session expired');
+        return send(res,handleStudio(book,await body(req)));
+      }
       if(path==='/file'){
         const name=q('name'),size=Number(req.headers['content-length']);
         if(!p||!name||name.length>255||/[\\\/:\x00-\x1f]/.test(name)||!supported(name)||!size||size>2**30)
@@ -152,6 +158,7 @@ export async function serve(root,{port=4317,source,open=false}={}){
   try{
     book=new Book(root);
     profiles=new ProfileStore(root);
+    if(agent)token=await startBridge(server,root);
     host='127.0.0.1:'+server.address().port;
     void book.drain();
     const url='http://'+host;
@@ -161,11 +168,11 @@ export async function serve(root,{port=4317,source,open=false}={}){
 }
 
 if(process.argv[1]===fileURLToPath(import.meta.url)){
-  const {values}=parseArgs({options:{source:{type:'string'},open:{type:'boolean'}}});
+  const {values}=parseArgs({options:{source:{type:'string'},open:{type:'boolean'},agent:{type:'boolean'}}});
   const root=resolve(import.meta.dirname,'../work/studio');
   serve(root,values).then(({url})=>console.log('ShibaRAW — AI Photography Workflow  ·  '+url+'  ·  Ctrl+C 停止服务'))
     .catch(async e=>{
-      if(values.open&&!values.source&&e.code==='EADDRINUSE'){
+      if(values.open&&!values.agent&&!values.source&&e.code==='EADDRINUSE'){
         const url='http://127.0.0.1:4317';
         const info=await fetch(url+'/ping',{redirect:'error',signal:AbortSignal.timeout(2000)})
           .then(res=>res.json()).catch(()=>null);

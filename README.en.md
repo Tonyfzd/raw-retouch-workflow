@@ -6,7 +6,7 @@
 
 Cull a shoot, develop a selected RAW file, and compare the finished photo with the original edit. The workflow runs locally. You can use the command line, connect an AI assistant over MCP, or hand off a 16-bit TIFF from Lightroom Classic to Photoshop.
 
-**Try the demo with no camera files, Adobe apps, or GPU.** The browser pages and built-in grading responses currently use Simplified Chinese. This guide translates the controls and includes [English prompts](docs/prompts.en.md) you can paste into your assistant.
+**Try the demo with no camera files, Adobe apps, or GPU.** Studio supports English and Simplified Chinese. Built-in grading guidance is in Chinese. This guide includes [English prompts](docs/prompts.en.md) you can paste into your assistant.
 
 ## ShibaRAW desktop workspace
 
@@ -17,7 +17,11 @@ npm ci
 npm run studio -- --open
 ```
 
-Open the [studio guide](docs/studio.en.md) for the Chinese controls. Try the synthetic set, rank similar frames, compare denoising variants, grade a frame and verify a JPEG delivery. The local server binds to `127.0.0.1:4317`. It includes two offline filters and optional Z Process integration. The preview classifier makes suggestions and leaves the final choice to you.
+Open the [studio guide](docs/studio.en.md) for the controls. Try the synthetic set, rank similar frames, compare denoising variants, grade a frame and verify a JPEG delivery. The local server binds to `127.0.0.1:4317`. It includes three local filters and optional Z Process integration. The preview classifier makes suggestions and leaves the final choice to you.
+
+[Subject skills and MCP setup](docs/studio.en.md#subject-review-and-mcp) · [Multi-camera RAW benchmark](docs/raw.en.md#batch-verification)
+
+Choose Airshow, Group portraits, Overcast, High-contrast landscape or Night neon in the denoise lab. This changes review prompts only. Your pixels and delivery choices stay intact.
 
 The [color editor](docs/studio.en.md#调色工作室--color-editor) offers ten starting looks, automatic light adjustments and eight color bands. Start from a baseline or denoised image, save a local recipe, generate a separate 16-bit sRGB TIFF and choose a version for JPEG delivery.
 

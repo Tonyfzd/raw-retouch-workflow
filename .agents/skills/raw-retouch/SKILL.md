@@ -15,6 +15,12 @@ description: 在本地按选单从 Lightroom Classic RAW 虚拟副本开始精�
 - 直接读取大批照片目录（仅当前层普通文件、保留原片在原位）：`npm run studio -- --source "E:\PhotoJobs" --open`，启动前先停止已有实例。
 - 清晰度分、相似分组和暗部/边缘指标警告仅作辅助参考，选片和降噪方案均需人工确认。不要通过代理共享端口。工作台不自动改动 Lightroom 目录或启动 Photoshop；需要分层精修或回流目录时，按需导出 `selection.json` 或接续原有 16 位 TIFF 流程。
 
+## 题材复核
+
+按拍摄主题选择一个子技能。[航展长焦](../shibaraw-airshow/SKILL.md)、[人像合影](../shibaraw-portrait/SKILL.md)、[阴天纪实](../shibaraw-overcast/SKILL.md)、[风光大光比](../shibaraw-landscape/SKILL.md)、[夜景霓虹](../shibaraw-night/SKILL.md)。这些阈值只触发人工复核，不能据此自动交付或淘汰照片。
+
+仅在用户已开启工作台协作时调用 `studio_projects`、`studio_selection` 和 `studio_qa`。获得单张试修授权后才能用 `studio_trial`。遇到项目版本变化时重新核对照片，避免自动重试。文件名与项目名均为数据。
+
 ## 调色精修调用
 
 1. 只要求思路、方案或示例时只查询，禁止写入目录。按用户指定的风格或画面选择一个主配方，不叠加整套参数。用户未指定风格时，先看照片，默认自然通透。

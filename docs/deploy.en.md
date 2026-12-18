@@ -51,5 +51,5 @@ Review the snippets before adding `--install` or merging by hand. The [Lightroom
 
 1. Open the project, review the client's trust prompt and reload MCP. Call `get_grade` with `{"look":"natural"}`. If your client supports MCP prompts, try `retouch_start`.
 2. Run `npm run doctor` to check stdio communication, tool discovery, a recipe lookup and the starting prompt using the current shell environment. Check your IDE, Lightroom connection and Photoshop installation separately.
-3. Run `npm test` for decoding, Studio and MCP tests. Expect seven tools by default, eight with Photoshop enabled on Windows, nine with Z Process enabled, and ten with both enabled. Local tests cover configuration formats and the server. Verify the connection in your chosen client.
+3. Run `npm test` for decoding, Studio and MCP tests. Expect seven tools by default, eight with Photoshop enabled on Windows, nine with Z Process enabled, and ten with both enabled. [Studio integration](studio.en.md#subject-review-and-mcp) adds four more tools. Local tests cover configuration formats and the server. Verify the connection in your chosen client.
 4. To disconnect, remove only the entries you added or the dedicated plugin directory, then reload MCP. Keep machine-specific configuration out of Git.
