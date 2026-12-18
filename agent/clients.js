@@ -19,7 +19,10 @@ export async function servers(root, lightroom) {
   const photos = resolve(root || join(base,'work','photos'));
   await mkdir(photos,{recursive:true});
   const env = {RETOUCH_ROOT:await realpath(photos)};
-  if (process.env.RETOUCH_STUDIO === '1') env.RETOUCH_STUDIO = '1';
+  if (process.env.RETOUCH_STUDIO === '1') {
+    env.RETOUCH_STUDIO = '1';
+    if (process.env.RETOUCH_STUDIO_DIR) env.RETOUCH_STUDIO_DIR = await realpath(process.env.RETOUCH_STUDIO_DIR);
+  }
   if (process.env.RETOUCH_MODEL) env.RETOUCH_MODEL = await realpath(process.env.RETOUCH_MODEL);
   if (process.env.RETOUCH_PHOTOSHOP === '1') env.RETOUCH_PHOTOSHOP = '1';
   if (process.env.RETOUCH_ZPROCESS === '1') {

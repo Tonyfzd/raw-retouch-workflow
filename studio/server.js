@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { execFile } from 'node:child_process';
 import sharp from 'sharp';
-import { startBridge, handleStudio } from './bridge.js';
+import { startBridge, clearBridge, matchToken, handleStudio } from './bridge.js';
 import { capabilities } from './engines.js';
 import { Book, supported } from './book.js';
 import { ProfileStore } from './profile.js';
@@ -102,7 +102,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
       }
       if(req.method!=='POST'||req.headers['x-studio']!=='local'||req.headers.origin!=='http://'+host)throw Error('Invalid local action');
       if(path==='/agent'){
-        if(!token||req.headers['x-studio-session']!==token)throw Error('Studio bridge disabled or session expired');
+        if(!token||!matchToken(req.headers['x-studio-session'],token))throw Error('Studio bridge disabled or session expired');
         return send(res,handleStudio(book,await body(req)));
       }
       if(path==='/file'){
@@ -159,6 +159,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
     book=new Book(root);
     profiles=new ProfileStore(root);
     if(agent)token=await startBridge(server,root);
+    else await clearBridge(root);
     host='127.0.0.1:'+server.address().port;
     void book.drain();
     const url='http://'+host;
@@ -170,7 +171,10 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
 if(process.argv[1]===fileURLToPath(import.meta.url)){
   const {values}=parseArgs({options:{source:{type:'string'},open:{type:'boolean'},agent:{type:'boolean'}}});
   const root=resolve(import.meta.dirname,'../work/studio');
-  serve(root,values).then(({url})=>console.log('ShibaRAW — AI Photography Workflow  ·  '+url+'  ·  Ctrl+C 停止服务'))
+  serve(root,values).then(({server,url})=>{
+    console.log('ShibaRAW — AI Photography Workflow  ·  '+url+'  ·  Ctrl+C 停止服务');
+    for(const sig of ['SIGINT','SIGTERM'])process.once(sig,()=>server.close());
+  })
     .catch(async e=>{
       if(values.open&&!values.agent&&!values.source&&e.code==='EADDRINUSE'){
         const url='http://127.0.0.1:4317';

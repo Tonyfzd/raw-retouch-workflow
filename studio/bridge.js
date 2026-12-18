@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
 import { readFile, writeFile, unlink, rename } from 'node:fs/promises';
 import { reviewQa } from './ui/genres.js';
@@ -15,6 +15,17 @@ export const operations={
 };
 const filename='agent-session.json';
 const session=z.strictObject({port:z.number().int().min(1).max(65535),token:z.uuid()});
+// Encoder diagnostics can contain paths with spaces, UNC shares or model output.
+// Keep them local and expose only a fixed diagnostic through MCP.
+const publicFailure='Processing failed. Check the local Studio queue for details.';
+export function matchToken(provided,expected){
+  if(typeof provided!=='string'||typeof expected!=='string')return false;
+  const a=Buffer.from(provided), b=Buffer.from(expected);
+  return a.length===b.length&&timingSafeEqual(a,b);
+}
+export async function clearBridge(root){
+  await unlink(join(root,filename)).catch(e=>{if(e.code!=='ENOENT')throw e;});
+}
 export async function startBridge(server,root){
   const token=randomUUID(), file=join(root,filename);
   const temp=join(root,randomUUID()+'.tmp');
@@ -57,7 +68,8 @@ export function handleStudio(book,{op,args}){
   const qa=Object.hasOwn(f.versions,key)?f.versions[key].qa:null;
   if(!qa){
     const job=p.jobs.findLast(j=>j.type==='version'&&j.frame===f.id&&j.engine===key);
-    return {revision,version:key,status:job?.status??'missing'};
+    return {revision,version:key,status:job?.status??'missing',
+      ...(job?.status==='failed'&&job.error?{error:publicFailure}:{})};
   }
   const metrics=s=>s&&({mean:s.mean,noise:s.noise,chroma:s.chroma,bright:s.bright});
   return {revision,version:key,status:'ready',width:qa.width,height:qa.height,
@@ -70,10 +82,15 @@ export async function callStudio(root,op,args){
   try{info=session.parse(JSON.parse(await readFile(join(root,filename),'utf8')));}
   catch{throw Error('Start ShibaRAW Studio with --agent in this installation');}
   const origin='http://127.0.0.1:'+info.port;
-  const response=await fetch(origin+'/agent',{method:'POST',redirect:'error',signal:AbortSignal.timeout(7000),
-    headers:{origin,'X-Studio':'local','X-Studio-Session':info.token,'Content-Type':'application/json'},
-    body:JSON.stringify({op,args})});
-  const data=await response.json();
+  let response,data;
+  try{
+    response=await fetch(origin+'/agent',{method:'POST',redirect:'error',signal:AbortSignal.timeout(7000),
+      headers:{origin,'X-Studio':'local','X-Studio-Session':info.token,'Content-Type':'application/json'},
+      body:JSON.stringify({op,args})});
+    data=await response.json();
+  }catch{
+    throw Error('Unable to reach ShibaRAW Studio. Start it with --agent and retry.');
+  }
   if(!response.ok)throw Error(data.error||'Studio request failed');
   return data;
 }

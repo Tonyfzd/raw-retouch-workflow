@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { serve } from '../studio/server.js';
+import { callStudio, matchToken } from '../studio/bridge.js';
+import { servers } from '../agent/clients.js';
 import { capabilities, runEngine } from '../studio/engines.js';
 import { genres, reviewQa } from '../studio/ui/genres.js';
 import { dict } from '../studio/ui/i18n.js';
@@ -83,9 +85,43 @@ test('Studio bridge requires opt-in, a current token and a picked frame at the e
     assert.equal(p.items[0].choice,'original');
     assert.equal(p.items[0].delivery,undefined);
     assert.deepEqual(await readFile(path),dng());
+    // Failed version job surfaces a path-redacted error via studio_qa.
+    p.jobs.push({id:'fail-1',type:'version',engine:'median',frame,status:'failed',attempt:1,error:'Decode failed at '+path+' private folders/secret-name'});
+    const failedQa=await call('qa',{project,frame,version:'median'});
+    assert.equal(failedQa.status,'failed');
+    assert.match(failedQa.error,/Studio queue/);
+    assert.ok(!failedQa.error.includes(root)&&!failedQa.error.includes('secret-name'));
   } finally{
     await client.close();
     await new Promise(resolve=>server.close(resolve));
+  }
+});
+
+test('Bridge clears stale sessions when disabled, handles offline Studio and forwards RETOUCH_STUDIO_DIR',async t=>{
+  assert.equal(matchToken('abc','abc'),true);
+  assert.equal(matchToken('abc','abcd'),false);
+  assert.equal(matchToken(undefined,'abc'),false);
+
+  const root=await realpath(await mkdtemp(join(tmpdir(),'shiba-stale-')));
+  t.after(()=>rm(root,{recursive:true,force:true,maxRetries:3}));
+  const sessionFile=join(root,'agent-session.json');
+  await writeFile(sessionFile,JSON.stringify({port:1,token:'11111111-1111-4111-8111-111111111111'}));
+  await assert.rejects(callStudio(root,'projects',{}),/Unable to reach ShibaRAW Studio/);
+
+  const plain=await serve(root,{port:0,agent:false});
+  plain.server.close();
+  await assert.rejects(readFile(sessionFile,'utf8'));
+
+  const prev={s:process.env.RETOUCH_STUDIO,d:process.env.RETOUCH_STUDIO_DIR};
+  try{
+    process.env.RETOUCH_STUDIO='1';
+    process.env.RETOUCH_STUDIO_DIR=root;
+    const cfg=await servers(root);
+    assert.equal(cfg.raw_retouch.env.RETOUCH_STUDIO,'1');
+    assert.equal(cfg.raw_retouch.env.RETOUCH_STUDIO_DIR,root);
+  }finally{
+    if(prev.s===undefined)delete process.env.RETOUCH_STUDIO; else process.env.RETOUCH_STUDIO=prev.s;
+    if(prev.d===undefined)delete process.env.RETOUCH_STUDIO_DIR; else process.env.RETOUCH_STUDIO_DIR=prev.d;
   }
 });
 

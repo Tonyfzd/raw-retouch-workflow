@@ -11,7 +11,7 @@ const {values,positionals}=parseArgs({allowPositionals:true,options:{
 const limit=Number(values.limit);
 if(!positionals.length||!Number.isSafeInteger(limit)||limit<1||limit>10000||
   !['none','first','all'].includes(values.full))
-  throw Error('Usage: node scripts/raw-bench.js [--limit 100] [--full none|first|all] folder ...');
+  throw Error('Usage: node scripts/raw-bench.js [--limit 100 (per folder)] [--full none|first|all] folder ...');
 const root=resolve(import.meta.dirname,'../work');
 await mkdir(root,{recursive:true});
 const out=join(await realpath(root),'raw-bench-'+Date.now());
@@ -61,5 +61,6 @@ const summary={total:inputs.size,scanned:records.filter(r=>r.scan).length,
   unchanged:records.filter(r=>r.unchanged).length,seconds:Math.round(performance.now()-start)/1000};
 await writeFile(join(out,'report.json'),JSON.stringify({summary,records},null,2),{flag:'wx'});
 console.log(out,summary);
+console.log('Benchmark artifacts remain under work/; remove the folder when finished to reclaim disk space.');
 if(summary.unchanged!==inputs.size||summary.scanned!==inputs.size||summary.fullAttempted!==summary.developed)
   process.exitCode=1;
