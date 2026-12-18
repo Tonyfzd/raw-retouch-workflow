@@ -54,7 +54,7 @@ export async function analyze(file){
     const t=tile(data,w,x*tw,y*th,tw,th);
     const cx=(x+.5)/nx,cy=(y+.5)/ny;
     const center=1-.65*Math.hypot(cx-.5,cy-.5);
-    tiles.push({...t,cx,cy,importance:t.strength*center});
+    tiles.push({...t,cx,cy,x:x*tw/w,y:y*th/h,w:tw/w,h:th/h,importance:t.strength*center});
   }
   const dark=round(100*data.reduce((n,v)=>n+(v<=4),0)/data.length);
   const white=round(100*data.reduce((n,v)=>n+(v>=251),0)/data.length);
@@ -67,7 +67,12 @@ export async function analyze(file){
   const flat=tiles.filter(t=>t.mean>10&&t.mean<215)
     .sort((a,b)=>(a.strength+.001*a.mean)-(b.strength+.001*b.mean))[0];
   const point=t=>t?[t.cx,t.cy]:[.5,.5];
-  return {focus,score,dark,white,signature,detail:point(strong[0]),shadow:point(flat),flat:!!flat&&flat.strength<.1};
+  const hotspots=strong.map(t=>({
+    x:Math.round(t.x*1000)/1000,y:Math.round(t.y*1000)/1000,
+    w:Math.round(t.w*1000)/1000,h:Math.round(t.h*1000)/1000,
+    focus:Math.round(100*t.focus)
+  }));
+  return {focus,score,dark,white,signature,detail:point(strong[0]),shadow:point(flat),flat:!!flat&&flat.strength<.1,hotspots};
 }
 
 export function distance(a,b){
@@ -77,9 +82,15 @@ export function distance(a,b){
 export function group(items){
   const groups=new Map();
   const recent=[];
+  const sameBurst=(a,b)=>{
+    if(distance(a.analysis.signature,b.analysis.signature)>=12)return false;
+    const ta=a.exif?.time, tb=b.exif?.time;
+    if(ta&&tb&&Math.abs(ta-tb)>300)return false;
+    return true;
+  };
   for(const f of items){
     if(!f.analysis)continue;
-    const match=recent.find(g=>distance(g[0].analysis.signature,f.analysis.signature)<12);
+    const match=recent.find(g=>sameBurst(g[0],f));
     const g=match||[];
     if(!match){groups.set(f.id,g);recent.unshift(g);recent.length=Math.min(6,recent.length);}
     g.push(f);
@@ -98,15 +109,25 @@ export function group(items){
 async function sample(file,width,height,point){
   const left=clamp(Math.round(width*point[0])-53,0,width-106);
   const top=clamp(Math.round(height*point[1])-53,0,height-106);
-  const p=await sharp(file).extract({left,top,width:106,height:106}).greyscale().raw().toBuffer();
-  const high=[];let edge=0;
+  const rgb=await sharp(file).extract({left,top,width:106,height:106})
+    .removeAlpha().toColourspace('srgb').raw().toBuffer();
+  const len=106*106, p=new Uint8Array(len), cb=new Float32Array(len), cr=new Float32Array(len);
+  for(let j=0;j<len;j++){
+    const r=rgb[3*j], g=rgb[3*j+1], b=rgb[3*j+2];
+    const y=.299*r+.587*g+.114*b;
+    p[j]=Math.round(y); cb[j]=b-y; cr[j]=r-y;
+  }
+  const high=[], ch=[]; let edge=0;
   for(let y=3;y<103;y++)for(let x=3;x<103;x++){
     const i=y*106+x;
     high.push(Math.abs(4*p[i]-p[i-1]-p[i+1]-p[i-106]-p[i+106]));
+    const lcb=Math.abs(4*cb[i]-cb[i-1]-cb[i+1]-cb[i-106]-cb[i+106]);
+    const lcr=Math.abs(4*cr[i]-cr[i-1]-cr[i+1]-cr[i-106]-cr[i+106]);
+    ch.push(.5*(lcb+lcr));
     edge+=Math.max(0,Math.hypot(p[i+1]-p[i-1],p[i+106]-p[i-106])-16);
   }
-  high.sort((a,b)=>a-b);
-  return {...peaks(p),noise:round(high[5000]/3.016),edge:edge/10000};
+  high.sort((a,b)=>a-b); ch.sort((a,b)=>a-b);
+  return {...peaks(p),noise:round(high[5000]/3.016),chroma:round(ch[5000]/3.016),edge:edge/10000};
 }
 export async function quality(file,points,reference){
   const {width,height}=await sharp(file).metadata();
@@ -121,6 +142,30 @@ export async function quality(file,points,reference){
   if(Math.abs(delta)>3)warnings.push('亮度变化，噪声数值不可直接比较');
   if(retained!==null&&retained<80)warnings.push('边缘减弱，检查涂抹');
   if(retained>120)warnings.push('反差增强，检查白边');
+  if(reference?.shadow?.chroma!=null&&shadow.chroma>reference.shadow.chroma+1.2)warnings.push('暗部彩噪升高，建议复核');
   if(shadow.mean<10)warnings.push('暗部接近纯黑');
   return {width,height,shadow,detail,delta,retained,warnings};
+}
+export async function inspectPatch(file,point,referenceFile){
+  if(!Array.isArray(point)||point.length!==2||!point.every(n=>Number.isFinite(n)&&n>=0&&n<=1))
+    throw Error('样区坐标无效');
+  const {width,height}=await sharp(file).metadata();
+  if(Math.min(width,height)<106)throw Error('图像尺寸不足 106 像素');
+  let base;
+  if(referenceFile&&referenceFile!==file){
+    const rm=await sharp(referenceFile).metadata();
+    if(rm.width!==width||rm.height!==height)throw Error('尺寸不一致');
+    base=await sample(referenceFile,width,height,point);
+  }
+  const current=await sample(file,width,height,point);
+  if(!base)base=current;
+  const warnings=[];
+  const delta=round(current.mean-base.mean);
+  const retained=base.edge>.05?Math.round(100*current.edge/base.edge):null;
+  if(Math.abs(delta)>3)warnings.push('亮度变化，噪声数值不可直接比较');
+  if(retained!==null&&retained<80)warnings.push('边缘减弱，检查涂抹');
+  if(retained>120)warnings.push('反差增强，检查白边');
+  if(current.chroma>base.chroma+1.2)warnings.push('彩噪升高，建议复核');
+  if(current.mean<10)warnings.push('该区域接近纯黑');
+  return {x:Math.round(point[0]*1000)/1000,y:Math.round(point[1]*1000)/1000,base,current,delta,retained,warnings};
 }

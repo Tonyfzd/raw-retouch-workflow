@@ -1,4 +1,5 @@
 import {gradePage,mountEditor,toneCommand,toneInput,titleOf} from './editor.js'
+import {t,getLang,setLang} from './i18n.js'
 let gradeBase=''
 const $=q=>document.querySelector(q), main=$('#main'), dialog=$('#dialog')
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
@@ -13,23 +14,59 @@ const icons={
  play:'M6 3l15 9-15 9z',check:'M4 12l5 5L20 6', eye:'M2 12Q12 -3 22 12Q12 27 2 12M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0'
 }
 const icon=n=>`<svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round" viewBox="0 0 24 24"><path d="${icons[n]}"/></svg>`
-const titles={select:'智能选片',lab:'降噪实验室',grade:'调色工作室',queue:'任务队列',deliver:'成片交付'}
-const marks={edit:'要修',hold:'待定',skip:'跳过'}, labels={soft:'疑似偏软',pick:'优选',review:'待复核',unknown:'纹理不足',light:'检查曝光',similar:'相似帧'}
-const engines={original:'基准显影',local:'局部平滑',median:'中值滤波',guided:'Z · Guided',scunet:'Z · SCUNet',waifu2x:'waifu2x'}
-const tasks={scan:'预览分析',version:'生成版本',export:'导出 JPEG',pack:'汇总交付'}
-const stages={queued:'排队中',running:'处理中',failed:'失败',done:'完成',cancelled:'已取消'}
+const tabKeys=['select','lab','grade','queue','deliver']
+const markKeys=['edit','hold','skip']
+const engineKeys=['original','local','refine','median','guided','scunet','waifu2x']
+const stageKeys=['queued','running','failed','done','cancelled']
+const mapOf=(keys,prefix)=>Object.fromEntries(keys.map(k=>[k,t(prefix+k)]))
+const titles=()=>mapOf(tabKeys,'tab_')
+const marks=()=>mapOf(markKeys,'mark_')
+const labels=()=>mapOf(['soft','pick','review','unknown','light','similar'],'suggest_')
+const engines=()=>mapOf(engineKeys,'eng_')
+const tasks=()=>mapOf(['scan','version','export','pack'],'task_')
+const stages=()=>mapOf(stageKeys,'stage_')
 const btn=(op,title,cls='',attr='')=>`<button class="${cls}" data-do="${op}" ${attr}>${title}</button>`
 let state={},id=localStorage.project||'',tab='select',focus=1,filter='all',page=0,sort='name',search='',currentGroup=0
-let health={},zoom=0,region='detail',blind=false,variant='',split=50,jobFilter='all',uploading=false
-let manualPoint=null
+let health={},zoom=0,region='detail',blind=false,variant='',split=50,jobFilter='all',uploading=false,showFocus=false
+let manualPoint=null,customQa=null,qaTicket=0
+async function refreshQa(f,v,pt){
+ const ticket=++qaTicket
+ customQa=null
+ if(!f||!v||!pt)return
+ try{
+  const data=await api(path('qa')+`&f=${f.id}&v=${encodeURIComponent(v)}&x=${pt[0]}&y=${pt[1]}`)
+  if(ticket===qaTicket&&manualPoint?.key===id+'/'+f.id){customQa={key:id+'/'+f.id+'/'+v,data};render()}
+ }catch(e){if(ticket===qaTicket)toast(e.message)}
+}
 const chosen=new Set(['local','median']), pageSize=36, orders=new Map()
 let serial=0,toastTimer
 function toast(msg){clearTimeout(toastTimer);$('#toast').textContent=msg;$('#toast').classList.add('show');toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),4300)}
 function modal(body){dialog.innerHTML=btn('close',icon('cross'),'close')+body;if(!dialog.open)dialog.showModal()}
+// Embedded browsers can silently dismiss native prompt/confirm dialogs.
+function ask(message,initial=null,limit=80){
+ return new Promise(resolve=>{
+  const formDialog=document.createElement('dialog')
+  formDialog.innerHTML=`<form method="dialog"><p style="white-space:pre-line">${esc(message)}</p>
+    ${initial===null?'':`<input required maxlength="${limit}" aria-label="${esc(message)}" autofocus>`}
+    <div class="row"><button type="button" ${initial===null?'autofocus':''}>${t('cancel')}</button>
+    <button class="primary" value="ok">${t('confirmAction')}</button></div></form>`
+  const input=formDialog.querySelector('input')
+  if(input)input.value=initial.slice(0,limit)
+  formDialog.querySelector('[type=button]').onclick=()=>formDialog.close()
+  formDialog.onclose=()=>{
+   const value=formDialog.returnValue==='ok'?(input?input.value:true):null
+   formDialog.remove()
+   resolve(value)
+  }
+  document.body.append(formDialog)
+  formDialog.showModal()
+  input?.select()
+ })
+}
 async function api(path,data){
  const r=await fetch(path,{method:data?'POST':'GET',headers:{'X-Studio':'local'},body:data instanceof File?data:JSON.stringify(data)})
  const json=await r.json()
- if(!r.ok)throw Error(json.error||'请求失败')
+ if(!r.ok)throw Error(json.error||t('reqFailed'))
  return json
 }
 const path=route=>'/'+route+'?id='+id
@@ -64,105 +101,135 @@ function list(){
 }
 function status(){
  const {active,free}=health
- $('#connect').innerHTML=`<div class="row"><small>本地引擎</small><div class="spacer"></div>${btn('health',icon('refresh'),'icon')}</div>`+
+ $('#connect').innerHTML=`<div class="row"><small>${t('localEngines')}</small><div class="spacer"></div>${btn('health',icon('refresh'),'icon')}</div>`+
  [['LibRaw',true],['Z Process',!!active],['SCUNet',active?.some(x=>x.includes('denoise_models'))],['waifu2x',state.waifu]]
- .map(([k,on])=>`<p><i class="${on?'on':''}"></i>${k}<span>${on?(k==='waifu2x'?'已配置':'就绪'):k==='Z Process'?'未连接':'未启用'}</span></p>`).join('')
- $('#disk').textContent=free!=null?'本机可用 '+free+' GB':'本地处理'
+ .map(([k,on])=>`<p><i class="${on?'on':''}"></i>${k}<span>${on?(k==='waifu2x'?t('configured'):t('ready')):k==='Z Process'?t('disconnected'):t('disabled')}</span></p>`).join('')
+ $('#disk').textContent=free!=null?t('diskFree',{n:free}):t('localProcessing')
 }
 async function check(){health=await api('/health');status();if(tab==='lab')render()}
 function newProject(){
- modal(`<small>NEW PROJECT</small><h2>新建项目</h2><p>选中的文件将复制到本机 work/studio。项目之间独立保存，原片保持只读。</p>
- <input id="name" placeholder="输入项目名称" maxlength="80" value="${esc(new Date().toLocaleDateString('zh-CN'))} 拍摄">
- ${btn('upload',icon('plus')+' 选择照片并导入','primary wide')}
- <p>RAW、JPEG、TIFF、PNG、WebP · 单张 ≤ 1 GiB</p>
- ${state.source?btn('source',icon('folder')+' 直接读取 '+esc(state.source),'wide'):''}
- ${btn('demo','体验合成示例 · 12 张','wide')}<p>整批 RAW 可用 npm run studio -- --source "照片目录" 直接读取，避免复制。</p>`)
+ modal(`<small>NEW PROJECT</small><h2>${t('newProjectTitle')}</h2><p>${t('newProjectNote')}</p>
+ <input id="name" placeholder="${t('projectNamePlaceholder')}" maxlength="80" value="${esc(new Date().toLocaleDateString(getLang()==='en'?'en-US':'zh-CN'))} ${t('defaultShootSuffix')}">
+ ${btn('upload',icon('plus')+' '+t('chooseAndImport'),'primary wide')}
+ <p>${t('supportedFormats')}</p>
+ ${state.source?btn('source',icon('folder')+' '+t('directRead',{name:esc(state.source)}),'wide'):''}
+ ${btn('demo',t('tryDemo12'),'wide')}<p>${t('directReadTip')}</p>`)
+}
+function formatExif(e){
+ if(!e)return ''
+ const parts=[]
+ if(e.focal)parts.push(e.focal+'mm')
+ if(e.aperture)parts.push('f/'+e.aperture)
+ if(e.shutter)parts.push(e.shutter>=1?Math.round(e.shutter*10)/10+'s':'1/'+Math.max(1,Math.round(1/e.shutter))+'s')
+ if(e.iso)parts.push('ISO '+e.iso)
+ return parts.join(' · ')
+}
+function exifHints(e){
+ if(!e)return []
+ const hints=[]
+ if(e.iso&&e.iso>=3200)hints.push(t('highIsoHint',{iso:e.iso}))
+ if(e.focal&&e.shutter&&e.shutter>1/(e.focal*1.2))hints.push(t('slowShutterHint'))
+ return hints
+}
+function hotspotOverlay(f){
+ if(!showFocus||!f?.analysis?.hotspots?.length)return ''
+ return f.analysis.hotspots.map((h,i)=>`<i class="hotspot${i===0?' primary':''}" style="left:${h.x*100}%;top:${h.y*100}%;width:${h.w*100}%;height:${h.h*100}%" title="${h.focus}">${h.focus}</i>`).join('')
 }
 function detail(f){
- if(!f?.analysis)return `<div class="blank">选择一张已完成分析的照片</div>`
- const a=f.analysis
+ if(!f?.analysis)return `<div class="blank">${t('pickPhotoPrompt')}</div>`
+ const a=f.analysis, exifText=formatExif(f.exif), hints=exifHints(f.exif), M=marks(), L=labels()
  const metric=(k,v,n)=>`<div class="metric"><span>${k}</span><b>${v}</b></div><div class="track"><div style="width:${n}%"></div></div>`
  return `<section class="details">
- <div class="row"><small>照片详情 &nbsp;/&nbsp; ${String(f.id).padStart(3,'0')}</small><div class="spacer"></div>${btn('expand',icon('eye'),'icon')}</div>
- <button class="preview" data-do="expand"><img src="${photo(f,'view')}"></button>
- <h3 title="${esc(f.name)}">${esc(f.name)}</h3><span>${esc(f.camera)} ${['sensor','embedded'].includes(f.kind)?'RAW 预览 · ':''}${f.width} × ${f.height}</span>
+ <div class="row"><small>${t('photoDetail')} &nbsp;/&nbsp; ${String(f.id).padStart(3,'0')}</small><div class="spacer"></div>
+ ${a.hotspots?.length?btn('hotspots',showFocus?t('hideHotspots'):t('showHotspots'),showFocus?'active':''):''}${btn('expand',icon('eye'),'icon')}</div>
+ <button class="preview" data-do="expand"><span class="stage" style="aspect-ratio:${f.width}/${f.height}"><img src="${photo(f,'view')}">${hotspotOverlay(f)}</span></button>
+ <h3 title="${esc(f.name)}">${esc(f.name)}</h3><span>${esc(f.camera)} ${['sensor','embedded'].includes(f.kind)?t('rawPreview'):''}${f.width} × ${f.height}</span>
+ ${exifText?`<div class="exif-bar">${esc(exifText)}</div>`:''}
+ ${hints.map(h=>`<p class="warn">${esc(h)}</p>`).join('')}
  <div class="stars">${[1,2,3,4,5].map(i=>btn('star','★',i<=f.stars?'lit':'',`data-value="${i}"`)).join('')}</div>
- <div class="seg">${Object.entries(marks).map(([k,v])=>btn('mark',v,f.mark===k?'active':'',`data-value="${k}"`)).join('')}</div>
- <hr><div class="row"><small>清晰度分析</small><div class="spacer"></div><em class="${f.suggest}">${labels[f.suggest]}</em></div>
- ${metric('显著区域',a.focus??'—',a.focus||0)}
- <div class="metric">高光截断 / 暗部截断<b>${a.white}% / ${a.dark}%</b></div>
- <p>${f.similar>1?btn('group',`相似组 · ${f.similar} 张 ${icon('arrow')}`,'link'):'未发现相似帧'}</p>
- <p>分数来自预览图的边缘模型，仅供参考。请放大核对实际焦点。</p>
- ${btn('grade','进入调色工作室 '+icon('arrow'),'primary wide')}${btn('lab','比较降噪版本','wide')}</section>`
+ <div class="seg">${Object.entries(M).map(([k,v])=>btn('mark',v,f.mark===k?'active':'',`data-value="${k}"`)).join('')}</div>
+ <hr><div class="row"><small>${t('sharpnessTitle')}</small><div class="spacer"></div><em class="${f.suggest}">${L[f.suggest]}</em></div>
+ ${metric(t('salientArea'),a.focus??'—',a.focus||0)}
+ <div class="metric">${t('clippingLabel')}<b>${a.white}% / ${a.dark}%</b></div>
+ <div class="row">${f.similar>1?btn('group',t('similarGroup',{n:f.similar})+' '+icon('arrow'),'link')+'<div class="spacer"></div>'+btn('keepBest',t('keepBest'),'',`data-value="${f.group}"`):`<span>${t('noSimilar')}</span>`}</div>
+ <p>${t('scoreDisclaimer')}</p>
+ ${btn('grade',t('enterGrade')+' '+icon('arrow'),'primary wide')}${btn('lab',t('compareDenoise'),'wide')}</section>`
 }
 function sheet(){
- const all=state.items, data=list(),pages=Math.max(1,Math.ceil(data.length/pageSize))
+ const all=state.items, data=list(),pages=Math.max(1,Math.ceil(data.length/pageSize)), L=labels()
  page=Math.min(page,pages-1)
  if(data.length&&!data.some(f=>f.id===focus))focus=data[0].id
- const filters={all:'全部',pick:'AI 优选',edit:'要修',hold:'待定',skip:'跳过',soft:'疑似偏软',pairs:'相似',star:'星标'}
- if(currentGroup)filters.group='当前组'
+ const filters={all:t('filter_all'),pick:t('filter_pick'),edit:t('filter_edit'),hold:t('filter_hold'),skip:t('filter_skip'),soft:t('filter_soft'),pairs:t('filter_pairs'),star:t('filter_star')}
+ if(currentGroup)filters.group=t('filter_group')
  return `<div class="workspace"><div class="library">
- <div class="toolbar"><input id="search" placeholder="搜索文件名" value="${esc(search)}">
- <select id="sort">${[['name','文件顺序'],['score','推荐分最高'],['stars','星级最高'],['group','相似组']].map(([k,v])=>`<option value="${k}" ${sort===k?'selected':''}>${v}</option>`).join('')}</select>
- <div class="spacer"></div>${btn('import','导入选单')}${btn('save','导出选单')}</div>
+ <div class="toolbar"><input id="search" placeholder="${t('searchPlaceholder')}" value="${esc(search)}">
+ <select id="sort">${['name','score','stars','group'].map(k=>`<option value="${k}" ${sort===k?'selected':''}>${t('sort_'+k)}</option>`).join('')}</select>
+ <div class="spacer"></div>${btn('import',t('importSel'))}${btn('save',t('exportSel'))}</div>
  <div class="filters">${Object.entries(filters).map(([k,v])=>btn('filter',v+' <span>'+all.filter(f=>k==='all'||k===f.mark||k===f.suggest||k==='pairs'&&f.similar>1||k==='star'&&f.stars>0||k==='group'&&f.group===currentGroup).length+'</span>',k===filter?'active':'',`data-value="${k}"`)).join('')}</div>
  <div class="grid">${data.slice(page*pageSize,(page+1)*pageSize).map(f=>{
  const a=f.analysis
  return `<article data-do="focus" data-value="${f.id}" class="${focus===f.id?'selected':''} ${f.mark}">
- <div class="tile">${a?`<img loading="lazy" src="${photo(f)}" alt="${esc(f.name)}">`:`<span>${state.jobs.find(j=>j.type==='scan'&&j.frame===f.id)?.status==='failed'?'读取失败 · 查看队列':'等待分析'}</span>`}
- ${a?`<em class="${f.suggest}">${labels[f.suggest]}</em>${btn('toggle',f.mark==='edit'?icon('check'):'','toggle',`data-value="${f.id}" aria-label="切换要修"`)}
+ <div class="tile">${a?`<img loading="lazy" src="${photo(f)}" alt="${esc(f.name)}">`:`<span>${state.jobs.find(j=>j.type==='scan'&&j.frame===f.id)?.status==='failed'?t('readFailed'):t('waitAnalyze')}</span>`}
+ ${a?`<em class="${f.suggest}">${L[f.suggest]}</em>${btn('toggle',f.mark==='edit'?icon('check'):'','toggle',`data-value="${f.id}" aria-label="${t('mark_edit')}"`)}
  ${f.similar>1?`<span class="stack">▱ ${f.similar}</span>`:''}`:''}</div>
  <div class="caption"><b>${esc(f.name)}</b><span>${a?.score??'—'}</span></div>
- <div class="caption sub"><span>${f.mark==='skip'?'跳过':f.stars?'★'.repeat(f.stars):esc(f.camera||ext(f.name))}</span><span>${f.mark==='edit'?'要修':'推荐分'}</span></div></article>`
+ <div class="caption sub"><span>${f.mark==='skip'?t('mark_skip'):f.stars?'★'.repeat(f.stars):esc(f.camera||ext(f.name))}</span><span>${f.mark==='edit'?t('mark_edit'):t('scoreLabel')}</span></div></article>`
  }).join('')}</div>
- ${data.length?'':`<div class="blank">当前筛选没有照片 ${btn('filter','查看全部','',`data-value="all"`)}</div>`}
- ${pages>1?`<div class="row center">${btn('prev','上一页')} ${page+1} / ${pages} ${btn('next','下一页')}</div>`:''}</div>
+ ${data.length?'':`<div class="blank">${t('emptyFilter')} ${btn('filter',t('viewAll'),'',`data-value="all"`)}</div>`}
+ ${pages>1?`<div class="row center">${btn('prev',t('prevPage'))} ${page+1} / ${pages} ${btn('next',t('nextPage'))}</div>`:''}</div>
  <div class="inspector">${detail(data.length?get():null)}</div></div>`
 }
 function ext(s){return s.split('.').at(-1).toUpperCase()}
 
 function lab(){
- const f=get()
- if(!f?.analysis)return `<div class="blank">请先在选片页选中一张已分析的照片${btn('select','回到选片')}</div>`
+ const f=get(), E=engines()
+ if(!f?.analysis)return `<div class="blank">${t('labPickFirst')}${btn('select',t('backToSelect'))}</div>`
  const k=Object.keys(f.versions),qa=f.versions, base=qa.original
  const key=id+'/'+f.id
  if(!orders.has(key)||orders.get(key).length!==k.filter(e=>e!=='original').length)orders.set(key,k.filter(x=>x!=='original').sort(()=>Math.random()-.5))
  const vs=blind?['original',...orders.get(key)].filter(x=>qa[x]):k
  if(!qa[variant])variant=vs.at(-1)
- const label=e=>blind&&e!=='original'?'版本 '+String.fromCharCode(64+vs.indexOf(e)):titleOf(f,e,engines)
+ const label=e=>blind&&e!=='original'?t('blindCandidate',{code:String.fromCharCode(64+vs.indexOf(e))}):titleOf(f,e,E)
  const a=qa[variant],pt=manualPoint?.key===key?manualPoint.point:f.analysis[region]
  const renderImg=v=>`<img class="proof" style="${zoom?`width:${Math.min(base.width,850)*zoom}px;height:${Math.min(base.height,650)*zoom}px`:''}" src="${photo(f,zoom?'crop':'view',v,pt)}">`
  const dataRow=(name,sub)=>`<div class="metric">${name}<b>${sub}</b></div>`
  return `<div class="workspace"><div class="library">
  <div class="toolbar"><b class="ellipsis">${esc(f.name)}</b>${btn('walk','‹','','data-value="-1"')}${btn('walk','›','','data-value="1"')}
- <div class="spacer"></div>${btn('blind',blind?'揭示名称':'盲选模式',blind?'active':'')}</div>
+ <div class="spacer"></div>${btn('blind',blind?t('revealNames'):t('blindMode'),blind?'active':'')}</div>
  <div class="filters">${vs.map(v=>btn('variant',esc(label(v))+(v===f.choice?' ✓':''),variant===v?'active':'',`data-value="${v}"`)).join('')}</div>
  ${base?`<div class="compare" id="proof" style="--split:${split}%">
  ${renderImg(variant)}<div class="before">${renderImg('original')}</div><div class="line"></div>
- <span class="tag left">基准</span><span class="tag right">${esc(label(variant))}</span>
- <input id="split" type="range" min="0" max="100" value="${split}" aria-label="对比位置"></div>
- <div class="toolbar">${[0,1,2,4].map(n=>btn('zoom',n?n*100+'%':'全图',zoom===n?'active':'',`data-value="${n}"`)).join('')}
- <div class="spacer"></div>${['shadow','detail'].map(r=>btn('region',r==='shadow'?'暗部':'细节',region===r&&zoom&&manualPoint?.key!==key?'active':'',`data-value="${r}"`)).join('')}</div>
- <p>拖动分隔线比较两侧。全图模式下按住 Shift 单击可选取放大位置，右侧指标仍取自动样区。默认基准是独立显影或导入的图像。</p>
+ <span class="tag left">${t('baselineTag')}</span><span class="tag right">${esc(label(variant))}</span>
+ <input id="split" type="range" min="0" max="100" value="${split}" aria-label="${t('beforeAfter')}"></div>
+ <div class="toolbar">${[0,1,2,4].map(n=>btn('zoom',n?n*100+'%':t('fullFrame'),zoom===n?'active':'',`data-value="${n}"`)).join('')}
+ <div class="spacer"></div>${['shadow','detail'].map(r=>btn('region',r==='shadow'?t('shadowReg'):t('detailReg'),region===r&&zoom&&manualPoint?.key!==key?'active':'',`data-value="${r}"`)).join('')}</div>
+ <p>${t('labHint')}</p>
  <div class="row"><b>${base.width} × ${base.height}</b><div class="spacer"></div>
- ${btn('tograde','继续调色')}${btn('choose',f.choice===variant&&f.mark==='edit'?'已选作交付版本':icon('check')+' 选用并标记要修','primary')}</div>`:
- `<div class="compare"><img class="proof" src="${photo(f,'view')}"></div><p>这是选片预览。勾选右侧引擎，生成独立的基准和试修版本。RAW 使用 LibRaw 显影，不应用 Lightroom 调整。</p>`}
+ ${btn('tograde',t('continueGrade'))}${btn('choose',f.choice===variant&&f.mark==='edit'?t('selectedDelivery'):icon('check')+' '+t('chooseAndMark'),'primary')}</div>`:
+ `<div class="compare"><img class="proof" src="${photo(f,'view')}"></div><p>${t('labPreviewNote')}</p>`}
  </div><div class="inspector"><section class="details">
- <small>可用引擎</small>${Object.keys(engines).slice(1).map(e=>{
- const ok=['local','median'].includes(e)||e==='waifu2x'&&state.waifu||e==='guided'&&health.active||e==='scunet'&&health.active?.some(x=>x.includes('denoise_models'))
- return `<label class="${ok?'':'off'}"><input type="checkbox" data-engine="${e}" ${chosen.has(e)&&ok?'checked':''} ${ok?'':'disabled'}>${engines[e]}<div class="spacer"></div>${!ok?'未连接':qa[e]?'✓':''}</label>`}).join('')}
- ${btn('trial',icon('play')+' 生成单张对比','primary wide')}${btn('batch','为要修照片生成版本 · '+state.inventory.length,'wide')}
- <p>各引擎均从同一基准单独处理。批量生成不会自动改动交付版本。</p>
- ${a?`<hr><small>画质检查 · 基准 / 当前</small>
- ${dataRow('暗部亮度',`${base.shadow?.mean??'—'} / ${a.shadow?.mean??'—'}`)}
- ${dataRow('噪声估值',`${base.shadow?.noise??'—'} / ${a.shadow?.noise??'—'}`)}
- ${dataRow('亮点数',`${base.shadow?.bright??'—'} / ${a.shadow?.bright??'—'}`)}
- ${dataRow('边缘强度比',a.retained==null?'—':a.retained+'%')}
- ${a.warnings.map(w=>`<p class="warn">${esc(w)}</p>`).join('')}<p>100 × 100 样区，数值仅供同图比较。亮度、纹理和锐化都会影响结果。</p>`:''}
+ <small>${t('availableEngines')}</small>${engineKeys.slice(1).map(e=>{
+ const ok=['local','refine','median'].includes(e)||e==='waifu2x'&&state.waifu||e==='guided'&&health.active||e==='scunet'&&health.active?.some(x=>x.includes('denoise_models'))
+ return `<label class="${ok?'':'off'}"><input type="checkbox" data-engine="${e}" ${chosen.has(e)&&ok?'checked':''} ${ok?'':'disabled'}>${E[e]}<div class="spacer"></div>${!ok?t('disconnected'):qa[e]?'✓':''}</label>`}).join('')}
+ ${btn('trial',icon('play')+' '+t('genSingle'),'primary wide')}${btn('batch',t('genBatch',{n:state.inventory.length}),'wide')}
+ <p>${t('engineBatchNote')}</p>
+ ${(()=>{
+  if(!a)return ''
+  const custom=manualPoint?.key===key&&customQa?.key===key+'/'+variant?customQa.data:null
+  const bStat=custom?custom.base:base.shadow, cStat=custom?custom.current:a.shadow
+  const ret=custom?custom.retained:a.retained, warns=custom?custom.warnings:a.warnings
+  return `<hr><div class="row"><small>${custom?t('customQaTitle'):t('autoQaTitle')}</small><div class="spacer"></div>${manualPoint?.key===key?btn('autoQa',t('restoreAutoQa')):''}</div>
+  ${dataRow(custom?t('patchLuma'):t('shadowLuma'),`${bStat?.mean??'—'} / ${cStat?.mean??'—'}`)}
+  ${dataRow(t('lumaNoise'),`${bStat?.noise??'—'} / ${cStat?.noise??'—'}`)}
+  ${dataRow(t('chromaNoise'),`${bStat?.chroma??'—'} / ${cStat?.chroma??'—'}`)}
+  ${dataRow(t('brightPeaks'),`${bStat?.bright??'—'} / ${cStat?.bright??'—'}`)}
+  ${dataRow(t('edgeRatio'),ret==null?'—':ret+'%')}
+  ${warns.map(w=>`<p class="warn">${esc(w)}</p>`).join('')}<p>${t('qaFootnote')}</p>`
+ })()}
  </section></div></div>`
 }
 function queue(){
- const jobs=state.jobs,failed=jobs.filter(j=>j.status==='failed').length
+ const jobs=state.jobs,failed=jobs.filter(j=>j.status==='failed').length, E=engines(), T=tasks(), S=stages()
  const done=jobs.filter(j=>j.status==='done').length
  const times=new Map()
  for(const j of jobs)if(j.status==='done'){
@@ -180,46 +247,54 @@ function queue(){
  const rank={running:0,failed:1,queued:2,done:3,cancelled:4}
  rows.sort((a,b)=>rank[a.status]-rank[b.status]||(a.status==='done'?b.started-a.started:0))
  const total=jobs.filter(j=>j.status!=='cancelled').length
- return `<div class="panel"><div class="row"><h2>${state.paused?'队列已暂停':jobs.some(busy)?'正在处理':'本轮已结束'}</h2><div class="spacer"></div>
- ${btn('pause',state.paused?'继续全部项目':'暂停全部项目','primary')}</div>
- <p>${done} / ${total} 已完成 · ${failed} 失败 · ${eta?'按最近同类任务估计还需约 '+Math.ceil(eta/1000)+' 秒 · ':''}暂停将在当前任务结束后生效，关闭网页不影响本机服务。</p>
+ const finished=jobs.filter(j=>['done','cancelled'].includes(j.status)).length
+ return `<div class="panel"><div class="row"><h2>${state.paused?t('queuePaused'):jobs.some(busy)?t('queueRunning'):t('queueIdle')}</h2><div class="spacer"></div>
+ ${failed?btn('retryAll',t('retryAllFailed',{n:failed})):''}
+ ${finished?btn('clearJobs',t('clearFinished')):''}
+ ${btn('pause',state.paused?t('resumeAll'):t('pauseAll'),'primary')}</div>
+ <p>${t('queueSummary',{done,total,failed})}${eta?t('queueEta',{sec:Math.ceil(eta/1000)}):''}${t('queueFooter')}</p>
  <div class="track"><div style="width:${total?done/total*100:0}%"></div></div></div>
- <div class="filters">${Object.entries({all:'全部',...stages}).map(([k,v])=>btn('jobfilter',v,jobFilter===k?'active':'',`data-value="${k}"`)).join('')}</div>
- <div class="table">${rows.slice(0,queueLimit).map(j=>`<div class="tr"><div><b>${esc(state.items[j.frame-1]?.name)}</b><p>${j.grade?'渲染调色':tasks[j.type]} ${titleOf(state.items[j.frame-1],j.engine,engines)} · 第 ${j.attempt||1} 次</p>
- ${j.error?`<p class="warn">${esc(j.error)}</p>`:''}</div><em class="${j.status}">${stages[j.status]}</em>
+ <div class="filters">${Object.entries({all:t('filter_all'),...S}).map(([k,v])=>btn('jobfilter',v,jobFilter===k?'active':'',`data-value="${k}"`)).join('')}</div>
+ <div class="table">${rows.slice(0,queueLimit).map(j=>`<div class="tr"><div><b>${esc(state.items[j.frame-1]?.name)}</b><p>${j.grade?t('task_grade'):T[j.type]} ${titleOf(state.items[j.frame-1],j.engine,E)} · ${t('attemptN',{n:j.attempt||1})}</p>
+ ${j.error?`<p class="warn">${esc(j.error)}</p>`:''}</div><em class="${j.status}">${S[j.status]}</em>
  <span>${j.duration!=null?(j.duration/1000).toFixed(1)+' s':'—'}</span>
- <div>${j.status==='failed'?btn('retry','重试','',`data-value="${j.id}"`):j.status==='queued'&&j.type!=='scan'?btn('cancel','取消','',`data-value="${j.id}"`):''}</div></div>`).join('')||'<p>没有符合条件的任务</p>'}</div>
- ${rows.length>queueLimit?btn('more','查看更多'):''}`
+ <div>${j.status==='failed'?btn('retry',t('retry'),'',`data-value="${j.id}"`):j.status==='queued'&&j.type!=='scan'?btn('cancel',t('cancel'),'',`data-value="${j.id}"`):''}</div></div>`).join('')||`<p>${t('noJobs')}</p>`}</div>
+ ${rows.length>queueLimit?btn('more',t('loadMore')):''}`
 }
 let queueLimit=100
 function deliver(){
- const rows=state.inventory,ready=rows.filter(r=>r.ready).length
- return `<div class="panel"><small>交付核对 · JPEG / sRGB</small><h2>${ready} / ${rows.length} 张已就绪</h2>
- <p>先为每张照片选定版本。未试修的选片按基准版本导出，缺失或变更的版本可单独补齐。新批次保留原有交付。</p>
- <div class="toolbar">${btn('export','补齐导出 · '+(rows.length-ready),'primary',ready===rows.length?'disabled':'')}
- ${btn('pack','校验并汇总到新文件夹','',!rows.length||ready!==rows.length?'disabled':'')}${btn('inventory','下载核对清单')}${btn('verify','刷新核对')}</div></div>
- ${state.batches.map((b,i)=>`<div class="panel"><b>已交付快照 · ${b.count} 张 · ${new Date(b.created).toLocaleString()}</b><p>${esc(b.dir)}</p>${!i&&navigator.userAgent.includes('Windows')?btn('reveal','打开最新文件夹'):''}</div>`).join('')}
- <div class="table">${rows.map(r=>`<div class="tr"><div><b>${esc(r.name)}</b><p>${titleOf(state.items[r.id-1],r.engine,engines)} · ${r.ready?r.width+' × '+r.height:'等待导出'}</p></div><em class="${r.ready?'done':'pending'}">${r.ready?'已就绪':'缺少'}</em>
- ${btn('edit','换版本','',`data-value="${r.id}"`)}${r.ready?`<a href="${photo({id:r.id},'final')}" download>下载</a>`:'<span></span>'}</div>`).join('')||'<p>回到智能选片，标记要修的照片。</p>'}</div>`
+ const rows=state.inventory,ready=rows.filter(r=>r.ready).length, E=engines()
+ return `<div class="panel"><small>${t('deliverEyebrow')}</small><h2>${t('deliverReady',{ready,total:rows.length})}</h2>
+ <p>${t('deliverNote')}</p>
+ <div class="toolbar">${btn('export',t('exportMissing',{n:rows.length-ready}),'primary',ready===rows.length?'disabled':'')}
+ ${btn('pack',t('packVerify'),'',!rows.length||ready!==rows.length?'disabled':'')}${btn('inventory',t('downloadInventory'))}${btn('verify',t('refreshVerify'))}</div></div>
+ ${state.batches.map((b,i)=>`<div class="panel"><b>${t('batchSnapshot',{n:b.count,time:new Date(b.created).toLocaleString()})}</b><p>${esc(b.dir)}</p>${!i&&navigator.userAgent.includes('Windows')?btn('reveal',t('openLatestFolder')):''}</div>`).join('')}
+ <div class="table">${rows.map(r=>`<div class="tr"><div><b>${esc(r.name)}</b><p>${titleOf(state.items[r.id-1],r.engine,E)} · ${r.ready?r.width+' × '+r.height:t('waitExport')}</p></div><em class="${r.ready?'done':'pending'}">${r.ready?t('statusReady'):t('statusMissing')}</em>
+ ${btn('edit',t('changeVersion'),'',`data-value="${r.id}"`)}${r.ready?`<a href="${photo({id:r.id},'final')}" download>${t('download')}</a>`:'<span></span>'}</div>`).join('')||`<p>${t('deliverEmpty')}</p>`}</div>`
 }
 function render(){
  const elem=document.activeElement, restore=elem?.id==='search',pos=restore?elem.selectionStart:0
- $('#project').innerHTML=icon('folder')+esc(state.name||'选择项目')+' ﹀'
+ const T=titles(), E=engines()
+ $('#workflowLabel').textContent=t('workflow')
+ $('#helpBtn').innerHTML=`${t('shortcuts')} <kbd>?</kbd>`
+ $('#newBtn').textContent=t('newProjectBtn')
+ $('#langBtn').textContent=getLang()==='zh'?'EN':'中文'
+ $('#project').innerHTML=icon('folder')+esc(state.name||t('selectProject'))+' ﹀'
  const work=state.jobs?.filter(busy).length||0, fail=state.jobs?.filter(j=>j.status==='failed').length||0
- $('#nav').innerHTML=Object.keys(titles).map(k=>btn(k,icon(k)+titles[k]+(k==='queue'&&(work||fail)?`<strong>${work||fail}</strong>`:''),tab===k?'active':'')).join('')
+ $('#nav').innerHTML=tabKeys.map(k=>btn(k,icon(k)+T[k]+(k==='queue'&&(work||fail)?`<strong>${work||fail}</strong>`:''),tab===k?'active':'')).join('')
  status()
  const length=state.items?.length
  if(!length){
- main.innerHTML=`<div class="welcome"><div class="ridge"><div class="sun"></div></div><small>ShibaRAW — AI Photography Workflow</small><h1>Your photos. Your style. Your local AI.</h1><p>在本机选片、对比降噪、调整色彩，逐张核对交付。</p>
- <div class="row">${btn('new','导入照片','primary')}${btn('demo','试用合成示例')}${state.source?btn('source','读取 '+esc(state.source)):''}</div></div>`
+ main.innerHTML=`<div class="welcome"><div class="ridge"><div class="sun"></div></div><small>ShibaRAW — AI Photography Workflow</small><h1>Your photos. Your style. Your local AI.</h1><p>${t('welcomeDesc')}</p>
+ <div class="row">${btn('new',t('importPhotos'),'primary')}${btn('demo',t('tryDemo'))}${state.source?btn('source',t('readSource',{name:esc(state.source)})):''}</div></div>`
  return
  }
- main.innerHTML=`<div class="heading"><div><div class="eyebrow">WORKSPACE &nbsp; / &nbsp; ${String(Object.keys(titles).indexOf(tab)+1).padStart(2,'0')}</div>
- <h1>${titles[tab]}</h1></div><div class="spacer"></div>
- <div class="stats"><span><b>${length}</b> 照片</span><span><b>${state.inventory.length}</b> 要修</span>
- <span><b>${state.inventory.filter(r=>r.ready).length}</b> 就绪</span></div></div>
- ${work||fail||state.paused?`<button class="notice" data-do="queue">${state.paused?'已暂停 · ':''}${work} 项排队或执行中 &nbsp; ${fail?fail+' 项失败，查看原因':'查看队列'} ${icon('arrow')}</button>`:''}
- ${{select:sheet,lab,grade:()=>gradePage({f:get(),id,engines,btn,icon,esc,photo,selected:state.inventory.length,force:gradeBase,state,toast,render,action}),queue,deliver}[tab]()}`
+ main.innerHTML=`<div class="heading"><div><div class="eyebrow">WORKSPACE &nbsp; / &nbsp; ${String(tabKeys.indexOf(tab)+1).padStart(2,'0')}</div>
+ <h1>${T[tab]}</h1></div><div class="spacer"></div>
+ <div class="stats"><span><b>${length}</b> ${t('statPhotos')}</span><span><b>${state.inventory.length}</b> ${t('statPicks')}</span>
+ <span><b>${state.inventory.filter(r=>r.ready).length}</b> ${t('statReady')}</span></div></div>
+ ${work||fail||state.paused?`<button class="notice" data-do="queue">${state.paused?t('pausedPrefix'):''}${t('noticeWork',{n:work})} &nbsp; ${fail?t('noticeFail',{n:fail}):t('viewQueue')} ${icon('arrow')}</button>`:''}
+ ${{select:sheet,lab,grade:()=>gradePage({f:get(),id,engines:E,btn,icon,esc,photo,selected:state.inventory.length,force:gradeBase,state,toast,render,action,ask}),queue,deliver}[tab]()}`
  if(tab==='grade'){gradeBase='';mountEditor()}
  if(restore&&$('#search')){$('#search').focus();$('#search').setSelectionRange(pos,pos)}
 }
@@ -233,23 +308,41 @@ function walk(n){
 }
 async function dispatch(op,value){
  const f=get()
- if(['new','demo','upload','source'].includes(op)&&uploading)return toast('正在导入，请稍候')
+ if(['new','demo','upload','source'].includes(op)&&uploading)return toast(t('importingWait'))
  if(op==='close')return dialog.close()
+ if(op==='lang'){setLang(getLang()==='zh'?'en':'zh');return render()}
  if(op==='new')return newProject()
- if(op==='projects')return modal(`<h2>切换项目</h2>${state.projects.map(p=>btn('switch',esc(p.name)+' · '+p.count,'wide',`data-value="${p.id}"`)).join('')}${btn('new','＋ 新建项目','primary wide')}`)
+ if(op==='projects')return modal(`<h2>${t('manageProjects')}</h2><p>${t('deleteProjectNote')}</p>${state.projects.map(p=>`<div class="proj-row">${btn('switch',esc(p.name)+' · '+p.count,p.id===id?'active':'',`data-value="${p.id}"`)}${btn('renameProject',t('rename'),'',`data-value="${p.id}"`)}${btn('deleteProject',t('delete'),'danger',`data-value="${p.id}"`)}</div>`).join('')}${btn('new',t('newProjectBtn'),'primary wide')}`)
  if(op==='switch'){dialog.close();reset(value);return refresh(true)}
- if(op==='help')return modal('<small>ShibaRAW — AI Photography Workflow</small><h2>选片快捷键</h2><p>← / →　切换照片</p><p>P　要修　 X　跳过　 U　待定</p><p>0 – 5　设置星级</p><p>空格　大图预览　　 Esc　关闭弹窗</p><p>选片与星级自动保存到本机。AI 仅给出建议，不会删除照片。</p>')
+ if(op==='renameProject'){
+  const target=state.projects.find(x=>x.id===value);if(!target)return
+  const next=await ask(t('renamePrompt'),target.name);if(!next||!next.trim()||next.trim()===target.name)return
+  await api('/action?id='+value,{op:'rename',name:next.trim()});dialog.close();toast(t('rename'));return refresh(true)
+ }
+ if(op==='deleteProject'){
+  const target=state.projects.find(x=>x.id===value);if(!target)return
+  if(!await ask(t('deleteConfirm',{name:target.name})))return
+  const res=await api(path('action'),{op:'deleteProject',target:value});dialog.close()
+  if(value===id)reset(res.id||'');toast(t('delete'));return refresh(true)
+ }
+ if(op==='help')return modal(`<small>ShibaRAW — AI Photography Workflow</small><h2>${t('shortcutsTitle')}</h2>${t('shortcutsBody')}`)
  if(op==='health')return check()
  if(op==='upload')return $('#files').click()
- if(op==='demo'||op==='source'){dialog.close();toast('正在建立项目…');return action(op)}
+ if(op==='demo'||op==='source'){dialog.close();toast('…');return action(op)}
  if(!id)return newProject()
  if(op.startsWith('tone-'))return toneCommand(op.slice(5),value)
  if(op==='tograde'){gradeBase=variant;op='grade'}
- if(op in titles){tab=op;main.scrollTop=0;render();return}
+ if(tabKeys.includes(op)){tab=op;main.scrollTop=0;render();return}
  if(op==='filter'){filter=value;page=0;focus=list()[0]?.id||1}
  if(op==='group'){currentGroup=f.group;filter='group';page=0}
  if(op==='focus'||op==='edit'){focus=Number(value);variant='';if(op==='edit')tab='lab'}
- if(op==='expand'&&f?.analysis)return modal(`<h3>${esc(f.name)} · 选片预览</h3><img class="large" src="${photo(f,'view')}">`)
+ if(op==='hotspots'){showFocus=!showFocus;if(dialog.open&&f?.analysis)modal(`<div class="row"><h3>${esc(f.name)} · ${t('previewSuffix')}</h3><div class="spacer"></div>${btn('hotspots',showFocus?t('hideHotspots'):t('showHotspots'),showFocus?'active':'')}</div><div class="large-wrap"><span class="stage" style="aspect-ratio:${f.width}/${f.height}"><img class="large" src="${photo(f,'view')}">${hotspotOverlay(f)}</span></div>`);return render()}
+ if(op==='keepBest'){
+  const gid=Number(value)
+  if(!await ask(t('keepBestConfirm')))return
+  await action('keepBest',{group:gid});return toast(t('keepBest'))
+ }
+ if(op==='expand'&&f?.analysis)return modal(`<div class="row"><h3>${esc(f.name)} · ${t('previewSuffix')}</h3><div class="spacer"></div>${f.analysis.hotspots?.length?btn('hotspots',showFocus?t('hideHotspots'):t('showHotspots'),showFocus?'active':''):''}</div><div class="large-wrap"><span class="stage" style="aspect-ratio:${f.width}/${f.height}"><img class="large" src="${photo(f,'view')}">${hotspotOverlay(f)}</span></div>`)
  if(op==='star')return action('mark',{frame:focus,stars:Number(value)})
  if(op==='mark')return action('mark',{frame:focus,mark:value})
  if(op==='toggle'){
@@ -265,20 +358,23 @@ async function dispatch(op,value){
   const route=op==='save'?'selection':'inventory'
   await api(path(route));const a=document.createElement('a');a.href=path(route);return a.click()
  }
- if(op==='variant')variant=value
+ if(op==='variant'){variant=value;if(manualPoint?.key===id+'/'+f?.id)void refreshQa(f,variant,manualPoint.point)}
+ if(op==='autoQa'){manualPoint=null;customQa=null}
  if(op==='zoom')zoom=Number(value)
  if(op==='blind')blind=!blind
- if(op==='region'){manualPoint=null;region=value;zoom=zoom||1}
- if(op==='choose'){await action('mark',{frame:focus,choice:variant,mark:'edit'});return toast('已保存交付选择')}
+ if(op==='region'){manualPoint=null;customQa=null;region=value;zoom=zoom||1}
+ if(op==='choose'){await action('mark',{frame:focus,choice:variant,mark:'edit'});return toast(t('savedDeliveryChoice'))}
  if(op==='batch'||op==='trial'){
   const targets=[...document.querySelectorAll('[data-engine]:checked:not(:disabled)')].map(el=>el.dataset.engine)
-  if(!targets.length)throw Error('请至少勾选一个可用引擎')
-  if(op==='batch'&&!confirm('为 '+state.inventory.length+' 张选片生成 '+targets.length+' 组版本？全尺寸中间文件可能占用较大空间。'))return
-  await action(op,{frame:focus,engines:targets});return toast('已检查任务，跳过已有的版本')
+  if(!targets.length)throw Error(t('pickOneEngine'))
+  if(op==='batch'&&!await ask(t('batchConfirm',{n:state.inventory.length,m:targets.length})))return
+  await action(op,{frame:focus,engines:targets});return toast(t('queuedVersions'))
  }
  if(op==='more')queueLimit+=100
  if(op==='jobfilter'){jobFilter=value;queueLimit=100}
  if(op==='retry'||op==='cancel')return action(op,{job:value})
+ if(op==='retryAll'){await action('retryAll');return toast(t('retriedAll'))}
+ if(op==='clearJobs'){await action('clearJobs');return toast(t('clearedFinished'))}
  if(op==='pause')return action(state.paused?'resume':'pause')
  if(op==='verify')return refresh(true)
  if(op==='export'||op==='pack'||op==='reveal')return action(op)
@@ -291,14 +387,14 @@ document.addEventListener('click',safe(e=>{
   const box=e.target.getBoundingClientRect(),scale=Math.min(box.width/width,box.height/height)
   const x=.5+(e.clientX-box.left-box.width/2)/(width*scale)
   const y=.5+(e.clientY-box.top-box.height/2)/(height*scale)
-  if(x>=0&&x<=1&&y>=0&&y<=1){manualPoint={key:id+'/'+f.id,point:[x,y]};zoom=1;render()}
+  if(x>=0&&x<=1&&y>=0&&y<=1){manualPoint={key:id+'/'+f.id,point:[x,y]};zoom=1;render();void refreshQa(f,variant,manualPoint.point)}
   return
  }
  const el=e.target.closest('[data-do]')
  if(el)return dispatch(el.dataset.do,el.dataset.value)
 }))
 document.addEventListener('keydown',e=>{
- if(dialog.open||e.ctrlKey||e.metaKey||e.altKey||['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return
+ if($('dialog[open]')||e.ctrlKey||e.metaKey||e.altKey||['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return
  const k=e.key.toLowerCase()
  if(k==='?')return safe(dispatch)('help')
  if(!id||!['select','lab','grade'].includes(tab))return
@@ -319,7 +415,7 @@ main.addEventListener('input',e=>{
 })
 $('#selection').onchange=safe(async e=>{
  const file=e.target.files[0];e.target.value=''
- if(file&&confirm('按文件主名匹配选单，并替换匹配照片的选片状态？'))await action('selection',{rows:JSON.parse(await file.text())})
+ if(file&&await ask(t('importSelConfirm')))await action('selection',{rows:JSON.parse(await file.text())})
 })
 $('#files').onchange=safe(async e=>{
  const files=[...e.target.files];e.target.value=''
@@ -331,15 +427,15 @@ $('#files').onchange=safe(async e=>{
   await action('create',{name})
   const dest=path('file')
   for(const [i,file] of files.entries()){
-   toast('本机导入 '+(i+1)+' / '+files.length+'  ·  '+file.name)
+   toast(t('importingProgress',{i:i+1,total:files.length,name:file.name}))
    try{await api(dest+'&name='+encodeURIComponent(file.name),file)}
    catch(e){failures.push(file.name+' · '+e.message)}
   }
   await refresh(true)
-  if(failures.length)modal('<h2>未导入 '+failures.length+' 张</h2>'+failures.map(t=>`<p>${esc(t)}</p>`).join(''))
-  else toast('导入完成')
+  if(failures.length)modal(`<h2>${t('importFailedTitle',{n:failures.length})}</h2>`+failures.map(msg=>`<p>${esc(msg)}</p>`).join(''))
+  else toast(t('importDone'))
  }finally{uploading=false}
 })
 try{await refresh(true)}catch{reset('');await refresh(true)}
 safe(check)()
-setInterval(safe(async()=>{if(!document.hidden&&!dialog.open)await refresh()}),1700)
+setInterval(safe(async()=>{if(!document.hidden&&!$('dialog[open]'))await refresh()}),1700)

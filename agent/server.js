@@ -15,8 +15,11 @@ if (!isAbsolute(rootPath)) throw Error('RETOUCH_ROOT must be absolute');
 await mkdir(rootPath, {recursive:true});
 const root = await realpath(rootPath);
 const model = process.env.RETOUCH_MODEL;
-const output = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
+const reservedWinName = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+const output = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/)
+  .refine(name => !reservedWinName.test(name), 'Reserved Windows name');
 const path = z.string().min(1).max(512);
+const psTimeout = 300_000;
 
 async function input(name) {
   if (isAbsolute(name) || name.includes(':') || name.includes('\0') ||
@@ -33,13 +36,13 @@ let busy = false;
 function result(value, isError = false) {
   return {content:[{type:'text',text:JSON.stringify(value)}], isError};
 }
-function tool(name, description, inputSchema, action) {
+function tool(name, description, inputSchema, action, {readOnly = false} = {}) {
   app.registerTool(name,{description,inputSchema},async args => {
-    if (busy) return result('Another operation is running',true);
-    busy = true;
+    if (!readOnly && busy) return result('Another operation is running',true);
+    if (!readOnly) busy = true;
     try { return result(await action(args)); }
     catch (e) { return result(e.message,true); }
-    finally { busy = false; }
+    finally { if (!readOnly) busy = false; }
   });
 }
 
@@ -47,7 +50,7 @@ tool('get_grade','查询调色精修思路，无参数列出配方。只返回�
   {
     look:z.enum(index.looks.flatMap(x => [x.id,x.name])).optional(),
     issues:z.array(z.enum(index.issues)).optional()
-  }, async a => grade(a.look,a.issues));
+  }, async a => grade(a.look,a.issues), {readOnly:true});
 
 tool('raw_contact_sheet','从单个 RAW 目录制作选片页，报告同名冲突和解码失败',
   {folder:path,output},async a => {
@@ -82,7 +85,7 @@ tool('read_selection','读取本地选单，只返回要修的文件主名',
     const keys = rows.map(row => row.stem.normalize('NFC').toLowerCase());
     if (new Set(keys).size !== keys.length) throw Error('Duplicate stem');
     return {stems:rows.filter(row => row.status === '要修').map(row => row.stem)};
-  });
+  }, {readOnly:true});
 
 tool('prepare_tiff','从 16 位 sRGB TIFF 准备独立工作目录',
   {file:path,output,ai:z.boolean().default(false)},async a => {
@@ -94,7 +97,7 @@ tool('prepare_tiff','从 16 位 sRGB TIFF 准备独立工作目录',
 if (process.env.RETOUCH_ZPROCESS === '1') {
   const recipe = z.enum(recipes);
   tool('zprocess_check','检查本机 Z Process 模块和配方，不读取照片',
-    {recipe}, a => run(['zprocess-check',a.recipe]));
+    {recipe}, a => run(['zprocess-check',a.recipe]), {readOnly:true});
   tool('zprocess_tiff','单张 16 位 sRGB TIFF 试修，返回独立 TIFF、实际降噪区域和警告',
     {file:path,output,recipe},async a => {
       const report = await run(['zprocess',await input(a.file),join(root,a.output),a.recipe]);
@@ -120,10 +123,10 @@ if (process.platform === 'win32' && process.env.RETOUCH_PHOTOSHOP === '1') {
         if (!(await lstat(join(dir,name))).isFile()) throw Error('Invalid job input');
       }
       const script = join(import.meta.dirname,'..','photoshop','finish.ps1');
-      const ps = join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+      const ps = join(process.env.SystemRoot || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
       await promisify(execFile)(ps,['-NoProfile','-NonInteractive','-File',script,
         '-Job',dir,'-Mix',String(a.mix),'-Edges',String(a.edges),...(a.lift?['-Lift']:[])],
-        {windowsHide:true});
+        {windowsHide:true, timeout:psTimeout});
       return {psd:a.job+'/natural.psd',jpeg:a.job+'/natural.jpg'};
     });
 }

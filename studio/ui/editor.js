@@ -1,4 +1,7 @@
 import { settings, presets, groups, limits, transform, autoLight } from './color.js'
+import { matchReference } from './reference.js'
+import { toXmp, fromXmp, exportRecipe, parseRecipe } from './xmp.js'
+import { t } from './i18n.js'
 
 const $=s=>document.querySelector(s)
 const fmt=(k,v)=>(v>0?'+':'')+(k==='exposure'?(v/100).toFixed(2)+' EV':v)
@@ -7,7 +10,7 @@ let editor,clipboard,frameRequest,point
 function grades(f){return Object.keys(f.versions).filter(k=>f.versions[k].grade)}
 function titleOf(f,engine,names){
  if(!f?.versions[engine]?.grade)return names[engine]||''
- return '调色 '+(grades(f).indexOf(engine)+1)+' · '+names[f.versions[engine].grade.base]
+ return t('gradePrefix',{n:grades(f).indexOf(engine)+1,base:names[f.versions[engine].grade.base]})
 }
 function load(key,f,force){
  let d=drafts.get(key)
@@ -31,7 +34,7 @@ function load(key,f,force){
 }
 function persist(d){
  try{localStorage.setItem(editor.key,JSON.stringify({base:d.base,params:d.params}))}
- catch{editor.toast('浏览器无法保存草稿，请生成版本保留参数')}
+ catch{editor.toast(t('draftSaveFailed'))}
 }
 function update(d,params,base=d.base){
  if(base===d.base&&JSON.stringify(d.params)===JSON.stringify(params))return
@@ -41,9 +44,9 @@ function update(d,params,base=d.base){
 }
 function sliders(d){
  return Object.entries(groups[d.section][1]).map(([k])=>{
- const label=groups[d.section][1][k]
+ const label=t('tone_'+k)
  return `<div class="tone">
- <span>${label}<button data-do="tone-one" data-value="${k}" title="单击归零">${fmt(k,d.params[k])}</button></span>
+ <span>${label}<button data-do="tone-one" data-value="${k}" title="${t('clickToReset')}">${fmt(k,d.params[k])}</button></span>
  <input type="range" data-tone="${k}" aria-label="${label}" min="${limits(k)[0]}" max="${limits(k)[1]}" step="1" value="${d.params[k]}"></div>`}).join('')
 }
 function current(d,f){
@@ -54,7 +57,7 @@ function current(d,f){
 }
 function gradePage(opts){
  const {f,id,engines,btn,icon,esc,photo,selected,force}=opts
- if(!f?.analysis){editor=null;return `<div class="blank">请先选择完成分析的照片${btn('select',"去选片")}</div>`}
+ if(!f?.analysis){editor=null;return `<div class="blank">${t('gradePickFirst')}${btn('select',t('goSelect'))}</div>`}
  const key='ShibaRAW:'+id+':'+f.id
  const d=load(key,f,force)
  editor={...opts,d,key}
@@ -65,27 +68,29 @@ function gradePage(opts){
  const button=(name,label,c='',val='')=>btn('tone-'+name,label,c,`data-value="${val}"`)
  return `<div class="color-layout"><div class="color-main">
  <div class="toolbar">${btn('walk','‹','','data-value="-1"')}<b class="ellipsis">${esc(f.name)}</b>${btn('walk','›','','data-value="1"')}
- <div class="spacer"></div>${button('undo',"撤销")}${button('redo',"重做")}${button('reset',"重置")}</div>
+ <div class="spacer"></div>${button('undo',t('undo'))}${button('redo',t('redo'))}${button('reset',t('reset'))}</div>
  <div class="color-view" id="colorView">
  <canvas id="after"></canvas><canvas id="before"></canvas>
- <div id="colorLine"></div><input type="range" id="colorSplit" aria-label="前后对比" min="0" max="100" value="${d.split}">
- <em id="colorHint">正在加载预览…</em></div>
- <div class="toolbar color-tools">${button('compare',icon('eye')+' '+"前后对比",d.compare?'active':'')}${button('clip',"曝光警告",d.clipping?'active':'')}
- <div class="spacer"></div>${button('copy',"复制参数")}${button('paste',"粘贴参数")}</div>
- <div class="preset-track">${Object.entries(presets).map(([k])=>button('preset',`<canvas width="144" height="91"></canvas><span>${presets[k][0]}</span>`,'look',k)).join('')}</div>
- <p class="color-note">${f.versions[base]?"预览来自所选底图的缩略图。":"暂用选片预览，首次保存会生成全尺寸基准。RAW 机内预览和 LibRaw 显影可能有差异。"}
- ${d.clipping?"红色为高光溢出，蓝色为暗部截断。警告色不会写入文件。":''}调色不会覆盖底图。</p>
- <div class="color-history color-files">${button('download',"导出配方")}${button('upload',"导入配方")}<input type="file" id="recipeInput" accept=".json,application/json" hidden><span>本地 JSON · 仅含参数</span></div>
- <div class="color-history"><small>已生成版本</small>
- ${grades(f).length?grades(f).map(k=>button('restore',titleOf(f,k,engines)+(f.choice===k?' ✓':''),'',k)).join(''):`<span>尚未生成，参数草稿保存在当前浏览器。</span>`}</div>
+ <div id="colorLine"></div><input type="range" id="colorSplit" aria-label="${t('beforeAfter')}" min="0" max="100" value="${d.split}">
+ <em id="colorHint">${t('loadingPreview')}</em></div>
+ <div class="toolbar color-tools">${button('compare',icon('eye')+' '+t('beforeAfter'),d.compare?'active':'')}${button('clip',t('clipWarning'),d.clipping?'active':'')}
+ <div class="spacer"></div>${button('copy',t('copyParams'))}${button('paste',t('pasteParams'))}</div>
+ <div class="preset-track">${Object.entries(presets).map(([k])=>button('preset',`<canvas width="144" height="91"></canvas><span>${t('preset_'+k)}</span>`,'look',k)).join('')}</div>
+ <p class="color-note">${f.versions[base]?t('gradePreviewFromBase'):t('gradePreviewFallback')}
+ ${d.clipping?t('clipNote'):''}${t('nonDestructiveNote')}</p>
+ <div class="color-history color-files">${button('ref',t('matchRef'))}${button('download',t('exportRecipe'))}${button('xmp',t('exportXmp'))}${button('upload',t('importRecipeXmp'))}<input type="file" id="recipeInput" accept=".json,.xmp,application/json,application/xml,text/xml" hidden><input type="file" id="refInput" accept="image/*" hidden><span>${d.refNote?esc(d.refNote):t('recipeMeta')}</span></div>
+ <div class="color-history"><small>${t('styleProfiles')}</small>${button('saveProfile',t('saveProfile'))}
+ ${(opts.state.profiles||[]).length?(opts.state.profiles||[]).map(p=>`<span class="chip">${button('applyProfile',esc(p.name),'',p.id)}${button('delProfile','×','icon',p.id)}</span>`).join(''):`<span>${t('noProfiles')}</span>`}</div>
+ <div class="color-history"><small>${t('savedVersions')}</small>
+ ${grades(f).length?grades(f).map(k=>button('restore',titleOf(f,k,engines)+(f.choice===k?' ✓':''),'',k)).join(''):`<span>${t('noSavedVersions')}</span>`}</div>
  </div><section class="color-panel">
- <div class="row"><small>底图</small><select id="base" aria-label="底图">${options.map(k=>`<option value="${k}" ${base===k?'selected':''}>${engines[k]}</option>`).join('')}</select>
- <div class="spacer"></div>${button('auto',"自动明暗",'link')}</div>
+ <div class="row"><small>${t('baseLayer')}</small><select id="base" aria-label="${t('baseLayer')}">${options.map(k=>`<option value="${k}" ${base===k?'selected':''}>${engines[k]}</option>`).join('')}</select>
+ <div class="spacer"></div>${button('auto',t('autoLight'),'link')}</div>
  <canvas id="hist" width="512" height="112" aria-label="RGB Histogram"></canvas><div id="readout"></div>
- <div class="seg">${groups.map((_,i)=>button('section',groups[i][0],i===d.section?'active':'',i)).join('')}</div>
+ <div class="seg">${groups.map((_,i)=>button('section',t('grp_'+i),i===d.section?'active':'',i)).join('')}</div>
  <div id="sliders">${sliders(d)}</div>
  <div id="saveColor"></div>
- ${button('batch','同步到要修 · '+selected+' 张','wide')}
+ ${button('batch',t('syncToPicks',{n:selected}),'wide')}
  </section></div><img hidden id="toneSource" src="${baseUrl}" alt="">`
 }
 function buttons(){
@@ -93,9 +98,9 @@ function buttons(){
  const v=current(d,f)
  const waiting=state.jobs.some(j=>j.frame===f.id&&['running','queued'].includes(j.status)&&
    j.grade?.base===d.base&&JSON.stringify(j.grade.params)===JSON.stringify(d.params))
- $('#saveColor').innerHTML=v?`${btn('tone-choose',f.choice===v&&f.mark==='edit'?"已选作交付版本":"选用此版并标记要修",'primary wide',`data-value="${v}"`)}
- <a class="wide" href="${photo(f,'master',v)}" download>下载 16 位 TIFF</a>`:
- btn('tone-save',waiting?"正在生成 · 查看任务队列":"生成全尺寸版本",'primary wide',waiting||!Object.values(d.params).some(Boolean)?'disabled':'')
+ $('#saveColor').innerHTML=v?`${btn('tone-choose',f.choice===v&&f.mark==='edit'?t('selectedDelivery'):t('chooseGradeAndMark'),'primary wide',`data-value="${v}"`)}
+ <a class="wide" href="${photo(f,'master',v)}" download>${t('downloadTiff')}</a>`:
+ btn('tone-save',waiting?t('renderingInQueue'):t('renderFullRes'),'primary wide',waiting||!Object.values(d.params).some(Boolean)?'disabled':'')
  for(const control of ['undo','redo'])$(`[data-do="tone-${control}"]`).disabled=!d[control].length
  for(const b of document.querySelectorAll('.look'))b.classList.toggle('active',
    JSON.stringify(settings(presets[b.dataset.value][1]))===JSON.stringify(d.params))
@@ -118,7 +123,7 @@ function histogram(data){
    for(let x=0;x<256;x++)ctx.fillRect(2*x,112,2,-110*Math.sqrt(b[x]/peak))
  })
  const percent=n=>(400*n/data.length).toFixed(1)+'%'
- $('#readout').textContent='暗部截断 '+percent(black)+'   ·   高光溢出 '+percent(white)
+ $('#readout').textContent=t('histReadout',{black:percent(black),white:percent(white)})
 }
 function paint(){
  const canvas=$('#after')
@@ -133,7 +138,7 @@ function paint(){
    if(high===255||high===0){data[i]=high;data[i+1]=high?45:105;data[i+2]=high?50:255}
  }
  canvas.getContext('2d').putImageData(copy,0,0)
- $('#colorHint').textContent=d.compare?"左 · 底图   /   右 · 调色":Object.values(d.params).some(Boolean)?"调色预览":"未调整"
+ $('#colorHint').textContent=d.compare?t('hintCompare'):Object.values(d.params).some(Boolean)?t('hintPreview'):t('hintUnedited')
  buttons()
 }
 function divider(d){
@@ -148,21 +153,54 @@ function mountEditor(){
  const target=editor
  $('#recipeInput').onchange=async e=>{
    const file=e.target.files[0]
+   e.target.value=''
    if(!file)return
    try{
-     if(file.size>16384)throw Error('配方文件过大')
-     const parsed=JSON.parse(await file.text())
+     if(file.size>262144)throw Error(t('recipeTooLarge'))
+     const text=await file.text()
      if(editor!==target||!img.isConnected)return
-     if(parsed?.format!=='ShibaRAW-color'||parsed.version!==1||!parsed.params)
-       throw Error('请选择 ShibaRAW 导出的调色配方')
-     update(d,settings(parsed.params))
+     const isXmp=file.name.toLowerCase().endsWith('.xmp')||text.trimStart().startsWith('<')
+     const loaded=isXmp?fromXmp(text):parseRecipe(JSON.parse(text))
+     d.refNote=loaded.name?loaded.name:''
+     update(d,settings(loaded.params))
      persist(d)
      target.render()
-     target.toast('配方已加载到草稿，底图保持不变')
+     target.toast(isXmp?t('xmpLoaded'):t('recipeLoaded'))
    }catch(error){
-     e.target.value=''
-     target.toast(error instanceof SyntaxError?'配方 JSON 格式错误':error.message)
+     target.toast(error instanceof SyntaxError?t('recipeBadJson'):error.message)
    }
+ }
+ $('#refInput').onchange=async e=>{
+   const file=e.target.files[0]
+   e.target.value=''
+   if(!file)return
+   if(!target.input)return target.toast(t('waitBaseLoad'))
+   if(file.size>32*1024*1024)return target.toast(t('refTooLarge'))
+   const url=URL.createObjectURL(file)
+   try{
+     const refImg=new Image()
+     await new Promise((ok,fail)=>{refImg.onload=ok;refImg.onerror=()=>fail(Error(t('refDecodeFailed')));refImg.src=url})
+     if(editor!==target||!img.isConnected)return
+     const scale=Math.min(1,512/Math.max(refImg.naturalWidth,refImg.naturalHeight,1))
+     const c=document.createElement('canvas')
+     c.width=Math.max(1,Math.round(refImg.naturalWidth*scale))
+     c.height=Math.max(1,Math.round(refImg.naturalHeight*scale))
+     const ctx=c.getContext('2d',{willReadFrequently:true})
+     ctx.drawImage(refImg,0,0,c.width,c.height)
+     const refData=ctx.getImageData(0,0,c.width,c.height).data
+     const {params,summary}=matchReference(target.input.data,refData)
+     const sign=n=>(n>0?'+':'')+n
+     d.refNote=(summary.mono
+       ?t('refSummaryMono',{name:file.name,luma:sign(summary.lumaDiff)})
+       :t('refSummaryColor',{name:file.name,luma:sign(summary.lumaDiff),warm:sign(summary.warmthDiff),sat:sign(summary.satDiff)}))
+       +(summary.guardedHighlight?t('refHighlightGuarded'):'')
+     update(d,params)
+     persist(d)
+     target.render()
+     target.toast(t('refMatched',{name:file.name}))
+   }catch(error){
+     target.toast(error.message||t('refDecodeFailed'))
+   }finally{URL.revokeObjectURL(url)}
  }
  point=null
  divider(d)
@@ -189,7 +227,7 @@ function mountEditor(){
  }
  if(img.complete&&img.naturalWidth)draw()
  else img.onload=draw
- img.onerror=()=>{if(img.isConnected)$('#colorHint').textContent="底图读取失败，请检查文件"}
+ img.onerror=()=>{if(img.isConnected)$('#colorHint').textContent=t('baseLoadFailed')}
 }
 function toneInput(el){
  if(!editor)return
@@ -212,21 +250,57 @@ function toneInput(el){
 }
 document.addEventListener('change',()=>point=null)
 async function toneCommand(op,value){
- const {f,d,render,toast,action,selected,input}=editor
+ const {f,d,render,toast,action,selected,input,ask}=editor
  const params=d.params
+ if(op==='ref'){if(!input)return toast(t('waitBaseLoad'));return $('#refInput').click()}
  if(op==='upload')return $('#recipeInput').click()
  if(op==='download'){
-   const json=JSON.stringify({format:'ShibaRAW-color',version:1,params},null,2)
+   const json=JSON.stringify(exportRecipe({denoiser:d.base,params}),null,2)
    const a=document.createElement('a')
    a.href=URL.createObjectURL(new Blob([json],{type:'application/json'}))
-   a.download='ShibaRAW-color.json'
+   a.download='ShibaRAW-recipe.json'
    a.click()
    setTimeout(()=>URL.revokeObjectURL(a.href),10000)
    return
  }
- if(op==='copy'){clipboard={...params};return toast('已复制参数，可切换照片后粘贴')}
+ if(op==='xmp'){
+   if(!Object.values(params).some(Boolean))return toast(t('adjustFirst'))
+   const xml=toXmp(params)
+   const a=document.createElement('a')
+   a.href=URL.createObjectURL(new Blob([xml],{type:'application/rdf+xml'}))
+   a.download='ShibaRAW-look.xmp'
+   a.click()
+   setTimeout(()=>URL.revokeObjectURL(a.href),10000)
+   return
+ }
+ if(op==='saveProfile'){
+   if(!Object.values(params).some(Boolean))return toast(t('adjustFirst'))
+   const name=await ask(t('saveProfilePrompt'),d.refNote||f.name.replace(/\.[^.]+$/,''),60)
+   if(!name||!name.trim())return
+   if(editor.state.profiles?.some(p=>p.name.toLowerCase()===name.trim().toLowerCase())&&
+      !await ask(t('replaceProfile',{name:name.trim()})))return
+   await action('saveProfile',{profile:{name:name.trim(),denoiser:d.base,params}})
+   return toast(t('profileSaved',{name:name.trim()}))
+ }
+ if(op==='applyProfile'){
+   const prof=(editor.state.profiles||[]).find(p=>p.id===value)
+   if(!prof)return
+   d.refNote=prof.name
+   const preferred=prof.denoiser
+   update(d,settings(prof.params),preferred==='original'||Object.hasOwn(f.versions,preferred)?preferred:d.base)
+   persist(d)
+   render()
+   return toast(t('profileApplied',{name:prof.name}))
+ }
+ if(op==='delProfile'){
+   const prof=(editor.state.profiles||[]).find(p=>p.id===value)
+   if(!prof||!await ask(t('deleteProfileConfirm',{name:prof.name})))return
+   await action('deleteProfile',{profileId:value})
+   return toast(t('profileDeleted'))
+ }
+ if(op==='copy'){clipboard={...params};return toast(t('copiedParams'))}
  if(op==='paste'){
-   if(!clipboard)return toast('请先复制一张照片的参数')
+   if(!clipboard)return toast(t('copyFirst'))
    update(d,clipboard)
  }
  if(op==='undo'||op==='redo'){
@@ -243,7 +317,7 @@ async function toneCommand(op,value){
    update(d,v.params,v.base)
  }
  if(op==='auto'){
-   if(!input)return toast('请等待底图加载')
+   if(!input)return toast(t('waitBaseLoad'))
    update(d,{...params,...autoLight(input.data)})
  }
  if(op==='section')d.section=Number(value)
@@ -251,15 +325,15 @@ async function toneCommand(op,value){
  if(op==='clip')d.clipping=!d.clipping
  if(op==='save'||op==='batch'){
    if(op==='batch'){
-     if(!selected)return toast('请先标记要修照片')
-     if(!confirm('对 '+selected+' 张要修照片同步当前参数？每张沿用已选底图，生成独立版本，不替换当前交付选择。'))return
+     if(!selected)return toast(t('markPicksFirst'))
+     if(!await ask(t('syncBatchConfirm',{n:selected})))return
    }
    await action(op==='save'?'grade':'gradeBatch',{frame:f.id,base:d.base,params})
-   return toast('已检查调色队列，完成后可选用对应版本')
+   return toast(t('queuedGrade'))
  }
  if(op==='choose'){
    await action('mark',{frame:f.id,mark:'edit',choice:value})
-   return toast('已选用调色版本，可前往成片交付')
+   return toast(t('choseGrade'))
  }
  persist(d)
  render()

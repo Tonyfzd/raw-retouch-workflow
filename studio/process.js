@@ -5,11 +5,60 @@ import { mkdir, lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { isRaw, rawPreview, develop } from '../src/raw.js';
-import { prepare, checkTiff } from '../src/prepare.js';
+import { prepare, checkTiff, compose16 } from '../src/prepare.js';
 import { zProcess } from '../src/zprocess.js';
 import { analyze, quality } from './vision.js';
 
-export const engines=['original','local','median','guided','scunet','waifu2x'];
+export const engines=['original','local','refine','median','guided','scunet','waifu2x'];
+
+// Minimal zero-dependency EXIF reader for JPEG/TIFF/WebP previews.
+export function parseExif(buf){
+  if(!buf||buf.length<14)return null;
+  const start=buf.subarray(0,6).toString('ascii')==='Exif\0\0'?6:0;
+  if(start+8>buf.length)return null;
+  const endian=buf.subarray(start,start+2).toString('ascii');
+  const le=endian==='II';
+  if(!le&&endian!=='MM')return null;
+  const u16=o=>o+2<=buf.length?(le?buf.readUInt16LE(o):buf.readUInt16BE(o)):0;
+  const u32=o=>o+4<=buf.length?(le?buf.readUInt32LE(o):buf.readUInt32BE(o)):0;
+  if(u16(start+2)!==42)return null;
+  const readIfd=offset=>{
+    const map=new Map(), base=start+offset;
+    if(offset<=0||base+2>buf.length)return map;
+    const count=Math.min(u16(base),128);
+    for(let i=0;i<count;i++){
+      const e=base+2+i*12;
+      if(e+12>buf.length)break;
+      const tag=u16(e), type=u16(e+2), num=u32(e+4);
+      const size={1:1,2:1,3:2,4:4,5:8,7:1,9:4,10:8}[type];
+      if(!size||!num||num>256)continue;
+      const bytes=size*num, pos=bytes<=4?e+8:start+u32(e+8);
+      if(pos<start||pos+bytes>buf.length)continue;
+      if(type===2)map.set(tag,buf.subarray(pos,pos+bytes).toString('latin1').replace(/\0.*$/,'').trim());
+      else if(type===3)map.set(tag,u16(pos));
+      else if(type===4)map.set(tag,u32(pos));
+      else if(type===5){const den=u32(pos+4);if(den)map.set(tag,u32(pos)/den);}
+    }
+    return map;
+  };
+  const ifd0=readIfd(u32(start+4));
+  const sub=ifd0.get(0x8769)?readIfd(ifd0.get(0x8769)):new Map();
+  const make=ifd0.get(0x010f)||'', model=ifd0.get(0x0110)||'';
+  const camera=model&&make&&model.toLowerCase().startsWith(make.toLowerCase())?model:[make,model].filter(Boolean).join(' ');
+  const rawDate=sub.get(0x9003)||ifd0.get(0x0132);
+  let time=null;
+  if(typeof rawDate==='string'){
+    const m=/^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(rawDate);
+    if(m){const ts=Date.UTC(+m[1],+m[2]-1,+m[3],+m[4],+m[5],+m[6])/1000;if(Number.isFinite(ts)&&ts>0)time=Math.round(ts);}
+  }
+  const pos=n=>typeof n==='number'&&Number.isFinite(n)&&n>0?n:null;
+  const iso=pos(sub.get(0x8827))?Math.round(sub.get(0x8827)):null;
+  const shutter=pos(sub.get(0x829a));
+  const aperture=pos(sub.get(0x829d))?Math.round(sub.get(0x829d)*10)/10:null;
+  const focal=pos(sub.get(0x920a))?Math.round(sub.get(0x920a)*10)/10:null;
+  const exif=[iso,shutter,aperture,focal,time].some(v=>v!==null)?{iso,shutter,aperture,focal,time}:null;
+  return camera||exif?{camera,exif}:null;
+}
 export async function hash(file){
   const hash=createHash('sha256');
   for await(const chunk of createReadStream(file)) hash.update(chunk);
@@ -27,7 +76,9 @@ async function scan(f,dir){
   await sharp(preview).resize(520,520,{fit:'inside',withoutEnlargement:true}).jpeg({quality:87}).toFile(thumb);
   const analysis=await analyze(preview);
   const meta=await sharp(raw?preview:f.source).metadata();
-  return {preview,thumb,analysis,camera:data?.camera||'',kind:data?.kind||meta.format,
+  const parsed=raw?null:parseExif(meta.exif);
+  return {preview,thumb,analysis,camera:data?.camera||parsed?.camera||'',
+    exif:data?.exif||parsed?.exif||null,kind:data?.kind||meta.format,
     width:meta.autoOrient?.width||meta.width,height:meta.autoOrient?.height||meta.height};
 }
 
@@ -68,10 +119,10 @@ async function version(f,dir,engine,grade){
       if(!input)throw Error('调色底图缺失');
       file=await renderColor(input.file,dir,grade.params);
       warnings.push(...input.qa.warnings.filter(w=>w.includes('Subject protection')));
-    }else if(engine==='local'||engine==='waifu2x'){
+    }else if(engine==='local'||engine==='refine'||engine==='waifu2x'){
       if(engine==='waifu2x'&&!process.env.RETOUCH_MODEL)throw Error('请先配置 RETOUCH_MODEL');
-      await prepare(original.file,dir,engine==='local'?undefined:process.env.RETOUCH_MODEL);
-      file=join(dir,'smooth.png');
+      await prepare(original.file,dir,engine==='waifu2x'?process.env.RETOUCH_MODEL:undefined);
+      file=engine==='refine'?await compose16(dir,join(dir,'refined.tif')):join(dir,'smooth.png');
     }else if(engine==='median'){
       file=join(dir,'median.tif');
       await sharp(original.file).pipelineColourspace('rgb16').median(3)

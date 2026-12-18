@@ -78,3 +78,39 @@ export async function prepare(file, out, executable) {
     width, height, bits: 16, mode: estimate ? 'photo-model' : 'classical',
   }, null, 2));
 }
+
+// Cross-platform 16-bit composite matching the Photoshop layer stack (mix + masked high-pass).
+export async function compose16(jobDir, outFile, { mix = 58, edges = 29 } = {}) {
+  const srcPath = join(jobDir, 'source.tif');
+  const { width, height } = await checkTiff(srcPath);
+  const read16 = p => sharp(p).toColourspace('rgb16').raw({ depth: 'ushort' }).toBuffer();
+  const [baseBuf, smoothBuf, lowBuf, edgeBuf] = await Promise.all([
+    read16(srcPath),
+    read16(join(jobDir, 'smooth.png')),
+    sharp(srcPath).pipelineColourspace('rgb16').blur(1.6).toColourspace('rgb16').raw({ depth: 'ushort' }).toBuffer(),
+    sharp(join(jobDir, 'edges.png')).toColourspace('rgb16').extractChannel(3).raw({ depth: 'ushort' }).toBuffer()
+  ]);
+  const base = new Uint16Array(baseBuf.buffer, baseBuf.byteOffset, baseBuf.byteLength / 2);
+  const smooth = new Uint16Array(smoothBuf.buffer, smoothBuf.byteOffset, smoothBuf.byteLength / 2);
+  const low = new Uint16Array(lowBuf.buffer, lowBuf.byteOffset, lowBuf.byteLength / 2);
+  const alpha = new Uint16Array(edgeBuf.buffer, edgeBuf.byteOffset, edgeBuf.byteLength / 2);
+  if (base.length !== width * height * 3 || smooth.length !== base.length ||
+      low.length !== base.length || alpha.length !== width * height)
+    throw Error('合成图层尺寸异常');
+  const out = new Uint16Array(base.length);
+  const m = Math.min(100, Math.max(0, mix)) / 100;
+  const e = 2 * (Math.min(100, Math.max(0, edges)) / 100) / 65535;
+  for (let i = 0; i < alpha.length; i++) {
+    const gain = e * alpha[i];
+    const k = 3 * i;
+    for (let c = 0; c < 3; c++) {
+      const idx = k + c;
+      const v = base[idx] * (1 - m) + smooth[idx] * m + gain * (base[idx] - low[idx]);
+      out[idx] = Math.min(65535, Math.max(0, Math.round(v)));
+    }
+  }
+  await sharp(out, { raw: { width, height, channels: 3 } })
+    .toColourspace('rgb16').withIccProfile('srgb').tiff({ compression: 'lzw' }).toFile(outFile);
+  await checkTiff(outFile);
+  return outFile;
+}

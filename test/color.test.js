@@ -8,6 +8,7 @@ import { Book } from '../studio/book.js';
 import { hash } from '../studio/process.js';
 import { index } from '../src/grade.js';
 import { settings, presets, transform, autoLight } from '../studio/ui/color.js';
+import { analyzeTone, matchReference } from '../studio/ui/reference.js';
 
 test('Grade controls match the reference looks and validate input',()=>{
   assert.deepEqual(Object.keys(presets),index.looks.map(v=>v.id));
@@ -81,4 +82,43 @@ test('Studio saves full resolution color versions, syncs only picks and exports 
   assert.equal(rows[0].engine,newer);
   assert.equal(await hash(file),initial);
   assert.equal(new Book(dir).project(p.id).items[0].choice,newer);
+});
+test('Reference-guided grading aligns tone/warmth, guards highlights and detects monochrome',()=>{
+  const make=(n,fn)=>{
+    const buf=new Uint8ClampedArray(n*4);
+    for(let i=0;i<n;i++){
+      const [r,g,b]=fn(i,n);
+      buf[4*i]=r; buf[4*i+1]=g; buf[4*i+2]=b; buf[4*i+3]=255;
+    }
+    return buf;
+  };
+  // 1. Dark cool source vs bright warm reference.
+  const coolDark=make(400,(i,n)=>{const t=i/n; return [Math.round(35+t*45),Math.round(45+t*50),Math.round(62+t*60)];});
+  const warmBright=make(400,(i,n)=>{const t=i/n; return [Math.round(115+t*80),Math.round(100+t*70),Math.round(80+t*55)];});
+  const {params,summary}=matchReference(coolDark,warmBright);
+  assert.ok(params.exposure>20,'should lift dark source');
+  assert.ok(params.temperature>8,'should warm cool source');
+  assert.equal(summary.mono,false);
+  const before=analyzeTone(coolDark), target=analyzeTone(warmBright);
+  const graded=new Uint8ClampedArray(coolDark);
+  transform(graded,4,params);
+  const after=analyzeTone(graded);
+  assert.ok(Math.abs(after.p50-target.p50)<Math.abs(before.p50-target.p50),'median luma moves closer');
+  assert.ok(Math.abs(after.warmth-target.warmth)<Math.abs(before.warmth-target.warmth),'warmth moves closer');
+
+  // 2. Highlight protection guard when source already has bright highlights (246).
+  const backlit=make(400,(i,n)=>i<360?[40,45,55]:[246,246,246]);
+  const guarded=matchReference(backlit,warmBright);
+  assert.equal(guarded.summary.guardedHighlight,true);
+  assert.ok(guarded.params.exposure<=25,'highlight guard caps exposure lift');
+
+  // 3. Monochrome reference detection.
+  const monoRef=make(400,(i,n)=>{const v=Math.round(30+(i/n)*190); return [v,v,v];});
+  const monoOut=matchReference(coolDark,monoRef);
+  assert.equal(monoOut.summary.mono,true);
+  assert.equal(monoOut.params.mono,100);
+
+  // 4. Identity self-match produces zero adjustments.
+  const self=matchReference(warmBright,warmBright);
+  assert.ok(Object.values(self.params).every(v=>v===0));
 });

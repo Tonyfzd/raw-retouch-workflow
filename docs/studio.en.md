@@ -15,23 +15,23 @@ Open `http://127.0.0.1:4317`. Use **试用合成示例** for six synthetic pairs
 
 For a large shoot, stop the server and run `npm run studio -- --source "E:\PhotoJobs" --open`. Choose **直接读取** in the new project dialog. This references regular files directly in the specified folder. Keep the sources in place. Jobs check file size and modification time. Preserve separate backups.
 
-The local server stores state and derivatives under the Git-ignored `work/studio/`. Closing the browser leaves queued tasks running. Stop the server with Ctrl+C before backing up that folder. Keep the port private to your trusted local machine.
+The local server stores state and derivatives under the Git-ignored `work/studio/` and keeps a rolling `studio.json.bak` backup on every atomic save. Use the top project menu to switch, rename or safely delete a project under `work/studio/<id>`. Deletion removes imported copies, previews, versions and delivery batches. External originals are preserved. Save any deliveries you need elsewhere first. Toggle **EN / 中文** in the top bar for live bilingual UI without reloading. Closing the browser leaves queued tasks running. Stop the server with Ctrl+C before backing up that folder. Keep the port private to your trusted local machine.
 
-## 智能选片 · Culling
+## Smart Culling
 
-A small logistic classifier trains on deterministic synthetic sharp and blurred edges at startup. It estimates sharpness in prominent preview tiles. The ranking also considers grayscale clipping. Low-texture frames may remain unscored. Similarity groups use low-resolution luminance fingerprints of nearby frames. These estimates cannot verify focus placement, eyes or artistic intent. Noise, background contrast and preview sharpening can affect scores.
+A small logistic classifier trains on deterministic synthetic sharp and blurred edges at startup. It estimates sharpness in prominent preview tiles, considers grayscale clipping, and emits up to four normalized focus hotspots. Low-texture frames may remain unscored. The inspector displays EXIF shooting metadata (focal length, aperture, shutter speed, ISO) from RAW or JPEG/TIFF files with gentle hints for high ISO or slow shutter speeds, and lets you toggle **Focus Boxes** to verify what the model inspected. Burst grouping combines a 5-minute capture window with low-resolution luminance fingerprints. These estimates cannot verify focus placement, eyes or artistic intent. Noise, background contrast and preview sharpening can affect scores.
 
-Click a frame, use Space to enlarge it and the arrow keys to navigate. P marks **要修** (Edit), X marks **跳过** (Skip), U restores **待定** (Undecided) and 0–5 sets stars. Marks and ratings persist locally. Legacy selection JSON carries marks by filename stem. Duplicate stems block that interchange. Skipping leaves the source intact.
+Click a frame, use Space to enlarge it and the arrow keys to navigate. P marks **Pick**, X marks **Skip**, U restores **Hold** and 0–5 sets stars. Inside a burst group, **Keep Best** marks the top-ranked frame as Pick and marks the rest as Skip without deleting originals. Marks and ratings persist locally. Legacy selection JSON carries marks by filename stem. Duplicate stems block that interchange. Skipping leaves the source intact.
 
-## 降噪实验室 · Denoise lab
+## Denoise Lab
 
-Try a single frame with **生成单张对比** or generate versions for the Edit selection. Every engine starts from the same base. Existing versions are reused. RAW development uses full sensor data through LibRaw. To preserve Lightroom edits, supply a flat upright 16-bit sRGB TIFF. Converting JPEG to a 16-bit working file cannot recover lost data.
+Try a single frame with **Compare This Frame** or generate versions for the Pick selection. Every engine starts from the same 16-bit base. Existing versions are reused. RAW development uses full sensor data through LibRaw. To preserve Lightroom edits, supply a flat upright 16-bit sRGB TIFF. Converting JPEG to a 16-bit working file cannot recover lost data.
 
-Choose **局部平滑** (edge-aware local smoothing) or **中值滤波** (3 × 3 median). Optional engines include [Z Process](zprocess.en.md) Guided and SCUNet and [waifu2x](agents.en.md) configured through RETOUCH_MODEL. Refresh engine status in the sidebar after launching the workstation.
+Built-in cross-platform engines include **Local Smooth** (edge-aware local smoothing), **Edge Refine** (16-bit Node/Sharp composite matching the Photoshop mix + masked high-pass stack), and **Median 3×3**. Optional engines include [Z Process](zprocess.en.md) Guided and SCUNet and [waifu2x](agents.en.md) configured through `RETOUCH_MODEL`. Refresh engine status in the sidebar after launching the workstation.
 
-Drag the divider, switch between fit and 100%, 200% or 400%, or Shift-click the full view to set the zoom center. **盲选模式** hides candidate labels. **选用并标记要修** selects the version for delivery.
+Drag the divider, switch between Fit and 100%, 200% or 400%, or Shift-click the Fit view to set the zoom center and recompute live 100 × 100 custom patch QA metrics via `/qa` (click **Auto Patch** to restore automatic regions). **Blind Mode** hides candidate labels. **Use & Mark Pick** selects the version for delivery.
 
-Measurements use fixed 100 × 100 patches. Shadow readouts include mean brightness, [bright peaks](editing.en.md) and a noise estimate from the median absolute Laplacian. The detail ratio compares strong gradients. Inspect differences in brightness above 3 levels or edge ratios outside 80–120%. Texture can affect the estimates. Check actual pixels before judging smoothing or halos.
+Measurements use 100 × 100 patches. Readouts include mean brightness, [bright peaks](editing.en.md), luminance noise (median absolute Laplacian), and chroma noise (Cb/Cr Laplacian). The edge retention ratio compares strong gradients. Inspect brightness shifts above 3 levels, edge ratios outside 80–120%, or rising chroma noise. Texture can affect estimates; check actual pixels before judging smoothing or halos.
 
 ## 调色工作室 · Color editor
 
@@ -42,13 +42,13 @@ Measurements use fixed 100 × 100 patches. Shadow readouts include mean brightne
 5. **生成全尺寸版本** queues a separate 16-bit sRGB TIFF. For RAW files, the first run develops the full sensor data through LibRaw. The result may differ from an embedded preview. Color adjustments operate on developed RGB. Clipped channels cannot be recovered. Import an existing rendered TIFF to preserve Lightroom edits.
 6. Download the TIFF or click **选用此版并标记要修** and export from Delivery. Reload the base and parameters from **已生成版本**. Use the denoise lab to inspect a rendered version at 100%. Resetting controls leaves rendered files intact.
 
-The browser keeps drafts per frame and up to 40 edits of undo history during a session. **复制参数** and **粘贴参数** copy values between frames. Use **导出配方** and **导入配方** for a portable `ShibaRAW-color.json` file containing global settings and a format version. This format is separate from XMP and Z Process workflows.
+The browser keeps drafts per frame and up to 40 edits of undo history during a session. **Copy** and **Paste** transfer values between frames. Use **Match Reference** to pick a local JPEG/PNG/WebP reference photo: ShibaRAW analyzes luminance quantiles, warmth/tint bias, saturation and 8 hue bands in memory and applies a conservative, highlight-guarded starting point to the draft (fully editable and undoable, never uploaded). Use **Style Profiles** (**Save Profile**) to store reusable personal looks and preferred denoiser bases locally in `work/studio/profiles.json` (with rolling `.bak` backup). **Export Recipe** saves portable `ShibaRAW-recipe.json` (v2), **Export .xmp** creates a Lightroom Classic / Camera Raw preset, and **Import Recipe / .xmp** reads v1/v2 JSON or `.xmp` presets via the UI or CLI. Run `node cli.js xmp-export look.json look.xmp` or `node cli.js xmp-import look.xmp new.json`. Only supported global controls and per-color saturation transfer. The monochrome mix becomes a switch at 50%. Masks, curves and camera profiles do not transfer. Rendering can vary across engines. Applying a profile keeps the current base if the preferred denoised version is unavailable.
 
 **同步到要修** asks for confirmation before generating candidates for the Edit selection only. Each frame keeps its chosen baseline or denoiser. For a previously graded image, processing starts from its underlying base. Identical versions are reused. Check each result before changing its delivery choice. The batch manifest includes the chosen grade and base.
 
-## 任务队列 · Queue
+## Job Queue
 
-Projects share a serial queue. **暂停全部项目** pauses after the current job. **继续全部项目** resumes. Failed jobs remain isolated. Some temporary file errors trigger one retry. On restart, interrupted jobs are flagged and the queue pauses for review. Inspect existing output, then use **重试** and resume. Each attempt gets a fresh directory. Recover a failed base before its dependent jobs.
+Projects share a serial queue. **Pause All** pauses after the current job; **Resume All** resumes. Failed jobs remain isolated and can be re-queued individually or via **Retry All Failed**, while finished history can be tidied with **Clear Finished**. Some temporary file errors trigger one retry. On restart, interrupted jobs are flagged and the queue pauses for review. Inspect existing output, then retry and resume. Each attempt gets a fresh directory. Recover a failed base before its dependent jobs.
 
 ## 成片交付 · Delivery
 

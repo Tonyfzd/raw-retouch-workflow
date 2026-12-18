@@ -1,12 +1,11 @@
-import { resolve, relative, isAbsolute, sep } from 'node:path';
-import { mkdir, realpath, stat } from 'node:fs/promises';
+import { resolve, relative, isAbsolute, sep, dirname, parse } from 'node:path';
+import { mkdir, realpath, stat, readFile, writeFile } from 'node:fs/promises';
 import { prepare } from './src/prepare.js';
 import { develop, rawSheet } from './src/raw.js';
 import { compare, cull } from './src/review.js';
-
 import { grade, formatGrade } from './src/grade.js';
-
 import { checkZProcess, zProcess } from './src/zprocess.js';
+import { toXmp, fromXmp, exportRecipe, parseRecipe } from './src/xmp.js';
 
 const usage = [
   'node cli.js zprocess-check <guided|scunet|overcast>',
@@ -17,11 +16,29 @@ const usage = [
   'node cli.js cull <preview-dir> <new-dir>',
   'node cli.js prepare <sRGB-16.tif> <new-dir> [waifu2x-ncnn-vulkan.exe]',
   'node cli.js compare <before> <after> <new-dir> <x> <y>',
+  'node cli.js xmp-export <recipe.json> <new.xmp>',
+  'node cli.js xmp-import <preset.xmp> <new.json>',
 ].join('\n');
 
 export async function run([command, ...args]) {
   if (command === 'grade') return formatGrade(grade(args[0], args.slice(1)));
   if (command === 'zprocess-check' && args.length === 1) return checkZProcess(args[0]);
+  if ((command === 'xmp-export' || command === 'xmp-import') && args.length === 2) {
+    const src = await realpath(args[0]);
+    const dst = resolve(args[1]);
+    if (!(await stat(src)).isFile()) throw Error('输入必须是文件');
+    await mkdir(dirname(dst), { recursive: true });
+    if (command === 'xmp-export') {
+      const recipe = parseRecipe(JSON.parse(await readFile(src, 'utf8')));
+      const xml = toXmp(recipe.params, { name: recipe.name || parse(src).name });
+      await writeFile(dst, xml, { encoding: 'utf8', flag: 'wx' });
+    } else {
+      const loaded = fromXmp(await readFile(src, 'utf8'));
+      const recipe = exportRecipe({ name: loaded.name || parse(src).name, params: loaded.params });
+      await writeFile(dst, JSON.stringify(recipe, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });
+    }
+    return dst;
+  }
   const sizes = { zprocess:[3], 'raw-sheet':[2], develop:[2], cull: [2], prepare: [2, 3], compare: [5] };
   if (!Object.hasOwn(sizes, command) || !sizes[command].includes(args.length))
     throw Error(usage);

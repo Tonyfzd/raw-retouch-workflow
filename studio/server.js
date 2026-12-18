@@ -9,7 +9,9 @@ import { parseArgs } from 'node:util';
 import { execFile } from 'node:child_process';
 import sharp from 'sharp';
 import { Book, supported } from './book.js';
+import { ProfileStore } from './profile.js';
 import { samples } from './demo.js';
+import { inspectPatch } from './vision.js';
 import { checkZProcess } from '../src/zprocess.js';
 
 function openBrowser(url){
@@ -32,27 +34,28 @@ const send=(res,value)=>{res.setHeader('Content-Type','application/json; charset
 
 export async function serve(root,{port=4317,source,open=false}={}){
   if(source)source=await realpath(source);
-  let book,host;
+  let book,profiles,host;
   const server=http.createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Cross-Origin-Resource-Policy','same-origin');
-    res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'");
+    res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'");
     try{
       if(!host||req.headers.host!==host||req.headers.origin&&req.headers.origin!=='http://'+host||
         req.headers['sec-fetch-site']==='cross-site')throw Error('Local requests only');
       const url=new URL(req.url,'http://'+host), path=url.pathname;
       const q=key=>url.searchParams.get(key);
-      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js'].includes(path)){
-        res.setHeader('Content-Type',({'/':'text/html','/app.js':'text/javascript','/color.js':'text/javascript','/editor.js':'text/javascript','/style.css':'text/css'})[path]+'; charset=utf-8');
+      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/i18n.js','/reference.js','/xmp.js'].includes(path)){
+        res.setHeader('Content-Type',({'/':'text/html','/app.js':'text/javascript','/color.js':'text/javascript','/editor.js':'text/javascript','/i18n.js':'text/javascript','/reference.js':'text/javascript','/xmp.js':'text/javascript','/style.css':'text/css'})[path]+'; charset=utf-8');
         return res.end(await readFile(join(ui,path==='/'?'index.htm':path.slice(1))));
       }
       const p=q('id')?book.project(q('id')):book.data.projects[0];
       if(req.method==='GET'){
         if(path==='/ping')return send(res,{app:'raw-retouch-studio'});
+        if(path==='/profiles')return send(res,{profiles:profiles.list()});
         if(path==='/state'){
           if(q('rev')===String(book.data.rev)&&p?.id===q('id'))return send(res,{unchanged:true});
-          return send(res,{...book.view(p),source:source&&basename(source),waifu:!!process.env.RETOUCH_MODEL});
+          return send(res,{...book.view(p),profiles:profiles.list(),source:source&&basename(source),waifu:!!process.env.RETOUCH_MODEL});
         }
         if(path==='/health'){
           const disk=await statfs(root);
@@ -62,6 +65,15 @@ export async function serve(root,{port=4317,source,open=false}={}){
         if(path==='/selection'||path==='/inventory'){
           res.setHeader('Content-Disposition','attachment; filename="'+path.slice(1)+'.json"');
           return send(res,path==='/selection'?book.selection(p):book.inventory(p));
+        }
+        if(path==='/qa'){
+          if(!p)throw Error('请先选择项目');
+          const f=p.items.find(x=>x.id===Number(q('f')));
+          const v=f&&Object.hasOwn(f.versions,q('v'))?f.versions[q('v')]:null;
+          const base=f?.versions.original;
+          if(!v||!base)throw Error('无此版本');
+          if(!q('x')?.trim()||!q('y')?.trim())throw Error('样区坐标无效');
+          return send(res,await inspectPatch(v.file,[Number(q('x')),Number(q('y'))],base.file));
         }
         if(path==='/photo'){
           const f=p.items.find(x=>x.id===Number(q('f')));
@@ -108,6 +120,19 @@ export async function serve(root,{port=4317,source,open=false}={}){
           .map(e=>({name:e.name,file:join(source,e.name)})).sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}));
         if(!files.length)throw Error('指定文件夹内没有支持的照片');
         project=book.create(basename(source));book.add(project,files);
+      }else if(a.op==='saveProfile'){
+        const saved=profiles.save(a.profile||a);
+        book.save();
+        return send(res,{id:project?.id||'',profile:saved});
+      }else if(a.op==='deleteProfile'){
+        profiles.remove(a.profileId);
+        book.save();
+        return send(res,{id:project?.id||''});
+      }else if(a.op==='deleteProject'){
+        if(!a.target)throw Error('请先选择项目');
+        const next=await book.deleteProject(a.target);
+        void book.drain();
+        return send(res,{id:next});
       }else if(a.op==='reveal'&&process.platform==='win32'){
         const dir=p.batches[0]?.dir;
         if(!dir)throw Error('请先完成交付');
@@ -126,11 +151,12 @@ export async function serve(root,{port=4317,source,open=false}={}){
   await new Promise((ok,fail)=>server.once('error',fail).listen(port,'127.0.0.1',ok));
   try{
     book=new Book(root);
+    profiles=new ProfileStore(root);
     host='127.0.0.1:'+server.address().port;
     void book.drain();
     const url='http://'+host;
     if(open)openBrowser(url);
-    return {server,book,url};
+    return {server,book,profiles,url};
   }catch(e){server.close();throw e;}
 }
 

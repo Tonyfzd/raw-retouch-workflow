@@ -4,11 +4,15 @@ import { join } from 'node:path';
 import { mkdtemp, readFile, writeFile, rm, readdir, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import sharp from 'sharp';
+import { compose16 } from '../src/prepare.js';
 import { Book } from '../studio/book.js';
 import { samples } from '../studio/demo.js';
 import { dng } from './fixtures/dng.js';
 import { serve } from '../studio/server.js';
-import { hash } from '../studio/process.js';
+import { hash, parseExif } from '../studio/process.js';
+import { group, inspectPatch } from '../studio/vision.js';
+import { dict, getLang, setLang, t } from '../studio/ui/i18n.js';
+import { presets, groups } from '../studio/ui/color.js';
 
 async function setup(t){
   const root=await realpath(await mkdtemp(join(tmpdir(),'raw-studio-')));
@@ -89,6 +93,9 @@ test('Loopback server imports only local requests and never serves arbitrary fil
   const {root}=await setup(t);
   const {server,url,book}=await serve(root,{port:0});
   t.after(()=>server.close());
+  const csp=(await fetch(url)).headers.get('content-security-policy');
+  assert.match(csp,/img-src [^;]*blob:/);
+  assert.doesNotMatch(csp,/default-src [^;]*blob:/);
   const options={method:'POST',headers:{origin:url,'X-Studio':'local'},body:JSON.stringify({op:'create',name:'Shoot'})};
   assert.equal((await fetch(url+'/action',{...options,headers:{...options.headers,origin:'https://example.org'}})).status,400);
   assert.equal((await fetch(url+'/studio.json')).status,400);
@@ -102,4 +109,181 @@ test('Loopback server imports only local requests and never serves arbitrary fil
   assert.equal(state.jobs[0].status,'done');
   assert.ok((await readdir(join(root,id))).length);
   assert.equal((await fetch(url+'/photo?id='+id+'&type=thumb&f=1')).headers.get('content-type'),'image/jpeg');
+});
+test('Studio supports backup, rename, retryAll, clearJobs and safe project deletion',async t=>{
+  const {root,b,p}=await setup(t);
+  const external=await realpath(await mkdtemp(join(tmpdir(),'raw-studio-src-')));
+  t.after(()=>rm(external,{recursive:true,force:true}));
+  const src=join(external,'source.dng');
+  await writeFile(src,dng());
+  b.action(p,{op:'rename',name:'航展试拍'});
+  assert.equal(p.name,'航展试拍');
+  const backup=JSON.parse(await readFile(join(root,'studio.json.bak'),'utf8'));
+  assert.equal(backup.schema,2);
+  b.add(p,[{name:'source.dng',file:src}]);
+  const bad=join(root,'broken.jpg');
+  await writeFile(bad,'not-an-image');
+  b.add(p,[{name:'broken.jpg',file:bad}]);
+  await b.drain();
+  assert.deepEqual(p.jobs.map(j=>j.status),['done','failed']);
+  b.action(p,{op:'retryAll'});
+  assert.equal(p.jobs[1].status,'queued');
+  await b.drain();
+  assert.equal(p.jobs[1].status,'failed');
+  b.action(p,{op:'clearJobs'});
+  assert.deepEqual(p.jobs.map(j=>j.status),['failed']);
+  p.jobs[0].status='running';
+  await assert.rejects(b.deleteProject(p.id),/正在运行/);
+  p.jobs[0].status='failed';
+  const id=p.id;
+  p.id='other-folder';
+  await assert.rejects(b.deleteProject(p.id),/目录异常/);
+  p.id=id;
+  p.jobs[0].error='could not read '+bad;
+  assert.ok(!JSON.stringify(b.view(p).jobs).includes(JSON.stringify(bad).slice(1,-1)));
+  const next=await b.deleteProject(p.id);
+  assert.equal(next,'');
+  assert.equal(b.data.projects.length,0);
+  await assert.rejects(readdir(join(root,p.id)));
+  assert.deepEqual(await readFile(src),dng());
+});
+test('Studio extracts EXIF, emits focus hotspots, splits distant bursts and supports keepBest',async t=>{
+  // Build a minimal little-endian EXIF buffer with camera, ISO, shutter, aperture, focal length and DateTimeOriginal.
+  const buf=Buffer.alloc(256);
+  buf.write('Exif\0\0II',0,'ascii');
+  buf.writeUInt16LE(42,8); buf.writeUInt32LE(8,10);
+  const base=6;
+  // IFD0 at offset 8 (4 entries): Make, Model, ExifIFD
+  buf.writeUInt16LE(3,base+8);
+  const writeEntry=(at,tag,type,count,val)=>{
+    buf.writeUInt16LE(tag,at); buf.writeUInt16LE(type,at+2);
+    buf.writeUInt32LE(count,at+4); buf.writeUInt32LE(val,at+8);
+  };
+  buf.write('Nikon\0',base+100,'ascii');
+  buf.write('Nikon Z f\0',base+110,'ascii');
+  writeEntry(base+10,0x010f,2,6,100);
+  writeEntry(base+22,0x0110,2,10,110);
+  writeEntry(base+34,0x8769,4,1,130);
+  // ExifIFD at offset 130 (5 entries)
+  buf.writeUInt16LE(5,base+130);
+  buf.writeUInt32LE(1,base+200); buf.writeUInt32LE(500,base+204); // 1/500s
+  buf.writeUInt32LE(28,base+208); buf.writeUInt32LE(10,base+212); // f/2.8
+  buf.writeUInt32LE(200,base+216); buf.writeUInt32LE(1,base+220); // 200mm
+  buf.write('2026:12:16 14:30:00\0',base+224,'ascii');
+  writeEntry(base+132,0x829a,5,1,200);
+  writeEntry(base+144,0x829d,5,1,208);
+  writeEntry(base+156,0x8827,3,1,3200);
+  writeEntry(base+168,0x920a,5,1,216);
+  writeEntry(base+180,0x9003,2,20,224);
+  const meta=parseExif(buf);
+  assert.equal(meta.camera,'Nikon Z f');
+  assert.equal(meta.exif.iso,3200);
+  assert.equal(meta.exif.aperture,2.8);
+  assert.equal(meta.exif.focal,200);
+  assert.ok(Math.abs(meta.exif.shutter-0.002)<1e-6);
+  assert.equal(meta.exif.time,Math.round(Date.UTC(2026,11,16,14,30,0)/1000));
+  assert.equal(parseExif(Buffer.from('invalid')),null);
+
+  // Time-aware burst splitting: identical signature > 5 min apart splits into separate groups.
+  const sig=Array(96).fill(100);
+  const items=[
+    {id:1,exif:{time:1000},analysis:{signature:sig,score:80,focus:80,white:0,dark:0}},
+    {id:2,exif:{time:1010},analysis:{signature:sig,score:65,focus:65,white:0,dark:0}},
+    {id:3,exif:{time:2000},analysis:{signature:sig,score:70,focus:70,white:0,dark:0}}
+  ];
+  group(items);
+  assert.equal(items[0].group,items[1].group);
+  assert.notEqual(items[0].group,items[2].group);
+
+  // Focus hotspots and keepBest action.
+  const {root,b,p}=await setup(t);
+  const files=(await samples(join(root,'input'))).slice(0,2);
+  b.add(p,files);
+  await b.drain();
+  const [sharpFrame,softFrame]=p.items;
+  assert.ok(Array.isArray(sharpFrame.analysis.hotspots)&&sharpFrame.analysis.hotspots.length>=1);
+  for(const h of sharpFrame.analysis.hotspots){
+    assert.ok(h.x>=0&&h.y>=0&&h.w>0&&h.h>0&&h.x+h.w<=1.01&&h.y+h.h<=1.01);
+  }
+  b.action(p,{op:'keepBest',group:sharpFrame.group});
+  assert.equal(sharpFrame.mark,'edit');
+  assert.equal(softFrame.mark,'skip');
+});
+test('Studio separates chroma noise, runs 16-bit refine composite and serves custom /qa patches',async t=>{
+  const {root}=await setup(t);
+  const w=200,h=200;
+  const clean=new Uint16Array(w*h*3).fill(90*257);
+  const chromaNoisy=new Uint16Array(w*h*3);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const i=(y*w+x)*3;
+    const alt=((x+y)&1)?24:-24;
+    chromaNoisy[i]=(90+alt)*257; chromaNoisy[i+1]=(90-alt)*257; chromaNoisy[i+2]=90*257;
+  }
+  const fClean=join(root,'clean.tif'), fChroma=join(root,'chroma.tif');
+  await sharp(clean,{raw:{width:w,height:h,channels:3}}).toColourspace('rgb16').withIccProfile('srgb').tiff({compression:'lzw'}).toFile(fClean);
+  await sharp(chromaNoisy,{raw:{width:w,height:h,channels:3}}).toColourspace('rgb16').withIccProfile('srgb').tiff({compression:'lzw'}).toFile(fChroma);
+  const patch=await inspectPatch(fChroma,[0.5,0.5],fClean);
+  assert.ok(patch.current.chroma>patch.base.chroma+5);
+  assert.ok(patch.warnings.some(msg=>msg.includes('彩噪')));
+
+  const {server,url,book}=await serve(root,{port:0});
+  t.after(()=>server.close());
+  const p=book.create('精修测试');
+  const files=(await samples(join(root,'in2'))).slice(0,1);
+  book.add(p,files);
+  await book.drain();
+  book.action(p,{op:'trial',frame:1,engines:['refine']});
+  await book.drain();
+  const v=p.items[0].versions.refine;
+  assert.ok(v&&v.qa.shadow.chroma!=null);
+  const meta=await sharp(v.file).metadata();
+  assert.deepEqual([meta.format,meta.depth,meta.channels],['tiff','ushort',3]);
+  const okRes=await fetch(url+`/qa?id=${p.id}&f=1&v=refine&x=0.5&y=0.5`);
+  assert.equal(okRes.status,200);
+  const qaJson=await okRes.json();
+  assert.equal(typeof qaJson.base.chroma,'number');
+  assert.equal(typeof qaJson.current.noise,'number');
+  assert.equal((await fetch(url+`/qa?id=${p.id}&f=1&v=refine&x=2&y=0.5`)).status,400);
+  assert.equal((await fetch(url+`/qa?id=${p.id}&f=1&v=refine`)).status,400);
+  const i18nRes=await fetch(url+'/i18n.js');
+  assert.equal(i18nRes.status,200);
+  assert.match(i18nRes.headers.get('content-type'),/javascript/);
+  const refRes=await fetch(url+'/reference.js');
+  assert.equal(refRes.status,200);
+  assert.match(refRes.headers.get('content-type'),/javascript/);
+});
+test('Refine honors 16-bit mask opacity and leaves unmasked edges alone',async t=>{
+  const {root}=await setup(t);
+  const width=32,height=32,raw={width,height,channels:3};
+  const rgb=new Uint16Array(width*height*3).fill(24000);
+  const mask=new Uint16Array(width*height*4);
+  for(let i=0;i<width*height;i++){
+    if(i%width>=16)rgb.fill(40000,3*i,3*i+3);
+    if(i<width*height/2)mask[4*i+3]=65535;
+  }
+  await sharp(rgb,{raw}).toColourspace('rgb16').withIccProfile('srgb')
+    .tiff({compression:'lzw'}).toFile(join(root,'source.tif'));
+  await sharp(rgb,{raw}).toColourspace('rgb16').png().toFile(join(root,'smooth.png'));
+  await sharp(mask,{raw:{...raw,channels:4}}).toColourspace('rgb16').png().toFile(join(root,'edges.png'));
+  const output=await compose16(root,join(root,'out.tif'),{mix:0,edges:29});
+  const data=await sharp(output).toColourspace('rgb16').raw({depth:'ushort'}).toBuffer();
+  const pixels=new Uint16Array(data.buffer,data.byteOffset,data.length/2);
+  assert.ok(pixels[3*(width*8+16)]>41000);
+  assert.equal(pixels[3*(width*24+16)],40000);
+});
+test('Studio bilingual i18n dictionary stays in sync across zh and en',()=>{
+  const zhKeys=Object.keys(dict.zh).sort(), enKeys=Object.keys(dict.en).sort();
+  assert.deepEqual(zhKeys,enKeys);
+  for(const id of Object.keys(presets))assert.ok(dict.en['preset_'+id],'missing preset_'+id);
+  for(let i=0;i<groups.length;i++){
+    assert.ok(dict.en['grp_'+i],'missing grp_'+i);
+    for(const k of Object.keys(groups[i][1]))assert.ok(dict.en['tone_'+k],'missing tone_'+k);
+  }
+  const prev=getLang();
+  try{
+    setLang('en');
+    assert.equal(t('diskFree',{n:42}),'42 GB free');
+    setLang('zh');
+    assert.equal(t('diskFree',{n:42}),'本机可用 42 GB');
+  }finally{setLang(prev);}
 });

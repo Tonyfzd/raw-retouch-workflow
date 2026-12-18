@@ -1,11 +1,19 @@
 ---
 name: raw-retouch
-description: 在本地按选单从 Lightroom Classic RAW 虚拟副本开始精修，用 16 位 TIFF 和 Photoshop 完成可回退的降噪、锐化与画质复核。适用于自然影调、暗部颗粒、过度涂抹和逐张选片。
+description: 在本地按选单从 Lightroom Classic RAW 虚拟副本开始精修，结合 16 位 TIFF、可选 Z Process、Photoshop 分层与 RAW Studio 本地工作台（辅助选片、多引擎降噪对比、可恢复队列与校验交付）完成可回退的降噪、锐化与画质复核。适用于自然影调、暗部颗粒、过度涂抹、调色配方查询和逐张选片。
 ---
 
 # 本地 RAW 精修
 
 使用项目根目录的 `agent/recipe.json` 作为阴天背光示例。先看预览，逐张决定是否使用其中的参数。用 `raw_retouch` 处理文件，用 `lightroom` 操作目录。下列步骤是给 Agent 的操作指引，服务不会自动串联各步。
+
+## RAW Studio 本地工作台
+
+用户希望在本地浏览器一站式完成选片、多引擎降噪对比、可恢复队列和 SHA-256 校验交付时，先读 `docs/studio.md`，在仓库根目录启动工作台（默认仅监听 `http://127.0.0.1:4317`）：
+
+- 常规启动或体验合成示例：`npm run studio -- --open`（PowerShell 拦截时用 `npm.cmd` 或 `node studio/server.js --open`）。
+- 直接读取大批照片目录（仅当前层普通文件、保留原片在原位）：`npm run studio -- --source "E:\PhotoJobs" --open`，启动前先停止已有实例。
+- 清晰度分、相似分组和暗部/边缘指标警告仅作辅助参考，选片和降噪方案均需人工确认。不要通过代理共享端口。工作台不自动改动 Lightroom 目录或启动 Photoshop；需要分层精修或回流目录时，按需导出 `selection.json` 或接续原有 16 位 TIFF 流程。
 
 ## 调色精修调用
 

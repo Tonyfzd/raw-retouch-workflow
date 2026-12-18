@@ -26,11 +26,12 @@ function decode(file,preview) {
       worker.terminate();
     },120000);
     worker.once('message',msg => {
+      clearTimeout(timer);
       if (msg.error) reject(Error(msg.error));
       else accept(msg);
       worker.terminate();
     });
-    worker.once('error',reject);
+    worker.once('error',err => { clearTimeout(timer); reject(err); });
     worker.once('exit',code => {
       clearTimeout(timer);
       reject(Error('解码器已退出 '+code));

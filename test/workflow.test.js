@@ -92,8 +92,15 @@ test('MCP stdio: handshake, local tools, no traversal, no external executable', 
     assert.equal(JSON.parse(dev.content[0].text).tiff,'dev01/frame.tif');
     const args = {file:'sample.tif',output:'job'};
     assert.ok((await call('prepare_tiff',{...args,file:'../escape.tif'})).isError);
+    assert.ok((await call('prepare_tiff',{...args,output:'CON'})).isError);
+    assert.ok((await call('prepare_tiff',{...args,output:'nul'})).isError);
     assert.ok((await call('prepare_tiff',{...args,ai:true})).isError);
-    assert.ok(!(await call('prepare_tiff',args)).isError);
+    const [prep, concurrentGrade] = await Promise.all([
+      call('prepare_tiff',args),
+      query({look:'natural'})
+    ]);
+    assert.ok(!prep.isError);
+    assert.ok(!concurrentGrade.isError);
     assert.ok(!(await call('make_contact_sheet',{folder:'job',output:'sheet'})).isError);
     const cmp = {before:args.file,after:'job/smooth.png',output:'report',x:4,y:4};
     assert.ok(!(await call('compare_photos',cmp)).isError);

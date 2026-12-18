@@ -58,10 +58,15 @@ test('Z Process validates 16-bit handoff, reports fallback, rejects failures and
     if (failure === 'outside') return Response.json({outputs:[input],receipt});
     await copyFile(input,output);
     const stats = {denoise_method:'guided',denoise:0.2,denoise_region:'image'};
+    const varyCase = p => process.platform === 'win32'
+      ? (p[0] === p[0].toLowerCase() ? p[0].toUpperCase() : p[0].toLowerCase()) + p.slice(1)
+      : p;
+    const reportedOutput = failure === 'case' ? varyCase(output) : output;
+    const reportedSource = failure === 'case' ? varyCase(input) : input;
     await writeFile(receipt,JSON.stringify({originals_unchanged:true,results:[
-      {source:input,output,bits:16,stats}
+      {source:reportedSource,output:reportedOutput,bits:16,stats}
     ]}));
-    return Response.json({outputs:[output],receipt,failures:[]});
+    return Response.json({outputs:[reportedOutput],receipt,failures:[]});
   });
   for (const id of ['overcast','scunet','guided'])
     assert.equal((await run(['zprocess-check',id])).ok,true);
@@ -70,6 +75,10 @@ test('Z Process validates 16-bit handoff, reports fallback, rejects failures and
   assert.equal(report.warnings.length,1);
   assert.equal(report.region,'image');
   assert.deepEqual(JSON.parse(await readFile(join(dir,'fresh','zprocess.json'))),report);
+  failure='case';
+  const cased = await run(['zprocess',input,join(dir,'cased'),'guided']);
+  assert.equal(cased.tiff,'test.tif');
+  failure='';
   await assert.rejects(run(args),/EEXIST/);
   await assert.rejects(run(['zprocess',input,join(dir,'wrong-method'),'scunet']),/denoiser/);
   failure='outside';

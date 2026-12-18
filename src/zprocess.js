@@ -5,6 +5,12 @@ import { checkTiff } from './prepare.js';
 
 export const recipes = ['guided', 'scunet', 'overcast'];
 
+const samePath = (a, b) => {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const x = resolve(a), y = resolve(b);
+  return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y;
+};
+
 async function connect() {
   const root = process.env.ZPROCESS_DATA_ROOT || (process.platform === 'win32'
     ? join(process.env.LOCALAPPDATA || join(homedir(),'AppData','Local'), 'ZProcessWorkstation-win-preview')
@@ -49,8 +55,8 @@ export async function checkZProcess(recipe) {
 
 // The workstation chooses filenames. Only trust regular files inside this new job.
 async function jobFile(folder, file) {
-  if (typeof file !== 'string' || !isAbsolute(file) || dirname(resolve(file)) !== folder ||
-      !(await lstat(file)).isFile() || dirname(await realpath(file)) !== folder)
+  if (typeof file !== 'string' || !isAbsolute(file) || !samePath(dirname(file), folder) ||
+      !(await lstat(file)).isFile() || !samePath(dirname(await realpath(file)), folder))
     throw Error('Unexpected Z Process output path');
   return file;
 }
@@ -69,7 +75,7 @@ export async function zProcess(file, out, recipe) {
   const log = JSON.parse(await readFile(receipt,'utf8'));
   const row = log.results?.[0];
   if (log.originals_unchanged !== true || log.results?.length !== 1 || row.bits !== 16 ||
-      resolve(row.source) !== file || resolve(row.output) !== output)
+      !samePath(row.source, file) || !samePath(row.output, output))
     throw Error('Z Process receipt mismatch');
   const {width, height} = await checkTiff(output);
   if (size.width !== width || size.height !== height) throw Error('Z Process changed image dimensions');

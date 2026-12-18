@@ -16,18 +16,28 @@ async function decode({file,preview}) {
     });
     const m = raw.metadata(false);
     const camera = [m.camera_make,m.camera_model].filter(Boolean).join(' ');
+    const pos = n => Number.isFinite(n) && n > 0 ? n : null;
+    const timestamp = m.timestamp instanceof Date ? m.timestamp.getTime()/1000 : m.timestamp;
+    const rawExif = {
+      iso: pos(m.iso_speed) ? Math.round(m.iso_speed) : null,
+      shutter: pos(m.shutter),
+      aperture: pos(m.aperture) ? Math.round(m.aperture * 10) / 10 : null,
+      focal: pos(m.focal_len) ? Math.round(m.focal_len * 10) / 10 : null,
+      time: pos(timestamp) ? Math.round(timestamp) : null
+    };
+    const exif = Object.values(rawExif).some(v => v !== null) ? rawExif : null;
     if (preview) {
       let thumb;
       try { thumb = raw.thumbnailData(); } catch { /* Try sensor data instead. */ }
       if (thumb?.format==='jpeg' && thumb.data?.length && Math.max(thumb.width,thumb.height)>=640)
-        return {camera,kind:'embedded',data:thumb.data.slice(),flip:m.flip};
+        return {camera,exif,kind:'embedded',data:thumb.data.slice(),flip:m.flip};
     }
     const pixels = raw.imageData();
     if (!pixels || pixels.colors !== 3 || pixels.bits !== (preview ? 8 : 16) ||
         pixels.data.length !== pixels.width*pixels.height*3 ||
         !(pixels.data instanceof (preview ? Uint8Array : Uint16Array)))
       throw Error('解码未返回预期 RGB 数据');
-    return {camera,kind:'sensor',width:pixels.width,height:pixels.height,data:pixels.data.slice()};
+    return {camera,exif,kind:'sensor',width:pixels.width,height:pixels.height,data:pixels.data.slice()};
   } finally { raw.delete(); }
 }
 

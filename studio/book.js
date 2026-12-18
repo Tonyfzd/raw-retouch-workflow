@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, statSync, lstatSync } from 'node:fs';
-import { copyFile, writeFile, mkdir } from 'node:fs/promises';
-import { join, parse } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, copyFileSync, statSync, lstatSync } from 'node:fs';
+import { copyFile, writeFile, mkdir, rm } from 'node:fs/promises';
+import { dirname, join, parse, resolve } from 'node:path';
 import { settings } from './ui/color.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
@@ -40,7 +40,9 @@ export class Book {
     this.run=run;
     mkdirSync(root,{recursive:true});
     this.path=join(root,'studio.json');
-    this.data=existsSync(this.path)?JSON.parse(readFileSync(this.path,'utf8')):{projects:[],paused:false,rev:0};
+    this.backupPath=join(root,'studio.json.bak');
+    this.data=existsSync(this.path)?JSON.parse(readFileSync(this.path,'utf8')):{schema:2,projects:[],paused:false,rev:0};
+    if(!this.data.schema)this.data.schema=2;
     for(const p of this.data.projects)for(const j of p.jobs)if(j.status==='running'){
       j.status='failed';j.error='上次运行中断，请检查输出再重试';this.data.paused=true;
     }
@@ -48,6 +50,7 @@ export class Book {
   }
   save(){
     this.data.rev++;
+    if(existsSync(this.path))copyFileSync(this.path,this.backupPath);
     const temp=this.path+'.tmp';
     writeFileSync(temp,JSON.stringify(this.data),{flush:true});
     renameSync(temp,this.path);
@@ -60,6 +63,17 @@ export class Book {
     return p;
   }
   project(id){return get(this.data.projects,id);}
+  async deleteProject(id){
+    const p=this.project(id);
+    if(p.jobs.some(j=>j.status==='running'))throw Error('项目有任务正在运行，请先暂停并等待当前任务结束');
+    const dir=resolve(join(this.root,p.id));
+    if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(p.id)||dirname(dir)!==resolve(this.root))throw Error('项目目录异常');
+    if(existsSync(dir)&&!lstatSync(dir).isDirectory())throw Error('项目目录异常');
+    this.data.projects=this.data.projects.filter(x=>x.id!==p.id);
+    this.save();
+    await rm(dir,{recursive:true,force:true});
+    return this.data.projects[0]?.id||'';
+  }
   add(p,sources){
     const added=sources.map(({file,name})=>{
       const st=lstatSync(file);
@@ -79,7 +93,23 @@ export class Book {
   action(p,a){
     if(a.op==='pause')this.data.paused=true;
     else if(a.op==='resume')this.data.paused=false;
-    else if(a.op==='retry'){
+    else if(a.op==='rename'){
+      const name=typeof a.name==='string'?a.name.trim().slice(0,80):'';
+      if(!name)throw Error('请输入项目名称');
+      p.name=name;
+    }else if(a.op==='retryAll'){
+      let count=0;
+      for(const j of p.jobs){
+        if(j.status!=='failed'||p.jobs.some(k=>k.frame===j.frame&&k.type===j.type&&k.engine===j.engine&&pending(k)))continue;
+        const f=p.items.find(i=>i.id===j.frame);
+        if(!f||(j.type==='scan'&&f.analysis)||(j.type==='version'&&f.versions[j.engine])||
+            (j.type==='export'&&(hasOutput(f)||f.choice!==j.engine||f.mark!=='edit')))continue;
+        j.status='queued';delete j.error;count++;
+      }
+      if(!count)throw Error('没有可重试的失败任务');
+    }else if(a.op==='clearJobs'){
+      p.jobs=p.jobs.filter(j=>!['done','cancelled'].includes(j.status));
+    }else if(a.op==='retry'){
       const j=get(p.jobs,a.job);
       if(j.status!=='failed'||p.jobs.some(k=>k.frame===j.frame&&k.type===j.type&&k.engine===j.engine&&pending(k)))
         throw Error('此任务不可重试');
@@ -131,6 +161,11 @@ export class Book {
       const rows=this.inventory(p);
       if(!rows.length||rows.some(r=>!r.ready))throw Error('请补齐导出后再汇总');
       this.enqueue(p,get(p.items,rows[0].id),'pack');
+    }else if(a.op==='keepBest'){
+      const members=p.items.filter(f=>f.analysis&&f.group===a.group);
+      if(members.length<2)throw Error('该相似组不足两张照片');
+      const best=members.find(f=>f.best)||members.reduce((x,y)=>(x.analysis.score??-1)>=(y.analysis.score??-1)?x:y);
+      for(const f of members)f.mark=f===best?'edit':'skip';
     }else if(a.op==='mark'){
       const f=get(p.items,a.frame);
       if(!f.analysis)throw Error('请等待分析完成');
@@ -190,7 +225,7 @@ export class Book {
       }
       j.status='done';
     }catch(e){
-      j.error=String(e.message).slice(0,350);
+      j.error=String(e.message).replaceAll(f.source,()=>f.name).slice(0,350);
       const retryable=['EBUSY','EMFILE','ENFILE'].includes(e.code)&&j.attempt===1&&j.type!=='pack';
       j.status=retryable?'queued':'failed';
       if(retryable)await new Promise(r=>setTimeout(r,400));
@@ -233,7 +268,11 @@ export class Book {
       const a=analysis&&{...analysis,signature:undefined};
       return {...rest,analysis:a,versions:Object.fromEntries(Object.entries(versions).map(([id,v])=>[id,v.qa]))};
     });
-    const jobs=p.jobs.map(({folder,...j})=>j);
+    const jobs=p.jobs.map(({folder,...j})=>{
+      const frame=j.error&&p.items[j.frame-1];
+      if(frame?.source)j.error=j.error.replaceAll(frame.source,()=>frame.name);
+      return j;
+    });
     return {projects,paused,rev,items,jobs,id:p.id,name:p.name,batches:p.batches,inventory:this.inventory(p)};
   }
 }
