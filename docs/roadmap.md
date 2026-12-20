@@ -54,4 +54,4 @@
 - 7 个品牌共 9 张样本完成全尺寸 16 位显影（含 1 张转换后的 DNG，累计 224.8 MP，9/9 输入哈希不变）。`npm run bench:full` 区分进程峰值和逐帧结束时的内存占用。旧报告的末次采样值不能代表峰值。
 - `npm run verify:engines` 检查 16 位输出规格，画质提示仍需人工复核。另已验证 14 个 MCP 工具可注册，详见 [v1.0 公开接口契约](contracts.md)。
 - Windows 合成样片已通过 Photoshop 分层交接（16 位、3 图层 PSD 和带 ICC 的 JPEG）。Z Process 的 guided 与 SCUNet 均返回同尺寸 16 位 sRGB TIFF，实际处理范围为整图，主体保护效果仍需人工复核。
-- v1.0.0 已完成[三张高像素 RAW 对照](raw.md#高像素-raw-实测)、手动局部保护和 Photoshop 16 位回流。四张实拍样片的保护中心保留了基准细节，圈外仍需检查小字与细线。Windows 和 macOS 的 Adobe 转换验证均触发色调提示，恢复前需目视复核。
+- v1.0.0 已完成[三张高像素 RAW 对照](raw.md#高像素-raw-实测)、手动局部保护和 Photoshop 16 位回流。使用手动保护时，请在 100% 下检查圈内和圈外的细节。Windows 和 macOS 的 Adobe 转换验证均触发色调提示，恢复前需目视复核。
