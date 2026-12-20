@@ -1,3 +1,4 @@
+import {deliveryPanel,reconcileWatermark} from './delivery.js'
 import {recoveryDialog} from './recovery.js'
 import {genres,reviewQa} from './genres.js'
 import {gradePage,mountEditor,toneCommand,toneInput,titleOf} from './editor.js'
@@ -25,12 +26,19 @@ const titles=()=>mapOf(tabKeys,'tab_')
 const marks=()=>mapOf(markKeys,'mark_')
 const labels=()=>mapOf(['soft','pick','review','unknown','light','similar'],'suggest_')
 const engines=()=>mapOf(engineKeys,'eng_')
-const tasks=()=>mapOf(['scan','version','export','pack'],'task_')
+const tasks=()=>mapOf(['scan','version','export','pack','delivery','photoshop'],'task_')
 const stages=()=>mapOf(stageKeys,'stage_')
 const btn=(op,title,cls='',attr='')=>`<button class="${cls}" data-do="${op}" ${attr}>${title}</button>`
 let state={},id=localStorage.project||'',tab='select',focus=1,filter='all',page=0,sort='name',search='',currentGroup=0
 let health={},zoom=0,region='detail',blind=false,variant='',split=50,jobFilter='all',uploading=false,showFocus=false
-let manualPoint=null,customQa=null,qaTicket=0
+let manualPoint=null,customQa=null,qaTicket=0,cullUndo=[]
+function pushCullUndo(frames){
+ const snap=frames.filter(f=>f?.analysis).map(f=>({frame:f.id,mark:f.mark,stars:f.stars}))
+ if(!snap.length)return
+ cullUndo.push(snap)
+ if(cullUndo.length>40)cullUndo.shift()
+}
+const fmtBytes=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GB':(b/1048576).toFixed(1)+' MB'
 async function refreshQa(f,v,pt){
  const ticket=++qaTicket
  customQa=null
@@ -77,6 +85,11 @@ async function refresh(force=false){
  const d=await api(path('state')+(force?'':'&rev='+state.rev))
  if(ticket!==serial||d.unchanged)return
  state=d;id=d.id||'';localStorage.project=id
+ const next=reconcileWatermark(deliveryPrefs,d.watermarks)
+ if(next!==deliveryPrefs){
+  deliveryPrefs=next
+  toast(t('watermarkMissing'))
+ }
  render()
 }
 async function action(op,args={}){
@@ -85,6 +98,8 @@ async function action(op,args={}){
  await refresh(true)
 }
 function reset(project){
+ deliveryPrefs=deliveryDefaults()
+ cullUndo=[]
  id=project;focus=1;tab='select';page=0;search='';filter='all';currentGroup=0;variant='';zoom=0;state={};main.scrollTop=0
 }
 function photo(f,type='thumb',v='',pt=null){
@@ -166,7 +181,7 @@ function sheet(){
  return `<div class="workspace"><div class="library">
  <div class="toolbar"><input id="search" placeholder="${t('searchPlaceholder')}" value="${esc(search)}">
  <select id="sort">${['name','score','stars','group'].map(k=>`<option value="${k}" ${sort===k?'selected':''}>${t('sort_'+k)}</option>`).join('')}</select>
- <div class="spacer"></div>${btn('import',t('importSel'))}${btn('save',t('exportSel'))}</div>
+ <div class="spacer"></div>${btn('undoCull',t('undoCull'),'',cullUndo.length?'':'disabled')}${btn('import',t('importSel'))}${btn('save',t('exportSel'))}</div>
  <div class="filters">${Object.entries(filters).map(([k,v])=>btn('filter',v+' <span>'+all.filter(f=>k==='all'||k===f.mark||k===f.suggest||k==='pairs'&&f.similar>1||k==='star'&&f.stars>0||k==='group'&&f.group===currentGroup).length+'</span>',k===filter?'active':'',`data-value="${k}"`)).join('')}</div>
  <div class="grid">${data.slice(page*pageSize,(page+1)*pageSize).map(f=>{
  const a=f.analysis
@@ -214,7 +229,7 @@ function lab(){
  <div class="spacer"></div>${['shadow','detail'].map(r=>btn('region',r==='shadow'?t('shadowReg'):t('detailReg'),region===r&&zoom&&manualPoint?.key!==key?'active':'',`data-value="${r}"`)).join('')}</div>
  <p>${t('labHint')}</p>
  <div class="row"><b>${base.width} × ${base.height}</b><div class="spacer"></div>
- ${btn('tograde',t('continueGrade'))}${btn('choose',f.choice===variant&&f.mark==='edit'?t('selectedDelivery'):icon('check')+' '+t('chooseAndMark'),'primary')}</div>`:
+ ${state.photoshop?btn('photoshop',t('sendToPhotoshop')):''}${f.photoshop&&navigator.userAgent.includes('Windows')?btn('revealPs',t('openPsFolder')):''}${btn('tograde',t('continueGrade'))}${btn('choose',f.choice===variant&&f.mark==='edit'?t('selectedDelivery'):icon('check')+' '+t('chooseAndMark'),'primary')}</div>`:
  `<div class="compare"><img class="proof" src="${photo(f,'view')}"></div><p>${t('labPreviewNote')}</p>`}
  </div><div class="inspector"><section class="details">
  <div class="row"><small>${t('genre')}</small><select id="genre" aria-label="${t('genre')}">${Object.keys(genres).map(k=>`<option value="${k}" ${state.genre===k?'selected':''}>${t('genre_'+k)}</option>`).join('')}</select></div>
@@ -317,6 +332,9 @@ function queue(){
  ${raw.length?'<p>'+t('dngStats',{native:raw.length-fallback,fallback})+'</p>':''}
  <p>${t('queueSummary',{done,total,failed})}${eta?t('queueEta',{sec:Math.ceil(eta/1000)}):''}${t('queueFooter')}</p>
  <div class="track"><div style="width:${total?done/total*100:0}%"></div></div></div>
+ ${state.cache?`<div class="panel"><div class="row"><b>${t('cacheTitle')} · ${fmtBytes(state.cache.totalBytes)}</b><div class="spacer"></div>
+ ${btn('clearCache',t('clearUnusedCache',{size:fmtBytes(state.cache.reclaimableBytes),n:state.cache.reclaimableCount}),'',state.cache.reclaimableCount&&!jobs.some(busy)?'':'disabled')}</div>
+ <p>${t('cacheBreakdown',{active:fmtBytes(state.cache.activeVersionsBytes),reclaimable:fmtBytes(state.cache.reclaimableBytes),previews:fmtBytes(state.cache.previewsBytes),deliveries:fmtBytes(state.cache.deliveriesBytes)})}</p></div>`:''}
  <div class="filters">${Object.entries({all:t('filter_all'),...S}).map(([k,v])=>btn('jobfilter',v,jobFilter===k?'active':'',`data-value="${k}"`)).join('')}</div>
  <div class="table">${rows.slice(0,queueLimit).map(j=>`<div class="tr"><div><b>${esc(state.items[j.frame-1]?.name)}</b><p>${j.grade?t('task_grade'):T[j.type]} ${titleOf(state.items[j.frame-1],j.engine,E)} · ${t('attemptN',{n:j.attempt||1})}</p>
  ${j.error?`<p class="warn">${failureHint(j)}</p>`:""}${j.recovered?`<p>DNG · ${esc(j.recovered)}</p>`:""}</div><em class="${j.status}">${S[j.status]}</em>
@@ -325,18 +343,46 @@ function queue(){
  ${rows.length>queueLimit?btn('more',t('loadMore')):''}`
 }
 let queueLimit=100
+const deliveryDefaults=()=>({sizes:[2048],border:false,info:false,brandIcon:'auto',cameraLabel:'',wmEnabled:false,wmId:'',wmPos:'bottom-right',wmScale:18,wmOpacity:80})
+let deliveryPrefs=deliveryDefaults()
+function activeWatermarkId(){
+ const list=state.watermarks||[]
+ return list.some(w=>w.id===deliveryPrefs.wmId)?deliveryPrefs.wmId:''
+}
+function deliveryPayload(){
+ const wmId=deliveryPrefs.wmEnabled?activeWatermarkId():''
+ if(deliveryPrefs.wmEnabled&&!wmId)throw Error(t('selectWatermark'))
+ return {
+  sizes:deliveryPrefs.sizes,
+  border:deliveryPrefs.border,
+  info:deliveryPrefs.border&&deliveryPrefs.info,
+  brandIcon:deliveryPrefs.border&&deliveryPrefs.info?deliveryPrefs.brandIcon:'auto',
+  cameraLabel:deliveryPrefs.border&&deliveryPrefs.info?deliveryPrefs.cameraLabel:'',
+  watermark:wmId?{id:wmId,position:deliveryPrefs.wmPos,scale:deliveryPrefs.wmScale,opacity:deliveryPrefs.wmOpacity}:null
+ }
+}
 function deliver(){
  const rows=state.inventory,ready=rows.filter(r=>r.ready).length, E=engines()
+ const first=rows.find(r=>r.ready)
+ const firstFrame=first?state.items.find(x=>x.id===first.id):null
+ const wmId=deliveryPrefs.wmEnabled?activeWatermarkId():''
+ const qs=first?new URLSearchParams({
+  f:String(first.id),border:String(+deliveryPrefs.border),info:String(+(deliveryPrefs.border&&deliveryPrefs.info)),v:first.sha256,
+  ...(deliveryPrefs.border&&deliveryPrefs.info?{brandIcon:deliveryPrefs.brandIcon,cameraLabel:deliveryPrefs.cameraLabel}:{}),
+  ...(wmId?{wm:wmId,wmPos:deliveryPrefs.wmPos,wmScale:String(deliveryPrefs.wmScale),wmOpacity:String(deliveryPrefs.wmOpacity)}:{})
+ }).toString():''
+ const preview=first?path('delivery-preview')+'&'+qs:''
  return `<div class="panel"><small>${t('deliverEyebrow')}</small><h2>${t('deliverReady',{ready,total:rows.length})}</h2>
  <p>${t('deliverNote')}</p>
  <div class="toolbar">${btn('export',t('exportMissing',{n:rows.length-ready}),'primary',ready===rows.length?'disabled':'')}
  ${btn('pack',t('packVerify'),'',!rows.length||ready!==rows.length?'disabled':'')}${btn('inventory',t('downloadInventory'))}${btn('verify',t('refreshVerify'))}</div></div>
- ${state.batches.map((b,i)=>`<div class="panel"><b>${t('batchSnapshot',{n:b.count,time:new Date(b.created).toLocaleString()})}</b><p>${esc(b.dir)}</p>${!i&&navigator.userAgent.includes('Windows')?btn('reveal',t('openLatestFolder')):''}</div>`).join('')}
+ ${deliveryPanel({rows,prefs:{...deliveryPrefs,wmId:activeWatermarkId()},lang:getLang(),btn,esc,preview,firstFrame,watermarks:state.watermarks||[]})}
+ ${state.batches.map((b,i)=>`<div class="panel"><b>${t('batchSnapshot',{n:b.count,time:new Date(b.created).toLocaleString()})}</b>${b.options?`<p>${esc(b.options.sizes.map(n=>n||t('fullSize')).join(' · '))} · ${b.totalFiles} JPEG · SHA-256 ✓</p>`:''}<p>${esc(b.dir)}</p>${!i&&navigator.userAgent.includes('Windows')?btn('reveal',t('openLatestFolder')):''}</div>`).join('')}
  <div class="table">${rows.map(r=>`<div class="tr"><div><b>${esc(r.name)}</b><p>${titleOf(state.items[r.id-1],r.engine,E)} · ${r.ready?r.width+' × '+r.height:t('waitExport')}</p></div><em class="${r.ready?'done':'pending'}">${r.ready?t('statusReady'):t('statusMissing')}</em>
  ${btn('edit',t('changeVersion'),'',`data-value="${r.id}"`)}${r.ready?`<a href="${photo({id:r.id},'final')}" download>${t('download')}</a>`:'<span></span>'}</div>`).join('')||`<p>${t('deliverEmpty')}</p>`}</div>`
 }
 function render(){
- const elem=document.activeElement, restore=elem?.id==='search',pos=restore?elem.selectionStart:0
+ const elem=document.activeElement, restoreId=(elem?.id==='search'||elem?.id==='cameraLabelOpt')?elem.id:'', pos=restoreId?elem.selectionStart:0
  const T=titles(), E=engines()
  $('#workflowLabel').textContent=t('workflow')
  $('#helpBtn').innerHTML=`${t('shortcuts')} <kbd>?</kbd>`
@@ -359,7 +405,7 @@ function render(){
  ${work||fail||state.paused?`<button class="notice" data-do="queue">${state.paused?t('pausedPrefix'):''}${t('noticeWork',{n:work})} &nbsp; ${fail?t('noticeFail',{n:fail}):t('viewQueue')} ${icon('arrow')}</button>`:''}
  ${{select:sheet,lab,grade:()=>gradePage({f:get(),id,engines:E,btn,icon,esc,photo,selected:state.inventory.length,force:gradeBase,state,toast,render,action,ask}),queue,deliver}[tab]()}`
  if(tab==='grade'){gradeBase='';mountEditor()}
- if(restore&&$('#search')){$('#search').focus();$('#search').setSelectionRange(pos,pos)}
+ if(restoreId&&$('#'+restoreId)){$('#'+restoreId).focus();$('#'+restoreId).setSelectionRange(pos,pos)}
 }
 
 function walk(n){
@@ -403,13 +449,20 @@ async function dispatch(op,value){
  if(op==='keepBest'){
   const gid=Number(value)
   if(!await ask(t('keepBestConfirm')))return
+  pushCullUndo(state.items.filter(x=>x.analysis&&x.group===gid))
   await action('keepBest',{group:gid});return toast(t('keepBest'))
  }
  if(op==='expand'&&f?.analysis)return modal(`<div class="row"><h3>${esc(f.name)} · ${t('previewSuffix')}</h3><div class="spacer"></div>${f.analysis.hotspots?.length?btn('hotspots',showFocus?t('hideHotspots'):t('showHotspots'),showFocus?'active':''):''}</div><div class="large-wrap"><span class="stage" style="aspect-ratio:${f.width}/${f.height}"><img class="large" src="${photo(f,'view')}">${hotspotOverlay(f)}</span></div>`)
- if(op==='star')return action('mark',{frame:focus,stars:Number(value)})
- if(op==='mark')return action('mark',{frame:focus,mark:value})
+ if(op==='star'){pushCullUndo([f]);return action('mark',{frame:focus,stars:Number(value)})}
+ if(op==='mark'){pushCullUndo([f]);return action('mark',{frame:focus,mark:value})}
  if(op==='toggle'){
-  const frame=Number(value);return action('mark',{frame,mark:state.items[frame-1].mark==='edit'?'hold':'edit'})
+  const frame=Number(value);const target=state.items[frame-1];pushCullUndo([target])
+  return action('mark',{frame,mark:target.mark==='edit'?'hold':'edit'})
+ }
+ if(op==='undoCull'){
+  const snap=cullUndo.pop()
+  if(!snap)return
+  await action('restoreMarks',{rows:snap});return toast(t('undoneCull'))
  }
  if(op==='walk')return walk(Number(value))
  if(op==='prev'||op==='next'){
@@ -444,6 +497,28 @@ async function dispatch(op,value){
  if(op==='clearJobs'){await action('clearJobs');return toast(t('clearedFinished'))}
  if(op==='pause')return action(state.paused?'resume':'pause')
  if(op==='verify')return refresh(true)
+ if(op==='delivery'){
+  await action('delivery',{options:deliveryPayload()})
+  return toast(t('deliveryQueued'))
+ }
+ if(op==='uploadWatermark')return $('#watermarkFile').click()
+ if(op==='deleteWatermark'){
+  const target=(state.watermarks||[]).find(w=>w.id===value)
+  if(!target||!await ask(t('deleteWatermarkConfirm',{name:target.name})))return
+  await action('deleteWatermark',{watermarkId:value})
+  return toast(t('watermarkDeleted'))
+ }
+ if(op==='clearCache'){
+  if(!await ask(t('clearCacheConfirm',{size:fmtBytes(state.cache?.reclaimableBytes||0),n:state.cache?.reclaimableCount||0})))return
+  const res=await api(path('action'),{op:'clearCache'})
+  await refresh(true)
+  return toast(t('cacheCleared',{n:res.removedVersions,size:fmtBytes(res.freedBytes)}))
+ }
+ if(op==='photoshop'){
+  await action('photoshop',{frame:focus,version:variant})
+  return toast(t('photoshopQueued'))
+ }
+ if(op==='revealPs')return action('revealPs',{frame:focus})
  if(op==='export'||op==='pack'||op==='reveal')return action(op)
  render()
 }
@@ -461,7 +536,11 @@ document.addEventListener('click',safe(e=>{
  if(el)return dispatch(el.dataset.do,el.dataset.value)
 }))
 document.addEventListener('keydown',e=>{
- if($('dialog[open]')||e.ctrlKey||e.metaKey||e.altKey||['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return
+ if($('dialog[open]')||['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return
+ if((e.ctrlKey||e.metaKey)&&!e.altKey&&e.key.toLowerCase()==='z'&&tab==='select'&&cullUndo.length){
+  e.preventDefault();return safe(dispatch)('undoCull')
+ }
+ if(e.ctrlKey||e.metaKey||e.altKey)return
  const k=e.key.toLowerCase()
  if(k==='?')return safe(dispatch)('help')
  if(!id||!['select','lab','grade'].includes(tab))return
@@ -471,9 +550,44 @@ document.addEventListener('keydown',e=>{
  if(['p','x','u'].includes(k))return safe(dispatch)('mark',{p:'edit',x:'skip',u:'hold'}[k])
  if(/^[0-5]$/.test(k))return safe(dispatch)('star',k)
 })
+main.addEventListener('change',e=>{
+ const el=e.target
+ if(!el.matches('[data-size],#borderOpt,#infoOpt,#brandIconOpt,#cameraLabelOpt,#wmEnabledOpt,#wmIdOpt,#wmPosOpt,#wmScaleOpt,#wmOpacityOpt'))return
+ const border=$('#borderOpt')?.checked??deliveryPrefs.border
+ const info=border&&($('#infoOpt')?.checked??deliveryPrefs.info)
+ const wmEnabled=$('#wmEnabledOpt')?.checked??deliveryPrefs.wmEnabled
+ deliveryPrefs={
+  ...deliveryPrefs,
+  sizes:[...main.querySelectorAll('[data-size]:checked')].map(box=>Number(box.dataset.size)),
+  border,info,
+  brandIcon:$('#brandIconOpt')?.value??deliveryPrefs.brandIcon,
+  cameraLabel:$('#cameraLabelOpt')?.value??deliveryPrefs.cameraLabel,
+  wmEnabled,
+  wmId:$('#wmIdOpt')?.value??deliveryPrefs.wmId,
+  wmPos:$('#wmPosOpt')?.value??deliveryPrefs.wmPos,
+  wmScale:Number($('#wmScaleOpt')?.value??deliveryPrefs.wmScale),
+  wmOpacity:Number($('#wmOpacityOpt')?.value??deliveryPrefs.wmOpacity)
+ }
+ render()
+ if(el.id)document.getElementById(el.id)?.focus({preventScroll:true})
+ else main.querySelector('[data-size="'+el.dataset.size+'"]')?.focus({preventScroll:true})
+})
+let camTimer
 main.addEventListener('input',e=>{
  const el=e.target
  if(tab==='grade')toneInput(el)
+ if(el.id==='cameraLabelOpt'){
+  deliveryPrefs.cameraLabel=el.value
+  clearTimeout(camTimer)
+  camTimer=setTimeout(()=>render(),320)
+  return
+ }
+ if(el.id==='wmScaleOpt'||el.id==='wmOpacityOpt'){
+  deliveryPrefs[el.id==='wmScaleOpt'?'wmScale':'wmOpacity']=Number(el.value)
+  const span=el.previousElementSibling
+  if(span)span.textContent=span.textContent.replace(/\d+%/,el.value+'%')
+  return
+ }
  if(el.id==='split'){split=el.value;$('#proof').style.setProperty('--split',split+'%')}
  if(el.id==='search'){search=el.value;page=0;render()}
  if(el.id==='sort'){sort=el.value;page=0;focus=list()[0]?.id||1;render()}
@@ -481,9 +595,16 @@ main.addEventListener('input',e=>{
  const key=el.dataset.engine
  if(key)el.checked?chosen.add(key):chosen.delete(key)
 })
+$('#watermarkFile').onchange=safe(async e=>{
+ const file=e.target.files[0];e.target.value=''
+ if(!file)return
+ const res=await api('/watermark?name='+encodeURIComponent(file.name),file)
+ await refresh(true)
+ toast(t('watermarkUploaded',{name:res.watermark.name}))
+})
 $('#selection').onchange=safe(async e=>{
  const file=e.target.files[0];e.target.value=''
- if(file&&await ask(t('importSelConfirm')))await action('selection',{rows:JSON.parse(await file.text())})
+ if(file&&await ask(t('importSelConfirm'))){pushCullUndo(state.items||[]);await action('selection',{rows:JSON.parse(await file.text())})}
 })
 $('#files').onchange=safe(async e=>{
  const files=[...e.target.files];e.target.value=''

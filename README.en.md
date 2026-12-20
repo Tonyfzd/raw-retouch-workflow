@@ -19,6 +19,8 @@ npm run studio -- --open
 
 Open the [studio guide](docs/studio.en.md) for the controls. Try the synthetic set, rank similar frames, compare denoising variants, grade a frame and verify a JPEG delivery. The local server binds to `127.0.0.1:4317`. It includes three local filters and optional Z Process integration. The preview classifier makes suggestions and leaves the final choice to you.
 
+**v0.9 · [Multi-size delivery, camera brand frames and optional watermarks](docs/studio.en.md#professional-delivery)** — Export missing picks first. Select original size or long-edge limits of 3840, 2048 and 1080 px in any combination. Preview a blurred backdrop, rounded corners, auto-matched icons for 20 camera brands (with generic fallback and free icon/model editing), and optional local PNG/SVG signature watermarks. Share batches use numbered files, strip source metadata and verify SHA-256. Framing, camera text and watermarks all default to off.
+
 **v0.8 · [Recover a RAW frame](docs/studio.en.md#recover-one-raw-frame)** — If a RAW previews successfully but pixel decoding fails, open **Job Queue → Recover**. Convert a separate copy or supply a matching DNG. Compare both views before resuming valid tasks for that frame. Other photos can continue.
 
 [Subject skills and MCP setup](docs/studio.en.md#subject-review-and-mcp) · [Multi-camera RAW benchmark](docs/raw.en.md#batch-verification)

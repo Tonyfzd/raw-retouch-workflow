@@ -55,6 +55,18 @@ The browser keeps drafts per frame and up to 40 edits of undo history during a s
 
 Studio counts native and recovered baselines separately. The inventory records the recovery method. MCP can read `blocked` and `recovery` but cannot submit or approve DNGs. The RAW benchmark still measures native decoding. On Windows eight of nine sample combinations decoded natively. A Nikon Z f frame recovered at 6064 × 4040. All nine source hashes matched. Results apply only to these samples.
 
+## Professional Delivery
+
+1. Review the picks and chosen versions under Delivery and export missing frames. The original packing workflow keeps source names and version history for your own archive. For sharing, create a separate batch under **Professional Delivery**.
+2. Choose any combination of original dimensions, 3840, 2048 (default) and 1080 px. Each limit applies to the long edge of the final canvas including any frame. Small photos are never enlarged. Two limits above the source dimensions produce two original-size files in separate folders.
+3. Enable the blurred backdrop and rounded corners to fit the foreground photo inside the canvas. Optionally print the camera, focal length, aperture, shutter and ISO: Studio automatically matches icons for 20 common camera/phone brands (falling back to a generic camera icon when unrecognized) and lets you freely override the brand icon or edit the model text. Missing fields stay blank.
+4. Upload a transparent PNG or SVG to the local library (`work/studio/watermarks/`). SVG scripts and external references are rejected. Uploading leaves the current selection unchanged. To apply a watermark, enable **Overlay signature watermark**, select an asset and adjust its position, size and opacity. Removing the active asset disables the overlay. All imprint options default to off. The first ready photo previews the layout. Delivery renders from the chosen high-quality versions.
+5. Click **Deliver Batch** and follow progress in the queue. Each photo keeps its anonymous number across all sizes. Publication requires matching picks and versions, file counts, dimensions, sRGB, privacy and SHA-256 checks. If picks or versions change, export missing photos and start a fresh batch.
+
+Studio records the SHA-256 digest of the selected version at export. If an older project lacks that digest or the file contents change, check the chosen version, export missing frames, review the updated preview and create a new batch. This also applies to replacements with identical dimensions.
+
+Share only the size folders and `manifest.json` from the new batch. It omits source names, watermark filenames, local paths and original EXIF, XMP and IPTC. Existing lettering, people, landmarks and any camera settings or watermark you choose to imprint remain visible. Keep older archives and project state private.
+
 ## Job Queue
 
 Projects share a serial queue. **Pause All** pauses after the current job; **Resume All** resumes. Failed jobs remain isolated and can be re-queued individually or via **Retry All Failed**, while finished history can be tidied with **Clear Finished**. Some temporary file errors trigger one retry. On restart, interrupted jobs are flagged and the queue pauses for review. Inspect existing output, then retry and resume. Each attempt gets a fresh directory. Recover a failed base before its dependent jobs.
@@ -63,7 +75,9 @@ Projects share a serial queue. **Pause All** pauses after the current job; **Res
 
 Only Edit photos count. The default is the baseline unless you choose a variant. **补齐导出** fills missing or outdated full-size sRGB JPEGs. **校验并汇总到新文件夹** copies the current selection to a fresh folder and verifies each SHA-256 digest. A successful batch includes a manifest with filenames, versions, dimensions and hashes. Check disk space before bulk processing. Previous batches stay separate.
 
-The web application leaves Lightroom catalogs untouched and does not launch Photoshop. Use the [Adobe workflow](editing.en.md) for layered output or catalog import.
+Wait for the project's queue to finish before clearing unused versions. During cleanup, Studio temporarily blocks changes to picks and new jobs for that project. Select or archive versions you need before deleting unused intermediate files.
+
+On Windows, set `$env:RETOUCH_PHOTOSHOP = "1"` before launching Studio to send a selected 16-bit version to Photoshop from the denoise lab. This is off by default. Restarting with Photoshop disabled prevents queued jobs from launching the application. Enable it again and manually retry to continue. Studio leaves Lightroom catalogs untouched. See the [Adobe workflow](editing.en.md) for catalog import.
 
 ## Subject review and MCP
 

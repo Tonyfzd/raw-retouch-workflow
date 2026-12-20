@@ -9,6 +9,9 @@ import { parseArgs } from 'node:util';
 import { execFile } from 'node:child_process';
 import sharp from 'sharp';
 import { startBridge, clearBridge, matchToken, handleStudio } from './bridge.js';
+import { renderJpeg } from './frame.js';
+import { WATERMARK_POSITIONS } from './delivery.js';
+import { BRAND_IDS, cleanLabel } from './ui/brands.js';
 import { canConvert } from './recovery.js';
 import { capabilities } from './engines.js';
 import { Book, supported } from './book.js';
@@ -33,11 +36,21 @@ async function body(req){
   }
   return JSON.parse(text);
 }
+async function rawBody(req,limit=4*1024*1024){
+  const chunks=[]; let total=0;
+  for await(const chunk of req){
+    total+=chunk.length;
+    if(total>limit)throw Error('文件过大');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
 const send=(res,value)=>{res.setHeader('Content-Type','application/json; charset=utf-8');res.end(JSON.stringify(value));};
 
 export async function serve(root,{port=4317,source,open=false,agent=false}={}){
   if(source)source=await realpath(source);
   let book,profiles,host,token;
+  const uploads = new Map();
   const server=http.createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
@@ -48,8 +61,8 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         req.headers['sec-fetch-site']==='cross-site')throw Error('Local requests only');
       const url=new URL(req.url,'http://'+host), path=url.pathname;
       const q=key=>url.searchParams.get(key);
-      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/xmp.js'].includes(path)){
-        res.setHeader('Content-Type',({'/':'text/html','/app.js':'text/javascript','/color.js':'text/javascript','/editor.js':'text/javascript','/i18n.js':'text/javascript','/reference.js':'text/javascript','/genres.js':'text/javascript','/recovery.js':'text/javascript','/xmp.js':'text/javascript','/style.css':'text/css'})[path]+'; charset=utf-8');
+      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/delivery.js','/brands.js','/xmp.js'].includes(path)){
+        res.setHeader('Content-Type',({'/':'text/html','/app.js':'text/javascript','/color.js':'text/javascript','/editor.js':'text/javascript','/i18n.js':'text/javascript','/reference.js':'text/javascript','/genres.js':'text/javascript','/recovery.js':'text/javascript','/delivery.js':'text/javascript','/brands.js':'text/javascript','/xmp.js':'text/javascript','/style.css':'text/css'})[path]+'; charset=utf-8');
         return res.end(await readFile(join(ui,path==='/'?'index.htm':path.slice(1))));
       }
       const p=q('id')?book.project(q('id')):book.data.projects[0];
@@ -58,7 +71,11 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         if(path==='/profiles')return send(res,{profiles:profiles.list()});
         if(path==='/state'){
           if(q('rev')===String(book.data.rev)&&p?.id===q('id'))return send(res,{unchanged:true});
-          return send(res,{...book.view(p),converter:canConvert(),profiles:profiles.list(),engines:capabilities(null),source:source&&basename(source),waifu:!!process.env.RETOUCH_MODEL});
+          return send(res,{...book.view(p),converter:canConvert(),photoshop:book.photoshopAllowed,profiles:profiles.list(),watermarks:book.watermarks.list(),engines:capabilities(null),source:source&&basename(source),waifu:!!process.env.RETOUCH_MODEL});
+        }
+        if(path==='/cache'){
+          if(!p)throw Error('请先选择项目');
+          return send(res,book.cacheStats(p));
         }
         if(path==='/health'){
           const disk=await statfs(root);
@@ -77,6 +94,29 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
           if(!v||!base)throw Error('无此版本');
           if(!q('x')?.trim()||!q('y')?.trim())throw Error('样区坐标无效');
           return send(res,await inspectPatch(v.file,[Number(q('x')),Number(q('y'))],base.file));
+        }
+        if(path==='/delivery-preview'){
+          const frame=p?.items.find(x=>x.id===Number(q('f')));
+          if(!frame||!frame.delivery||frame.mark!=='edit'||frame.delivery.sha256!==q('v')||
+            !book.inventory(p).some(r=>r.id===frame.id&&r.ready))throw Error('Export this pick first');
+          const border=q('border')==='1', info=border&&q('info')==='1';
+          const rawIcon=q('brandIcon')||'auto';
+          const brandIcon=info&&BRAND_IDS.includes(rawIcon)?rawIcon:'auto';
+          const cameraLabel=info?cleanLabel(q('cameraLabel')||'',64):'';
+          let watermark=null;
+          const wmId=q('wm');
+          if(wmId){
+            const asset=book.watermarks.get(wmId);
+            const rawPos=q('wmPos')||'bottom-right';
+            const position=WATERMARK_POSITIONS.includes(rawPos)?rawPos:'bottom-right';
+            const scale=Math.min(40,Math.max(6,Math.round(Number(q('wmScale')||18))));
+            const opacity=Math.min(100,Math.max(10,Math.round(Number(q('wmOpacity')||80))));
+            watermark={file:asset.file,position,scale,opacity};
+          }
+          const bytes=await renderJpeg(frame.delivery.file,null,frame,{longEdge:960,border,info,brandIcon,cameraLabel,watermark});
+          res.setHeader('Content-Type','image/jpeg');
+          res.setHeader('Cache-Control','private, max-age=120');
+          return res.end(bytes);
         }
         if(path==='/photo'){
           const f=p.items.find(x=>x.id===Number(q('f')));
@@ -117,13 +157,28 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         void book.drain();
         return send(res,{candidate});
       }
+      if(path==='/watermark'){
+        const name=q('name')||'watermark.png';
+        const buf=await rawBody(req,4*1024*1024);
+        const watermark=await book.watermarks.save(name,buf);
+        book.save();
+        return send(res,{watermark,watermarks:book.watermarks.list()});
+      }
       if(path==='/file'){
         const name=q('name'),size=Number(req.headers['content-length']);
         if(!p||!name||name.length>255||/[\\\/:\x00-\x1f]/.test(name)||!supported(name)||!size||size>2**30)
           throw Error('仅支持 1 GiB 以内的单张照片');
+        book.assertEditable(p);
         const file=join(root,p.id,randomUUID()+extname(name));
-        await pipeline(req,createWriteStream(file,{flags:'wx'}));
-        book.add(p,[{file,name}]);void book.drain();return send(res,{ok:true});
+        uploads.set(p,(uploads.get(p)??0)+1);
+        try{
+          await pipeline(req,createWriteStream(file,{flags:'wx'}));
+          book.add(p,[{file,name}]);void book.drain();return send(res,{ok:true});
+        }finally{
+          const remaining=uploads.get(p)-1;
+          if(remaining)uploads.set(p,remaining);
+          else uploads.delete(p);
+        }
       }
       if(path!=='/action')throw Error('Unknown route');
       const a=await body(req);
@@ -146,14 +201,29 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         profiles.remove(a.profileId);
         book.save();
         return send(res,{id:project?.id||''});
+      }else if(a.op==='deleteWatermark'){
+        book.watermarks.remove(a.watermarkId);
+        book.save();
+        return send(res,{id:project?.id||''});
       }else if(a.op==='deleteProject'){
         if(!a.target)throw Error('请先选择项目');
+        if(uploads.has(book.project(a.target)))throw Error('请等待项目文件上传完成');
         const next=await book.deleteProject(a.target);
         void book.drain();
         return send(res,{id:next});
+      }else if(a.op==='clearCache'){
+        if(!p)throw Error('请先选择项目');
+        if(uploads.has(p))throw Error('请等待项目文件上传完成');
+        const cleaned=await book.clearCache(p);
+        return send(res,{id:p.id,...cleaned});
       }else if(a.op==='reveal'&&process.platform==='win32'){
         const dir=p.batches[0]?.dir;
         if(!dir)throw Error('请先完成交付');
+        execFile('explorer.exe',[dir],{windowsHide:true},()=>{});
+      }else if(a.op==='revealPs'&&process.platform==='win32'){
+        const frame=p?.items.find(x=>x.id===Number(a.frame));
+        const dir=frame?.photoshop?.dir;
+        if(!dir)throw Error('请先生成 Photoshop 分层文件');
         execFile('explorer.exe',[dir],{windowsHide:true},()=>{});
       }else {
         if(!q('id'))throw Error('请先选择项目');

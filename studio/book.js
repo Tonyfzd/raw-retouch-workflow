@@ -6,6 +6,10 @@ import { settings } from './ui/color.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { isRaw } from '../src/raw.js';
+import { validateDelivery, deliverBatch } from './delivery.js';
+import { WatermarkStore } from './watermark.js';
+import { projectCacheStats, clearUnusedCache } from './cache.js';
+import { photoshopEnabled, handoffPhotoshop } from './photoshop.js';
 import { eligible, stageDng, verifyDng } from './recovery.js';
 import { group } from './vision.js';
 import { engines, processFrame, hash } from './process.js';
@@ -26,8 +30,10 @@ function resumeFrame(p,f){
 const get=(list,id)=>{const item=list.find(i=>i.id===id);if(!item)throw Error('未找到记录');return item;};
 function hasOutput(f){
   const out=f.delivery;
-  if(!out||out.engine!==f.choice)return false;
+  if(!out||out.engine!==f.choice||!/^[0-9a-f]{64}$/i.test(out.sourceSha256))return false;
   try {
+    const src=lstatSync(f.versions[f.choice].file);
+    if(!src.isFile()||src.size!==out.sourceSize||src.mtimeMs!==out.sourceTime)return false;
     const st=lstatSync(out.file);
     return st.isFile()&&st.size===out.size&&st.mtimeMs===out.time;
   } catch{return false;}
@@ -48,10 +54,14 @@ function execute(f,job,dir){
 }
 
 export class Book {
-  constructor(root,run=execute){
+  constructor(root,run=execute,opts={}){
     this.root=root;
     this.run=run;
+    this.photoshopAllowed=opts.photoshop??photoshopEnabled();
+    this.psRunner=opts.psRunner;
+    this.cleaning=new Set();
     mkdirSync(root,{recursive:true});
+    this.watermarks=new WatermarkStore(root);
     this.path=join(root,'studio.json');
     this.backupPath=join(root,'studio.json.bak');
     this.data=existsSync(this.path)?JSON.parse(readFileSync(this.path,'utf8')):{schema:2,projects:[],paused:false,rev:0};
@@ -76,8 +86,15 @@ export class Book {
     return p;
   }
   project(id){return get(this.data.projects,id);}
+  assertEditable(p){
+    if(this.cleaning.has(p))throw Error('正在清理该项目缓存，请稍后重试 / Cache cleanup in progress');
+  }
+  requirePhotoshop(){
+    if(!this.photoshopAllowed)throw Error('请先配置 RETOUCH_PHOTOSHOP=1（仅 Windows）');
+  }
   async deleteProject(id){
     const p=this.project(id);
+    this.assertEditable(p);
     if(this.recovering?.p===p||p.jobs.some(j=>j.status==='running'))throw Error('项目有任务正在运行，请先暂停并等待当前任务结束');
     const dir=resolve(join(this.root,p.id));
     if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(p.id)||dirname(dir)!==resolve(this.root))throw Error('项目目录异常');
@@ -88,6 +105,7 @@ export class Book {
     return this.data.projects[0]?.id||'';
   }
   add(p,sources){
+    this.assertEditable(p);
     const added=sources.map(({file,name})=>{
       const st=lstatSync(file);
       if(!st.isFile()||!supported(name))throw Error('不支持的照片');
@@ -100,6 +118,7 @@ export class Book {
     this.save();
   }
   enqueue(p,f,type,engine,grade){
+    this.assertEditable(p);
     if(p.jobs.some(j=>j.frame===f.id&&j.type===type&&j.engine===engine&&pending(j)))return;
     const job={id:randomUUID(),type,engine,grade,frame:f.id,status:'queued',attempt:0};
     if(!f.versions.original&&lastBase(p,f)?.status==='failed'){
@@ -110,6 +129,7 @@ export class Book {
     p.jobs.push(job);
   }
   async recover(p,jobId,op,candidateId,upload){
+    this.assertEditable(p);
     const j=get(p.jobs,jobId), f=get(p.items,j.frame);
     if(this.recovering||lastBase(p,f)!==j||!eligible(f,j))throw Error('Recovery unavailable. Refresh the queue.');
     this.recovering={p,f};
@@ -140,6 +160,7 @@ export class Book {
     }finally{this.recovering=null;}
   }
   action(p,a){
+    this.assertEditable(p);
     if(a.op==='pause')this.data.paused=true;
     else if(a.op==='resume')this.data.paused=false;
     else if(a.op==='genre'){
@@ -152,6 +173,7 @@ export class Book {
     }else if(a.op==='retryAll'){
       let count=0;
       for(const j of p.jobs){
+        if(j.type==='photoshop'&&!this.photoshopAllowed)continue;
         if(j.status!=='failed'||p.jobs.some(k=>k.frame===j.frame&&k.type===j.type&&k.engine===j.engine&&pending(k)))continue;
         const f=p.items.find(i=>i.id===j.frame);
         if(!f||baseline(j)&&(this.recovering?.f===f||f.candidate)||(j.type==='scan'&&f.analysis)||(j.type==='version'&&f.versions[j.engine])||
@@ -163,6 +185,7 @@ export class Book {
       p.jobs=p.jobs.filter(j=>!['done','cancelled'].includes(j.status));
     }else if(a.op==='retry'){
       const j=get(p.jobs,a.job);
+      if(j.type==='photoshop')this.requirePhotoshop();
       if(j.status!=='failed'||p.jobs.some(k=>k.frame===j.frame&&k.type===j.type&&k.engine===j.engine&&pending(k)))
         throw Error('此任务不可重试');
       const f=get(p.items,j.frame);
@@ -213,6 +236,14 @@ export class Book {
         if(!f.versions.original)this.enqueue(p,f,'version','original');
         this.enqueue(p,f,'export',f.choice);
       }
+    }else if(a.op==='delivery'){
+      const options=validateDelivery(a.options);
+      if(options.watermark)this.watermarks.get(options.watermark.id);
+      const snapshot=this.inventory(p);
+      if(!snapshot.length||snapshot.some(row=>!row.ready||!row.sha256))
+        throw Error('请先补齐导出 / Export all picks first');
+      if(p.jobs.some(j=>j.type==='delivery'&&pending(j)))throw Error('交付任务进行中 / Delivery already queued');
+      p.jobs.push({id:randomUUID(),type:'delivery',frame:snapshot[0].id,status:'queued',attempt:0,options,snapshot});
     }else if(a.op==='pack'){
       const rows=this.inventory(p);
       if(!rows.length||rows.some(r=>!r.ready))throw Error('请补齐导出后再汇总');
@@ -228,6 +259,25 @@ export class Book {
       if(['edit','skip','hold'].includes(a.mark))f.mark=a.mark;
       if(Number.isInteger(a.stars)&&a.stars>=0&&a.stars<=5)f.stars=a.stars;
       if(typeof a.choice==='string'&&Object.hasOwn(f.versions,a.choice))f.choice=a.choice;
+    }else if(a.op==='restoreMarks'){
+      if(!Array.isArray(a.rows)||!a.rows.length||a.rows.length>5000)throw Error('无效撤销记录');
+      for(const row of a.rows){
+        const f=get(p.items,row.frame);
+        if(!f.analysis)throw Error('请等待分析完成');
+        if(!['edit','skip','hold'].includes(row.mark)||!Number.isInteger(row.stars)||row.stars<0||row.stars>5)
+          throw Error('无效选片状态');
+      }
+      for(const row of a.rows){
+        const f=get(p.items,row.frame);
+        f.mark=row.mark;
+        f.stars=row.stars;
+      }
+    }else if(a.op==='photoshop'){
+      this.requirePhotoshop();
+      const f=get(p.items,a.frame);
+      const version=typeof a.version==='string'?a.version:f.choice;
+      if(!f.versions[version]?.file)throw Error('请先生成该 16 位版本');
+      this.enqueue(p,f,'photoshop',version);
     }else throw Error('未知操作');
     this.save();
   }
@@ -259,7 +309,7 @@ export class Book {
   }
   async step(){
     if(this.data.paused||this.busy)return false;
-    const p=this.data.projects.find(x=>x.jobs.some(j=>j.status==='queued'));
+    const p=this.data.projects.find(x=>!this.cleaning.has(x)&&x.jobs.some(j=>j.status==='queued'));
     if(!p)return false;
     const j=p.jobs.find(x=>x.status==='queued');
     const f=get(p.items,j.frame);
@@ -275,7 +325,16 @@ export class Book {
     j.folder=dir;
     this.save();
     try{
-      if(j.type==='pack')await this.pack(p,j,dir);
+      if(j.type==='delivery')await deliverBatch(this,p,j,dir);
+      else if(j.type==='pack')await this.pack(p,j,dir);
+      else if(j.type==='photoshop'){
+        this.requirePhotoshop();
+        const version=f.versions[j.engine],srcFile=version?.file;
+        if(!srcFile)throw Error('找不到 16 位源版本');
+        const base=version.qa?.grade?.base??j.engine;
+        const psOut=await handoffPhotoshop(srcFile,dir,{isDenoised:base!=='original'},this.psRunner);
+        f.photoshop={...psOut,version:j.engine,time:Date.now()};
+      }
       else {
         const result=await this.run(f,j,dir);
         if(j.type==='scan'){Object.assign(f,result);group(p.items);}
@@ -287,7 +346,7 @@ export class Book {
     }catch(e){
       if(typeof e.code==='string')j.code=e.code;
       j.error=String(e.message).replaceAll(f.source,()=>f.name).slice(0,350);
-      const retryable=['EBUSY','EMFILE','ENFILE'].includes(e.code)&&j.attempt===1&&j.type!=='pack';
+      const retryable=['EBUSY','EMFILE','ENFILE'].includes(e.code)&&j.attempt===1&&!['pack','delivery','photoshop'].includes(j.type);
       j.status=retryable?'queued':'failed';
       if(!retryable&&baseline(j))for(const task of p.jobs){
         if(task.frame===f.id&&downstream(task)&&task.status==='queued')task.status='blocked';
@@ -320,26 +379,41 @@ export class Book {
     return p.items.filter(f=>f.mark==='edit').map(f=>{
       const ready=hasOutput(f);
       return {id:f.id,name:f.name,filename:filename(f),engine:f.choice,ready,recovery:f.recovery?.method,grade:f.versions[f.choice]?.qa.grade,
-        ...(ready&&{sha256:f.delivery.sha256,width:f.delivery.width,height:f.delivery.height})};
+        ...(ready&&{sha256:f.delivery.sha256,sourceSha256:f.delivery.sourceSha256,width:f.delivery.width,height:f.delivery.height})};
     });
+  }
+  cacheStats(p){
+    return projectCacheStats(this.root,p);
+  }
+  async clearCache(p){
+    this.assertEditable(p);
+    this.cleaning.add(p);
+    try{
+      return await clearUnusedCache(this.root,p,this.recovering?.p===p);
+    }finally{
+      this.cleaning.delete(p);
+      this.save();
+    }
   }
   view(p){
     const projects=this.data.projects.map(({id,name,items})=>({id,name,count:items.length}));
     const {paused,rev}=this.data;
     if(!p)return {projects,paused,rev};
     const items=p.items.map(f=>{
-      const {source,delivery,thumb,preview,versions,analysis,candidate,recovery,...rest}=f;
+      const {source,delivery,thumb,preview,versions,analysis,candidate,recovery,photoshop,...rest}=f;
       const a=analysis&&{...analysis,signature:undefined};
-      return {...rest,raw:isRaw(source),analysis:a,candidate:candidate?.info,recovery:recovery?.method,versions:Object.fromEntries(Object.entries(versions).map(([id,v])=>[id,v.qa]))};
+      return {...rest,raw:isRaw(source),analysis:a,candidate:candidate?.info,recovery:recovery?.method,
+        photoshop:photoshop?{version:photoshop.version,time:photoshop.time}:null,
+        versions:Object.fromEntries(Object.entries(versions).map(([id,v])=>[id,v.qa]))};
     });
     const bases=new Map();
     for(const j of p.jobs)if(baseline(j))bases.set(j.frame,j.id);
-    const jobs=p.jobs.map(({folder,...j})=>{
+    const jobs=p.jobs.map(({folder,snapshot,...j})=>{
       const frame=j.error&&p.items[j.frame-1];
       if(frame?.source)j.error=j.error.replaceAll(frame.source,()=>frame.name);
       if(frame&&eligible(frame,j)&&bases.get(frame.id)===j.id)j.canRecover=true;
       return j;
     });
-    return {projects,paused,rev,items,jobs,id:p.id,genre:p.genre??'general',name:p.name,batches:p.batches,inventory:this.inventory(p)};
+    return {projects,paused,rev,items,jobs,id:p.id,genre:p.genre??'general',name:p.name,batches:p.batches,inventory:this.inventory(p),cache:this.cacheStats(p)};
   }
 }

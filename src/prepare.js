@@ -67,7 +67,7 @@ export async function prepare(file, out, executable) {
   }
 
   const save = (buf, channels, name) => sharp(buf, { raw: { width, height, channels } })
-    .toColourspace('rgb16').png({ compressionLevel: 2 }).toFile(join(out, name));
+    .toColourspace('rgb16').withIccProfile('srgb').png({ compressionLevel: 2 }).toFile(join(out, name));
   await save(pixels, 3, 'smooth.png');
   const alpha = await sharp(mask, { raw: { width, height, channels: 1 } })
     .blur(.8).greyscale().raw().toBuffer();

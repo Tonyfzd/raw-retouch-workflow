@@ -143,12 +143,17 @@ export async function processFrame(f,job,dir){
   if(job.type==='version')value=await version(f,dir,job.engine,job.grade);
   if(job.type==='export'){
     const v=f.versions[job.engine];
-    if(!v)throw Error('请先生成所选版本');
+    if(!v?.file)throw Error('请先生成所选版本');
+    const srcBefore=await lstat(v.file);
+    const sourceSha256=await hash(v.file);
     const file=join(dir,'final.jpg');
     const {width,height,size}=await sharp(v.file).withIccProfile('srgb')
       .jpeg({quality:96,chromaSubsampling:'4:4:4'}).toFile(file);
     if(width!==v.qa.width||height!==v.qa.height)throw Error('导出尺寸异常');
-    value={file,width,height,size,sha256:await hash(file),engine:job.engine};
+    const srcAfter=await lstat(v.file);
+    if(srcAfter.size!==srcBefore.size||srcAfter.mtimeMs!==srcBefore.mtimeMs||await hash(v.file)!==sourceSha256)
+      throw Error('源版本在导出过程中已变化，请重新导出');
+    value={file,width,height,size,sha256:await hash(file),sourceSha256,sourceSize:srcAfter.size,sourceTime:srcAfter.mtimeMs,engine:job.engine};
   }
   await guard(f);
   return value;
