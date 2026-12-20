@@ -95,6 +95,9 @@ button.icon,.link{padding:3px}
 .tr p{margin:4px 0 0}.tr em{justify-self:start}
 .tr:last-child{border:none}
 .compare{height:clamp(280px,49vh,780px);position:relative;overflow:hidden;background:#08090a;border-radius:8px;margin:12px 0}
+.protectRing,#pickArea{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.protectRing{filter:drop-shadow(0 1px 2px #000);stroke-width:1.5}
+#pickArea{pointer-events:auto;cursor:crosshair;border:0;background:transparent;padding:0}
 .proof{position:absolute;object-fit:contain;width:100%;height:100%;top:50%;left:50%;transform:translate(-50%,-50%)}
 .before{position:absolute;inset:0;clip-path:inset(0 calc(100% - var(--split)) 0 0);background:#08090a}
 .line{position:absolute;top:0;bottom:0;left:var(--split);width:2px;background:#fffe}

@@ -2,6 +2,24 @@
 
 [简体中文](raw.md) · **English** · [Project home](../README.en.md)
 
+## High-resolution RAW measurements
+
+Three CC0 files from [raw.pixls.us](https://raw.pixls.us/) (IDs 2788, 3480 and 4495) matched the published input hashes. Each file ran once per version in a fresh Windows process with Node 24.18.0. We measured peak RSS in MiB with `process.resourceUsage().maxRSS` for full-size `develop()`. Every output TIFF matched its v0.9.0 SHA-256.
+
+| Camera | Pixels | v0.9.0 peak | v1.0.0-rc.1 peak |
+| --- | --- | ---: | ---: |
+| Nikon Z 7 · NEF | 8288 × 5520 | 1585 | 1237 |
+| Sony α7R IV · ARW | 9568 × 6376 | 1915 | 1506 |
+| Fujifilm GFX100S · RAF | 11662 × 8746 | 3215 | 2502 |
+
+The decoder transfers owned pixel buffers and releases the WASM heap before TIFF encoding. Studio, denoising and Photoshop need additional memory.
+
+### Adobe DNG Converter device check
+
+With the converter installed on Windows or macOS, run `npm run verify:dng -- "sample.NEF"` on a non-DNG camera RAW with a readable preview. Only a copy reaches the converter. The script verifies frame identity, RAW and XMP integrity, and keeps the conversion and two previews in a unique directory under `work/`. Compare the previews, especially when `toneWarning` is true.
+
+The Z 7 sample passed frame and source integrity checks on Windows and [Apple Silicon macOS](https://github.com/Tonyfzd/raw-retouch-workflow/actions/runs/50614840771). Adobe conversion and development produced 8288 × 5520 pixels on both platforms. Both reported `toneWarning`. The developed image looked darker than the embedded preview on Windows. Compare exposure and white balance before approving recovery.
+
 ## Pick a development path
 
 **Lightroom Classic** supports catalog edits, snapshots, masks, camera profiles and lens corrections. Check the [Adobe camera table](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/camera-raw-plug-supported-cameras.html) for the model and minimum version. Follow the [editing guide](editing.en.md) to preserve existing work.

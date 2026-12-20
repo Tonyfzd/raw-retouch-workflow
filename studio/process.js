@@ -8,6 +8,7 @@ import { isRaw, rawPreview, develop } from '../src/raw.js';
 import { checkTiff } from '../src/prepare.js';
 import { runEngine } from './engines.js';
 import { analyze, quality } from './vision.js';
+import { protectRegion } from './protect.js';
 
 export { engines } from './engines.js';
 
@@ -107,28 +108,42 @@ async function renderColor(input,dir,params){
   return file;
 }
 
-async function version(f,dir,engine,grade){
+async function version(f,dir,engine,grade,protection){
   const original=f.versions.original;
   const warnings=[];
-  let file;
+  let file,denoise;
   if(engine==='original')file=await base(f,dir);
   else {
     if(!original)throw Error('基准显影未完成，请先重试基准任务');
-    if(grade){
+    if(protection){
+      const input=f.versions[protection.base];
+      if(!input)throw Error('保护区底图缺失');
+      file=join(dir,'protected.tif');
+      await protectRegion(original.file,input.file,file,protection);
+      denoise=input.qa.denoise;
+      warnings.push(...input.qa.warnings.filter(w=>w.includes('Subject protection')));
+    }else if(grade){
       const input=f.versions[grade.base];
       if(!input)throw Error('调色底图缺失');
       file=await renderColor(input.file,dir,grade.params);
+      denoise=input.qa.denoise;
       warnings.push(...input.qa.warnings.filter(w=>w.includes('Subject protection')));
     }else {
       const result=await runEngine(engine,original.file,dir);
       file=result.file;
+      denoise=result.denoise;
       warnings.push(...result.warnings);
     }
   }
+  return reviewVersion(f,dir,file,{grade,protection,denoise},warnings);
+}
+
+export async function reviewVersion(f,dir,file,details,warnings=[]){
+  const original=f.versions.original;
   const meta=await sharp(file).metadata();
   if(meta.depth!=='ushort'||meta.channels!==3)throw Error('未能保留 16 位 RGB');
   const qa=await quality(file,f.analysis,original?.qa);
-  if(grade)qa.grade=grade;
+  for(const [key,value] of Object.entries(details))if(value)qa[key]=value;
   qa.warnings.push(...warnings);
   const preview=join(dir,'view.jpg');
   await sharp(file).resize(2000,2000,{fit:'inside',withoutEnlargement:true}).jpeg({quality:96}).toFile(preview);
@@ -140,7 +155,7 @@ export async function processFrame(f,job,dir){
   await mkdir(dir,{recursive:false});
   let value;
   if(job.type==='scan')value=await scan(f,dir);
-  if(job.type==='version')value=await version(f,dir,job.engine,job.grade);
+  if(job.type==='version')value=await version(f,dir,job.engine,job.grade,job.protection);
   if(job.type==='export'){
     const v=f.versions[job.engine];
     if(!v?.file)throw Error('请先生成所选版本');

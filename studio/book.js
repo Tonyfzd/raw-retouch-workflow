@@ -12,7 +12,8 @@ import { projectCacheStats, clearUnusedCache } from './cache.js';
 import { photoshopEnabled, handoffPhotoshop } from './photoshop.js';
 import { eligible, stageDng, verifyDng } from './recovery.js';
 import { group } from './vision.js';
-import { engines, processFrame, hash } from './process.js';
+import { engines, processFrame, reviewVersion, hash, guard } from './process.js';
+import { validateRegion } from './protect.js';
 
 export const supported=name=>isRaw(name)||/\.(jpg|jpeg|png|tiff?|webp)$/i.test(name);
 const pending=j=>['running','queued','blocked'].includes(j.status);
@@ -117,10 +118,10 @@ export class Book {
     }
     this.save();
   }
-  enqueue(p,f,type,engine,grade){
+  enqueue(p,f,type,engine,grade,protection){
     this.assertEditable(p);
     if(p.jobs.some(j=>j.frame===f.id&&j.type===type&&j.engine===engine&&pending(j)))return;
-    const job={id:randomUUID(),type,engine,grade,frame:f.id,status:'queued',attempt:0};
+    const job={id:randomUUID(),type,engine,grade,protection,frame:f.id,status:'queued',attempt:0};
     if(!f.versions.original&&lastBase(p,f)?.status==='failed'){
       if(baseline(job))return; // Only an explicit retry can repeat a failed decode.
       if(downstream(job))job.status='blocked';
@@ -203,6 +204,14 @@ export class Book {
     }else if(a.op==='selection'){
       const changes=this.matchSelection(p,a.rows);
       for(const [f,mark] of changes)f.mark=mark;
+    }else if(a.op==='protect'){
+      const f=get(p.items,a.frame);
+      if(!engines.includes(a.base)||a.base==='original'||!f.versions[a.base]||!f.versions.original)
+        throw Error('请先选择一张降噪版本 / Select a denoised version');
+      validateRegion(a.center,a.radius);
+      const protection={base:a.base,center:[...a.center],radius:a.radius};
+      const engine='protect-'+createHash('sha256').update(JSON.stringify(protection)).digest('hex').slice(0,16);
+      if(!f.versions[engine])this.enqueue(p,f,'version',engine,undefined,protection);
     }else if(a.op==='grade'||a.op==='gradeBatch'){
       const params=settings(a.params);
       if(!Object.values(params).some(Boolean))throw Error('请先调整参数或选择预设');
@@ -212,7 +221,8 @@ export class Book {
       // A batch preserves each frame's chosen denoiser and replaces the color pass.
       const jobs=targets.map(f=>{
         const base=batch?(f.versions[f.choice]?.qa.grade?.base??f.choice):a.base;
-        if(!engines.includes(base)||(base!=='original'&&!f.versions[base]))
+        const qa=typeof base==='string'&&Object.hasOwn(f.versions,base)?f.versions[base].qa:null;
+        if(base!=='original'&&(!qa||(!engines.includes(base)&&!qa.psReturn&&!qa.protection)))
           throw Error('找不到调色底图');
         const grade={base,params};
         const engine='grade-'+createHash('sha256').update(JSON.stringify(grade)).digest('hex').slice(0,16);
@@ -329,11 +339,24 @@ export class Book {
       else if(j.type==='pack')await this.pack(p,j,dir);
       else if(j.type==='photoshop'){
         this.requirePhotoshop();
+        await guard(f);
         const version=f.versions[j.engine],srcFile=version?.file;
         if(!srcFile)throw Error('找不到 16 位源版本');
         const base=version.qa?.grade?.base??j.engine;
+        const before=await hash(srcFile);
         const psOut=await handoffPhotoshop(srcFile,dir,{isDenoised:base!=='original'},this.psRunner);
-        f.photoshop={...psOut,version:j.engine,time:Date.now()};
+        let returned;
+        if(psOut.tiff){
+          const source=version.qa;
+          const details={psReturn:{base:j.engine},denoise:source.denoise};
+          const candidate=await reviewVersion(f,dir,psOut.tiff,details,
+            (source.warnings??[]).filter(w=>w.includes('Subject protection')));
+          await guard(f);
+          if(await hash(srcFile)!==before)throw Error('Photoshop 输入版本已变更 / Source version changed');
+          returned='ps-'+j.id;
+          f.versions[returned]=candidate;
+        }
+        f.photoshop={...psOut,version:j.engine,returned,time:Date.now()};
       }
       else {
         const result=await this.run(f,j,dir);
@@ -403,7 +426,7 @@ export class Book {
       const {source,delivery,thumb,preview,versions,analysis,candidate,recovery,photoshop,...rest}=f;
       const a=analysis&&{...analysis,signature:undefined};
       return {...rest,raw:isRaw(source),analysis:a,candidate:candidate?.info,recovery:recovery?.method,
-        photoshop:photoshop?{version:photoshop.version,time:photoshop.time}:null,
+        photoshop:photoshop?{version:photoshop.version,returned:photoshop.returned,time:photoshop.time}:null,
         versions:Object.fromEntries(Object.entries(versions).map(([id,v])=>[id,v.qa]))};
     });
     const bases=new Map();

@@ -76,6 +76,7 @@ for (let idx = 0; idx < positionals.length; idx++) {
         lumaNoise: res.qa.shadow?.noise ?? null,
         chromaNoise: res.qa.shadow?.chroma ?? null,
         chromaDelta: review.chromaDelta,
+        denoise: res.qa.denoise,
         ...variantReview(res.qa, review),
       });
     } catch (err) {

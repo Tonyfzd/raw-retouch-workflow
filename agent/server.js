@@ -9,7 +9,8 @@ import { recipes } from '../src/zprocess.js';
 import { run } from '../cli.js';
 import { grade, index } from '../src/grade.js';
 
-const app = new McpServer({name:'raw-retouch', version:'0.9.0'});
+const {version} = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+const app = new McpServer({name:'raw-retouch', version});
 const rootPath = process.env.RETOUCH_ROOT || join(import.meta.dirname,'..','work');
 if (!isAbsolute(rootPath)) throw Error('RETOUCH_ROOT must be absolute');
 await mkdir(rootPath, {recursive:true});

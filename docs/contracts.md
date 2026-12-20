@@ -1,6 +1,6 @@
-# ShibaRAW v1.0 Public Contracts (Interface Freeze Candidate)
+# ShibaRAW v1.0 Public Contracts
 
-本文件记录 ShibaRAW 面向 `v1.0.0` 的公开接口与数据契约，作为后续小版本兼容演进的稳定基线。
+本文件记录 ShibaRAW `v1.0.0` 的公开接口与数据契约，作为后续小版本的兼容基线。MCP 握手版本取自项目的 `package.json`。
 
 ## 1. MCP Server (`agent/server.js`)
 

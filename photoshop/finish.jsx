@@ -2,6 +2,10 @@
     var dir = o.path + '/', c = charIDToTypeID;
     var previous = app.documents.length ? app.activeDocument : null;
     var dialogs = app.displayDialogs, doc, auxiliary, proof;
+    function closeQuiet(target) {
+        if (!target) return;
+        try { target.close(SaveOptions.DONOTSAVECHANGES); } catch (e) {}
+    }
     function run(id, descriptor) {
         executeAction(c(id), descriptor, DialogModes.NO);
     }
@@ -37,7 +41,8 @@
         app.displayDialogs = DialogModes.NO;
         var files = [File(dir+'source.tif'), File(dir+'smooth.png'), File(dir+'edges.png')];
         var psd = File(dir+'natural.psd'), jpg = File(dir+'natural.jpg');
-        if (psd.exists || jpg.exists) throw Error('Output exists');
+        var tif = o.returnTiff ? File(dir+'natural.tif') : null;
+        if (psd.exists || jpg.exists || (tif && tif.exists)) throw Error('Output exists');
         for (var i = 0; i < files.length; i++) {
             if (!files[i].exists) throw Error('Missing input');
             for (var j = 0; j < app.documents.length; j++)
@@ -78,19 +83,42 @@
         layered.embedColorProfile = true;
         layered.maximizeCompatibility = true;
         doc.saveAs(psd, layered, true, Extension.LOWERCASE);
-        proof = doc.duplicate('JPEG proof', true);
+        proof = doc.duplicate('Natural proof', true);
+        app.activeDocument = proof;
+        if (proof.layers.length > 1 || !proof.layers[0].isBackgroundLayer) proof.flatten();
+        if (tif) {
+            if (Math.abs(proof.width.as('px') - doc.width.as('px')) > 0.01 ||
+                Math.abs(proof.height.as('px') - doc.height.as('px')) > 0.01 ||
+                proof.bitsPerChannel !== BitsPerChannelType.SIXTEEN || proof.mode !== DocumentMode.RGB ||
+                proof.layers.length !== 1 || !/srgb/i.test(proof.colorProfileName))
+                throw Error('Expected flat sRGB/16');
+            var tiff = new TiffSaveOptions();
+            tiff.alphaChannels = false;
+            tiff.annotations = false;
+            tiff.byteOrder = ByteOrder.IBM;
+            tiff.embedColorProfile = true;
+            tiff.imageCompression = TIFFEncoding.TIFFLZW;
+            tiff.interleaveChannels = true;
+            tiff.layers = false;
+            tiff.saveImagePyramid = false;
+            tiff.spotColors = false;
+            tiff.transparency = false;
+            proof.saveAs(tif, tiff, true, Extension.LOWERCASE);
+        }
         proof.bitsPerChannel = BitsPerChannelType.EIGHT;
         var jpeg = new JPEGSaveOptions();
         jpeg.quality = 12;
         jpeg.embedColorProfile = true;
         jpeg.formatOptions = FormatOptions.STANDARDBASELINE;
         proof.saveAs(jpg, jpeg, true, Extension.LOWERCASE);
-        return 'Exported ' + doc.layers.length + ' layers';
+        return 'Exported ' + doc.layers.length + ' layers' + (tif ? ' + 16-bit TIFF' : '');
     } finally {
-        if (proof) proof.close(SaveOptions.DONOTSAVECHANGES);
-        if (auxiliary) auxiliary.close(SaveOptions.DONOTSAVECHANGES);
-        if (doc) doc.close(SaveOptions.DONOTSAVECHANGES);
-        if (previous) app.activeDocument = previous;
+        closeQuiet(proof);
+        closeQuiet(auxiliary);
+        closeQuiet(doc);
+        if (previous) {
+            try { app.activeDocument = previous; } catch (e) {}
+        }
         app.displayDialogs = dialogs;
     }
 })(__OPTIONS__)
