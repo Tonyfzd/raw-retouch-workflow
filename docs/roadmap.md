@@ -54,4 +54,4 @@
 - 7 个品牌共 9 张样本完成全尺寸 16 位显影（含 1 张转换后的 DNG，累计 224.8 MP，9/9 输入哈希不变）。`npm run bench:full` 区分进程峰值和逐帧结束时的内存占用。旧报告的末次采样值不能代表峰值。
 - `npm run verify:engines` 检查 16 位输出规格，画质提示仍需人工复核。另已验证 14 个 MCP 工具可注册，详见 [v1.0 公开接口契约草案](contracts.md)。
 - Windows 合成样片已通过 Photoshop 分层交接（16 位、3 图层 PSD 和带 ICC 的 JPEG）。Z Process 的 guided 与 SCUNet 均返回同尺寸 16 位 sRGB TIFF，实际处理范围为整图，主体保护效果仍需人工复核。
-- v1.0 正式发布前，继续核验 macOS Adobe DNG Converter 和 45–100 MP 高像素 RAW。
+- v1.0.0-rc.1 已完成[三张高像素 RAW 对照](raw.md#高像素-raw-实测)、手动局部保护和 Photoshop 16 位回流。正式发布前仍需在安装 Adobe DNG Converter 的 Mac 上验证转换，并复核真实题材的降噪细节。

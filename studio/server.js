@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { readdir, realpath, readFile, statfs } from 'node:fs/promises';
-import { basename, extname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -222,7 +222,9 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         execFile('explorer.exe',[dir],{windowsHide:true},()=>{});
       }else if(a.op==='revealPs'&&process.platform==='win32'){
         const frame=p?.items.find(x=>x.id===Number(a.frame));
-        const dir=frame?.photoshop?.dir;
+        const selected=frame?.versions?.[a.version];
+        const base=selected?.qa?.grade ? frame.versions[selected.qa.grade.base] : selected;
+        const dir=base?.qa?.psReturn ? dirname(base.file) : frame?.photoshop?.dir;
         if(!dir)throw Error('请先生成 Photoshop 分层文件');
         execFile('explorer.exe',[dir],{windowsHide:true},()=>{});
       }else {

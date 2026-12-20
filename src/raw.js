@@ -25,15 +25,18 @@ function decode(file,preview) {
       reject(Object.assign(Error('RAW 解码超时'),{code:'RAW_TIMEOUT'}));
       worker.terminate();
     },120000);
+    let response;
     worker.once('message',msg => {
       clearTimeout(timer);
-      if (msg.error) reject(Object.assign(Error(msg.error),{code:msg.code}));
-      else accept(msg);
-      worker.terminate();
+      // Release the decoder's WASM heap before libvips starts encoding the TIFF.
+      response=msg;
+      worker.terminate().catch(reject);
     });
     worker.once('error',err => { clearTimeout(timer); reject(err); });
     worker.once('exit',code => {
       clearTimeout(timer);
+      if(response?.error)return reject(Object.assign(Error(response.error),{code:response.code}));
+      if(response)return accept(response);
       reject(Object.assign(Error('解码器已退出 '+code),{code:'RAW_WORKER'}));
     });
   });

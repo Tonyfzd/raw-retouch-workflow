@@ -9,8 +9,11 @@ const drafts=new Map()
 let editor,clipboard,frameRequest,point
 function grades(f){return Object.keys(f.versions).filter(k=>f.versions[k].grade)}
 function titleOf(f,engine,names){
- if(!f?.versions[engine]?.grade)return names[engine]||''
- return t('gradePrefix',{n:grades(f).indexOf(engine)+1,base:names[f.versions[engine].grade.base]})
+ const qa=f?.versions[engine]
+ if(qa?.grade)return t('gradePrefix',{n:grades(f).indexOf(engine)+1,base:titleOf(f,qa.grade.base,names)})
+ if(qa?.psReturn)return 'Photoshop · '+(Object.keys(f.versions).filter(k=>f.versions[k].psReturn).indexOf(engine)+1)
+ if(qa?.protection)return t('protectedName',{n:Object.keys(f.versions).filter(k=>f.versions[k].protection).indexOf(engine)+1,base:names[qa.protection.base]})
+ return names[engine]||''
 }
 function load(key,f,force){
  let d=drafts.get(key)
@@ -76,6 +79,7 @@ function gradePage(opts){
  <div class="toolbar color-tools">${button('compare',icon('eye')+' '+t('beforeAfter'),d.compare?'active':'')}${button('clip',t('clipWarning'),d.clipping?'active':'')}
  <div class="spacer"></div>${button('copy',t('copyParams'))}${button('paste',t('pasteParams'))}</div>
  <div class="preset-track">${Object.entries(presets).map(([k])=>button('preset',`<canvas width="144" height="91"></canvas><span>${t('preset_'+k)}</span>`,'look',k)).join('')}</div>
+ ${!engines[base]?`<p class="color-note">${t('projectOnly')}</p>`:''}
  <p class="color-note">${f.versions[base]?t('gradePreviewFromBase'):t('gradePreviewFallback')}
  ${d.clipping?t('clipNote'):''}${t('nonDestructiveNote')}</p>
  <div class="color-history color-files">${button('ref',t('matchRef'))}${button('download',t('exportRecipe'))}${button('xmp',t('exportXmp'))}${button('upload',t('importRecipeXmp'))}<input type="file" id="recipeInput" accept=".json,.xmp,application/json,application/xml,text/xml" hidden><input type="file" id="refInput" accept="image/*" hidden><span>${d.refNote?esc(d.refNote):t('recipeMeta')}</span></div>
@@ -84,7 +88,7 @@ function gradePage(opts){
  <div class="color-history"><small>${t('savedVersions')}</small>
  ${grades(f).length?grades(f).map(k=>button('restore',titleOf(f,k,engines)+(f.choice===k?' ✓':''),'',k)).join(''):`<span>${t('noSavedVersions')}</span>`}</div>
  </div><section class="color-panel">
- <div class="row"><small>${t('baseLayer')}</small><select id="base" aria-label="${t('baseLayer')}">${options.map(k=>`<option value="${k}" ${base===k?'selected':''}>${engines[k]}</option>`).join('')}</select>
+ <div class="row"><small>${t('baseLayer')}</small><select id="base" aria-label="${t('baseLayer')}">${options.map(k=>`<option value="${k}" ${base===k?'selected':''}>${esc(titleOf(f,k,engines))}</option>`).join('')}</select>
  <div class="spacer"></div>${button('auto',t('autoLight'),'link')}</div>
  <canvas id="hist" width="512" height="112" aria-label="RGB Histogram"></canvas><div id="readout"></div>
  <div class="seg">${groups.map((_,i)=>button('section',t('grp_'+i),i===d.section?'active':'',i)).join('')}</div>
@@ -255,7 +259,7 @@ async function toneCommand(op,value){
  if(op==='ref'){if(!input)return toast(t('waitBaseLoad'));return $('#refInput').click()}
  if(op==='upload')return $('#recipeInput').click()
  if(op==='download'){
-   const json=JSON.stringify(exportRecipe({denoiser:d.base,params}),null,2)
+   const json=JSON.stringify(exportRecipe({denoiser:editor.engines[d.base]?d.base:'original',params}),null,2)
    const a=document.createElement('a')
    a.href=URL.createObjectURL(new Blob([json],{type:'application/json'}))
    a.download='ShibaRAW-recipe.json'
@@ -279,7 +283,7 @@ async function toneCommand(op,value){
    if(!name||!name.trim())return
    if(editor.state.profiles?.some(p=>p.name.toLowerCase()===name.trim().toLowerCase())&&
       !await ask(t('replaceProfile',{name:name.trim()})))return
-   await action('saveProfile',{profile:{name:name.trim(),denoiser:d.base,params}})
+   await action('saveProfile',{profile:{name:name.trim(),denoiser:editor.engines[d.base]?d.base:'original',params}})
    return toast(t('profileSaved',{name:name.trim()}))
  }
  if(op==='applyProfile'){

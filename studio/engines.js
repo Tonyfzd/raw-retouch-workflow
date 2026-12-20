@@ -21,7 +21,8 @@ function external(id){
     available:({active})=>Array.isArray(active)&&(id!=='scunet'||active.some(x=>x.includes('denoise_models'))),
     async run({input,dir}){
       const report=await zProcess(input,dir,id);
-      return {file:join(dir,report.tiff),warnings:report.warnings};
+      return {file:join(dir,report.tiff),warnings:report.warnings,
+        denoise:{method:report.method,region:report.region,subjectConfirmed:report.region==='protect_subject'}};
     }
   };
 }

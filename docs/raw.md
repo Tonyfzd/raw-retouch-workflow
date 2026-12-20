@@ -2,6 +2,22 @@
 
 **简体中文** · [English](raw.en.md)
 
+## 高像素 RAW 实测
+
+从 [raw.pixls.us](https://raw.pixls.us/) 取三张 CC0 样片（编号 2788、3480、4495），分别核对源文件 SHA-256。在 Windows、Node 24.18.0 上，每个样本和版本各用一个新进程运行一次全尺寸 `develop()`，记录 `process.resourceUsage().maxRSS`。下表单位为 MiB。三个输出 TIFF 的 SHA-256 均与各自的 v0.9.0 结果相同。
+
+| 样本 | 交付像素 | v0.9.0 峰值 | v1.0.0-rc.1 峰值 |
+| --- | --- | ---: | ---: |
+| Nikon Z 7 · NEF | 8288 × 5520 | 1585 | 1237 |
+| Sony α7R IV · ARW | 9568 × 6376 | 1915 | 1506 |
+| Fujifilm GFX100S · RAF | 11662 × 8746 | 3215 | 2502 |
+
+解码线程直接移交完整的像素缓冲区，释放 WASM 内存后才开始编码 TIFF。此处只测显影，工作台、降噪和 Photoshop 还会占用额外内存。
+
+### Adobe DNG Converter 实机检查
+
+在已安装转换器的 Windows 或 macOS 上运行 `npm run verify:dng -- "sample.NEF"`，传入一张能读取预览的非 DNG 相机 RAW。转换器只接收副本。脚本在 `work/` 的独立目录保留两张预览和转换产物，核对同帧信息、源文件与 XMP。请对照两张预览，尤其留意 `toneWarning`。Windows 上的 Z 7 样片已通过同帧校验，但触发色调提示。macOS 实机转换待验证。
+
 ## 两条独立路径
 
 - **Lightroom Classic** 适合需要相机配置文件、镜头校正、蒙版、AI 降噪或沿用旧显影的照片。先按机型和版本核对 [Adobe 支持表](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/camera-raw-plug-supported-cameras.html)，然后按[显影手册](editing.md)从虚拟副本开始。

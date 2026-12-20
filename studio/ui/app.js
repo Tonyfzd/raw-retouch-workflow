@@ -32,6 +32,7 @@ const btn=(op,title,cls='',attr='')=>`<button class="${cls}" data-do="${op}" ${a
 let state={},id=localStorage.project||'',tab='select',focus=1,filter='all',page=0,sort='name',search='',currentGroup=0
 let health={},zoom=0,region='detail',blind=false,variant='',split=50,jobFilter='all',uploading=false,showFocus=false
 let manualPoint=null,customQa=null,qaTicket=0,cullUndo=[]
+let protection=null,protectRadius=0.2
 function pushCullUndo(frames){
  const snap=frames.filter(f=>f?.analysis).map(f=>({frame:f.id,mark:f.mark,stars:f.stars}))
  if(!snap.length)return
@@ -98,6 +99,7 @@ async function action(op,args={}){
  await refresh(true)
 }
 function reset(project){
+ protection=null
  deliveryPrefs=deliveryDefaults()
  cullUndo=[]
  id=project;focus=1;tab='select';page=0;search='';filter='all';currentGroup=0;variant='';zoom=0;state={};main.scrollTop=0
@@ -205,6 +207,12 @@ function reviewPanel(qa,base){
  ${flags.map(k=>`<p class="warn">${t('qa_'+k)}</p>`).join('')}
  ${unavailable.length?'<p>'+t('qa_missing')+'</p>':!flags.length?'<p>'+t('qa_noFlag')+'</p>':''}`
 }
+function protectionOverlay({width,height},{center,radius}){
+ const r=Math.min(width,height)*radius
+ return `<svg class="protectRing" viewBox="0 0 ${width} ${height}" aria-hidden="true">
+ <g transform="translate(${width*center[0]} ${height*center[1]})" fill="none" stroke="white">
+ <circle r="${r}" vector-effect="non-scaling-stroke"/><circle r="${r*.75}" vector-effect="non-scaling-stroke" stroke-dasharray="5 4"/></g></svg>`
+}
 function lab(){
  const f=get(), E=engines()
  if(!f?.analysis)return `<div class="blank">${t('labPickFirst')}${btn('select',t('backToSelect'))}</div>`
@@ -215,6 +223,9 @@ function lab(){
  if(!qa[variant])variant=vs.at(-1)
  const label=e=>blind&&e!=='original'?t('blindCandidate',{code:String.fromCharCode(64+vs.indexOf(e))}):titleOf(f,e,E)
  const a=qa[variant],pt=manualPoint?.key===key?manualPoint.point:f.analysis[region]
+ const protectable=!!base&&variant!=='original'&&engineKeys.includes(variant)
+ const draft=protectable&&protection?.key===key&&protection.base===variant?protection:null
+ const ring=draft?.center&&!zoom?protectionOverlay(base,draft):''
  const renderImg=v=>`<img class="proof" style="${zoom?`width:${Math.min(base.width,850)*zoom}px;height:${Math.min(base.height,650)*zoom}px`:''}" src="${photo(f,zoom?'crop':'view',v,pt)}">`
  const dataRow=(name,sub)=>`<div class="metric">${name}<b>${sub}</b></div>`
  return `<div class="workspace"><div class="library">
@@ -224,7 +235,8 @@ function lab(){
  ${base?`<div class="compare" id="proof" style="--split:${split}%">
  ${renderImg(variant)}<div class="before">${renderImg('original')}</div><div class="line"></div>
  <span class="tag left">${t('baselineTag')}</span><span class="tag right">${esc(label(variant))}</span>
- <input id="split" type="range" min="0" max="100" value="${split}" aria-label="${t('beforeAfter')}"></div>
+ ${ring}
+ ${draft?.picking&&!zoom?`<button id="pickArea" aria-label="${t('pickingCenter')}"></button>`:`<input id="split" type="range" min="0" max="100" value="${split}" aria-label="${t('beforeAfter')}">`}</div>
  <div class="toolbar">${[0,1,2,4].map(n=>btn('zoom',n?n*100+'%':t('fullFrame'),zoom===n?'active':'',`data-value="${n}"`)).join('')}
  <div class="spacer"></div>${['shadow','detail'].map(r=>btn('region',r==='shadow'?t('shadowReg'):t('detailReg'),region===r&&zoom&&manualPoint?.key!==key?'active':'',`data-value="${r}"`)).join('')}</div>
  <p>${t('labHint')}</p>
@@ -237,6 +249,11 @@ function lab(){
  return `<label class="${ok?'':'off'}"><input type="checkbox" data-engine="${e}" ${chosen.has(e)&&ok?'checked':''} ${ok?'':'disabled'}>${E[e]}<div class="spacer"></div>${!ok?t('disconnected'):qa[e]?'✓':''}</label>`}).join('')}
  ${btn('trial',icon('play')+' '+t('genSingle'),'primary wide')}${btn('batch',t('genBatch',{n:state.inventory.length}),'wide')}
  <p>${t('engineBatchNote')}</p>
+ ${a?.denoise?`<p class="${a.denoise.subjectConfirmed?'':'warn'}">${t(a.denoise.subjectConfirmed?'protectConfirmed':a.denoise.region==='image'?'protectImage':'protectWhole')}</p>`:''}
+ ${protectable?`<hr><b>${t('protectTitle')}</b><p>${t('protectHint')}</p>
+ <div class="row">${btn('pickArea',t(draft?.picking?'cancelCenter':'pickCenter'),draft?.picking?'active':'')}
+ <select id="protectRadius" aria-label="${t('protectRadius')}" title="${t('protectRadius')}">${[5,10,15,20,25,30,40,50].map(n=>`<option value="${n}" ${n/100===protectRadius?'selected':''}>${n}%</option>`).join('')}</select></div>
+ ${btn('protect',t('protectSave'),'wide',draft?.center&&!draft.picking?'':'disabled')}`:''}
  ${(()=>{
   if(!a)return ''
   const custom=manualPoint?.key===key&&customQa?.key===key+'/'+variant?customQa.data:null
@@ -249,7 +266,7 @@ function lab(){
   ${dataRow(t('brightPeaks'),`${bStat?.bright??'—'} / ${cStat?.bright??'—'}`)}
   ${dataRow(t('edgeRatio'),ret==null?'—':ret+'%')}
   ${reviewPanel(custom||a,base)}
-  ${warns.filter(w=>!['亮度变化','边缘减弱','反差增强','暗部彩噪','彩噪升高'].some(prefix=>w.startsWith(prefix))).map(w=>`<p class="warn">${esc(w)}</p>`).join('')}<p>${t('qaFootnote')}</p>`
+  ${warns.filter(w=>!(a.denoise&&w.includes('Subject protection'))&&!['亮度变化','边缘减弱','反差增强','暗部彩噪','彩噪升高'].some(prefix=>w.startsWith(prefix))).map(w=>`<p class="warn">${esc(w)}</p>`).join('')}<p>${t('qaFootnote')}</p>`
  })()}
  </section></div></div>`
 }
@@ -474,7 +491,17 @@ async function dispatch(op,value){
   const route=op==='save'?'selection':'inventory'
   await api(path(route));const a=document.createElement('a');a.href=path(route);return a.click()
  }
- if(op==='variant'){variant=value;if(manualPoint?.key===id+'/'+f?.id)void refreshQa(f,variant,manualPoint.point)}
+ if(op==='pickArea'){
+  zoom=0
+  protection=protection?.picking&&protection.key===id+'/'+f.id&&protection.base===variant?null:{key:id+'/'+f.id,base:variant,radius:protectRadius,picking:true}
+ }
+ if(op==='protect'){
+  if(!protection?.center||protection.key!==id+'/'+f.id||protection.base!==variant||protection.picking)return
+  const {base,center,radius}=protection
+  await action('protect',{frame:f.id,base,center,radius})
+  protection=null;render();return toast(t('protectQueued'))
+ }
+ if(op==='variant'){protection=null;variant=value;if(manualPoint?.key===id+'/'+f?.id)void refreshQa(f,variant,manualPoint.point)}
  if(op==='autoQa'){manualPoint=null;customQa=null}
  if(op==='zoom')zoom=Number(value)
  if(op==='blind')blind=!blind
@@ -518,18 +545,21 @@ async function dispatch(op,value){
   await action('photoshop',{frame:focus,version:variant})
   return toast(t('photoshopQueued'))
  }
- if(op==='revealPs')return action('revealPs',{frame:focus})
+ if(op==='revealPs')return action('revealPs',{frame:focus,version:variant})
  if(op==='export'||op==='pack'||op==='reveal')return action(op)
  render()
 }
 const safe=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>toast(e.message))
 document.addEventListener('click',safe(e=>{
- if(e.target.id==='split'&&e.shiftKey&&!zoom){
+ if((e.target.id==='pickArea'||e.target.id==='split'&&e.shiftKey)&&!zoom){
   const f=get(),{width,height}=f.versions.original
   const box=e.target.getBoundingClientRect(),scale=Math.min(box.width/width,box.height/height)
   const x=.5+(e.clientX-box.left-box.width/2)/(width*scale)
   const y=.5+(e.clientY-box.top-box.height/2)/(height*scale)
-  if(x>=0&&x<=1&&y>=0&&y<=1){manualPoint={key:id+'/'+f.id,point:[x,y]};zoom=1;render();void refreshQa(f,variant,manualPoint.point)}
+  if(x>=0&&x<=1&&y>=0&&y<=1){
+   if(e.target.id==='pickArea'){protection={...protection,center:[x,y],picking:false};render();return}
+   manualPoint={key:id+'/'+f.id,point:[x,y]};zoom=1;render();void refreshQa(f,variant,manualPoint.point)
+  }
   return
  }
  const el=e.target.closest('[data-do]')
@@ -552,6 +582,11 @@ document.addEventListener('keydown',e=>{
 })
 main.addEventListener('change',e=>{
  const el=e.target
+ if(el.id==='protectRadius'){
+  protectRadius=Number(el.value)/100
+  if(protection)protection.radius=protectRadius
+  zoom=0;render();return
+ }
  if(!el.matches('[data-size],#borderOpt,#infoOpt,#brandIconOpt,#cameraLabelOpt,#wmEnabledOpt,#wmIdOpt,#wmPosOpt,#wmScaleOpt,#wmOpacityOpt'))return
  const border=$('#borderOpt')?.checked??deliveryPrefs.border
  const info=border&&($('#infoOpt')?.checked??deliveryPrefs.info)

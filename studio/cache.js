@@ -40,6 +40,13 @@ function protectedVersions(p, f) {
     if (j.frame !== f.id || !['running', 'queued', 'blocked'].includes(j.status)) continue;
     if (j.engine) keep.add(j.engine);
     if (j.grade?.base) keep.add(j.grade.base);
+    if (j.protection?.base) keep.add(j.protection.base);
+  }
+  // A graded version may depend on a local protection pass. Keep the full chain.
+  for (const key of keep) {
+    const qa = f.versions?.[key]?.qa;
+    if (qa?.protection?.base) keep.add(qa.protection.base);
+    if (qa?.grade?.base) keep.add(qa.grade.base);
   }
   return keep;
 }
@@ -58,7 +65,7 @@ function reclaimableFolders(projDir, p) {
     for (const [key, version] of Object.entries(f.versions || {})) {
       if (!version?.file) continue;
       const folder = dirname(resolve(version.file));
-      if (keep.has(key) || dirname(folder) !== projDir || !jobId.test(basename(folder)) || folders.has(folder)) {
+      if (version.qa?.psReturn || keep.has(key) || dirname(folder) !== projDir || !jobId.test(basename(folder)) || folders.has(folder)) {
         reserve(version.file);
       } else {
         folders.add(folder);

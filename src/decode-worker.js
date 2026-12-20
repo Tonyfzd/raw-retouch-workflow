@@ -5,13 +5,20 @@ import { readFile, stat } from 'node:fs/promises';
 import init from 'libraw-wasm/dist/libraw.js';
 
 let phase='RAW_IO';
+// LibRaw normally returns an owned typed array. Transfer it without duplicating
+// a full 16-bit image. Copy only views into a larger or shared allocation.
+function owned(data) {
+  if (data.buffer instanceof ArrayBuffer && data.byteOffset === 0 &&
+      data.byteLength === data.buffer.byteLength) return data;
+  return data instanceof Uint16Array ? new Uint16Array(data) : new Uint8Array(data);
+}
 async function decode({file,preview}) {
   if ((await stat(file)).size > 512*1024*1024) throw Object.assign(Error('RAW 超过 512 MiB，请改用 Lightroom'),{code:'RAW_LIMIT'});
   const wasmBinary = await readFile(new URL(import.meta.resolve('libraw-wasm/dist/libraw.wasm')));
   const lib = await init({wasmBinary});
   const raw = new lib.LibRaw();
   try {
-    const bytes=new Uint8Array(await readFile(file));
+    const bytes=await readFile(file);
     phase='RAW_OPEN';
     raw.open(bytes,{
       useCameraWb:true, outputColor:1, halfSize:preview, outputBps:preview?8:16,
@@ -34,7 +41,7 @@ async function decode({file,preview}) {
       let thumb;
       try { thumb = raw.thumbnailData(); } catch { /* Try sensor data instead. */ }
       if (thumb?.format==='jpeg' && thumb.data?.length && Math.max(thumb.width,thumb.height)>=640)
-        return {camera,exif,sensor,kind:'embedded',data:thumb.data.slice(),flip:m.flip};
+        return {camera,exif,sensor,kind:'embedded',data:owned(thumb.data),flip:m.flip};
     }
     phase='RAW_DECODE';
     const pixels = raw.imageData();
@@ -42,7 +49,7 @@ async function decode({file,preview}) {
         pixels.data.length !== pixels.width*pixels.height*3 ||
         !(pixels.data instanceof (preview ? Uint8Array : Uint16Array)))
       throw Error('解码未返回预期 RGB 数据');
-    return {camera,exif,sensor,kind:'sensor',width:pixels.width,height:pixels.height,data:pixels.data.slice()};
+    return {camera,exif,sensor,kind:'sensor',width:pixels.width,height:pixels.height,data:owned(pixels.data)};
   } finally { raw.delete(); }
 }
 

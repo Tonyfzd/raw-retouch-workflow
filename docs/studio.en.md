@@ -2,6 +2,13 @@
 
 [简体中文](studio.md) · **English** · [Home](../README.en.md)
 
+## Local protection and Photoshop returns
+
+1. Open a rendered denoise candidate in the lab. Zoom in when Z Process reports full-image processing. Check subject detail visually even when the engine confirms protection.
+2. Choose **Pick center**, click a detail in the full image and set a radius from 5% to 50% of the short edge. Generate the protected version. The inner 75% of the radius retains the baseline pixels. The outer quarter blends into the denoised image, which stays unchanged outside the circle. This manual selection also restores baseline noise. Compare at 100%.
+3. On Windows, enable Photoshop as described below. Each successful handoff keeps a layered PSD and a JPEG, then adds a candidate from a matching full-size, 16-bit RGB TIFF with an embedded sRGB profile. Select an earlier return to open its PSD folder. For the standalone PowerShell script, add `-ReturnTiff` to request the TIFF.
+4. Continue grading either candidate and select it for delivery when ready. Recipes and profiles carry the grade. Manual regions and Photoshop pixels stay in the project. Cache cleanup keeps the selected version's dependencies and successful Photoshop return folders.
+
 ## Start a local project
 
 Run these commands from the checkout with Node.js 22.12 or later. Use `npm.cmd` if Windows PowerShell blocks npm scripts.
