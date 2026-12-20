@@ -16,7 +16,9 @@
 
 ### Adobe DNG Converter 实机检查
 
-在已安装转换器的 Windows 或 macOS 上运行 `npm run verify:dng -- "sample.NEF"`，传入一张能读取预览的非 DNG 相机 RAW。转换器只接收副本。脚本在 `work/` 的独立目录保留两张预览和转换产物，核对同帧信息、源文件与 XMP。请对照两张预览，尤其留意 `toneWarning`。Windows 上的 Z 7 样片已通过同帧校验，但触发色调提示。macOS 实机转换待验证。
+在已安装转换器的 Windows 或 macOS 上运行 `npm run verify:dng -- "sample.NEF"`，传入一张能读取预览的非 DNG 相机 RAW。转换器只接收副本。脚本在 `work/` 的独立目录保留两张预览和转换产物，核对同帧信息、源文件与 XMP。请对照两张预览，尤其留意 `toneWarning`。
+
+Windows 和 [macOS Apple Silicon](https://github.com/Tonyfzd/raw-retouch-workflow/actions/runs/50614840771) 均使用 Adobe 转换器完成 Z 7 样片的同帧核验和 8288 × 5520 显影，原件哈希未变。两端均触发 `toneWarning`。Windows 样片的 DNG 显影比机内预览偏暗。请比较曝光和白平衡后再确认恢复。
 
 ## 两条独立路径
 

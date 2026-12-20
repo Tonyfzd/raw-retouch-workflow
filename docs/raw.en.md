@@ -16,7 +16,9 @@ The decoder transfers owned pixel buffers and releases the WASM heap before TIFF
 
 ### Adobe DNG Converter device check
 
-With the converter installed on Windows or macOS, run `npm run verify:dng -- "sample.NEF"` on a non-DNG camera RAW with a readable preview. Only a copy reaches the converter. The script verifies frame identity, RAW and XMP integrity, and keeps the conversion and two previews in a unique directory under `work/`. Compare the previews, especially when `toneWarning` is true. The Z 7 sample passed the Windows identity check with a tone warning. A macOS conversion still needs verification.
+With the converter installed on Windows or macOS, run `npm run verify:dng -- "sample.NEF"` on a non-DNG camera RAW with a readable preview. Only a copy reaches the converter. The script verifies frame identity, RAW and XMP integrity, and keeps the conversion and two previews in a unique directory under `work/`. Compare the previews, especially when `toneWarning` is true.
+
+The Z 7 sample passed frame and source integrity checks on Windows and [Apple Silicon macOS](https://github.com/Tonyfzd/raw-retouch-workflow/actions/runs/50614840771). Adobe conversion and development produced 8288 × 5520 pixels on both platforms. Both reported `toneWarning`. The developed image looked darker than the embedded preview on Windows. Compare exposure and white balance before approving recovery.
 
 ## Pick a development path
 

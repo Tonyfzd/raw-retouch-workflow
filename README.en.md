@@ -10,7 +10,7 @@ Cull a shoot, develop a selected RAW file, and compare the finished photo with t
 
 ## ShibaRAW desktop workspace
 
-**v1.0.0-rc.1 release candidate** · In the [denoise lab](docs/studio.en.md#local-protection-and-photoshop-returns), choose a detail to preserve and create a feathered version. On Windows, bring a 16-bit Photoshop TIFF back into Studio for grading. Both actions keep the current delivery choice. [RAW measurements](docs/raw.en.md#high-resolution-raw-measurements) cover 46, 61 and 102 MP files.
+**v1.0.0** · In the [denoise lab](docs/studio.en.md#local-protection-and-photoshop-returns), choose a detail to preserve and create a feathered version. On Windows, bring a 16-bit Photoshop TIFF back into Studio for grading. Both actions keep the current delivery choice. [RAW measurements](docs/raw.en.md#high-resolution-raw-measurements) cover 46, 61 and 102 MP files.
 
 Install Node.js 22.12 or later and run the following from the repository root.
 

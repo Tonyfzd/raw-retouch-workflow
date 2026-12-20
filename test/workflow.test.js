@@ -65,6 +65,8 @@ test('MCP stdio: handshake, local tools, no traversal, no external executable', 
     env:{RETOUCH_ROOT:root,RETOUCH_PHOTOSHOP:'0',RETOUCH_MODEL:''}
   }));
   try {
+    const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+    assert.equal(client.getServerVersion()?.version, pkg.version);
     const names = (await client.listTools()).tools.map(o=>o.name);
     assert.equal(names.length,7);
     assert.ok(names.includes('develop_raw'));

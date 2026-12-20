@@ -79,6 +79,19 @@ test('Protection preserves original and denoised 16-bit samples on either side o
   assert.equal(await hash(file),before);
 });
 
+test('A protection circle clipped by a corner keeps the correct pixel coordinates and ICC', async t => {
+  const {f,act} = await fixture(t);
+  const key = await act('protect',{base:'median',center:[1,0],radius:.5});
+  const original = f.versions.original.file, clean = f.versions.median.file;
+  const result = f.versions[key].file;
+  assert.deepEqual((await sharp(result).metadata()).icc,(await sharp(original).metadata()).icc);
+  const patch = (file,left) => sharp(file,{ignoreIcc:true})
+    .extract({left,top:0,width:32,height:32}).toColourspace('rgb16').raw({depth:'ushort'}).toBuffer();
+  assert.notDeepEqual(await patch(original,168),await patch(clean,168));
+  assert.deepEqual(await patch(result,168),await patch(original,168));
+  assert.deepEqual(await patch(result,0),await patch(clean,0));
+});
+
 test('Repeated Photoshop returns keep both PSD folders and require explicit delivery selection', async t => {
   const {book,p,f,act,file,before} = await fixture(t);
   const outputs=[];
