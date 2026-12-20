@@ -14,6 +14,7 @@ import { WATERMARK_POSITIONS } from './delivery.js';
 import { BRAND_IDS, cleanLabel } from './ui/brands.js';
 import { canConvert } from './recovery.js';
 import { capabilities } from './engines.js';
+import { installed } from '../subject/model.js';
 import { Book, supported } from './book.js';
 import { ProfileStore } from './profile.js';
 import { samples } from './demo.js';
@@ -71,7 +72,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         if(path==='/profiles')return send(res,{profiles:profiles.list()});
         if(path==='/state'){
           if(q('rev')===String(book.data.rev)&&p?.id===q('id'))return send(res,{unchanged:true});
-          return send(res,{...book.view(p),converter:canConvert(),photoshop:book.photoshopAllowed,profiles:profiles.list(),watermarks:book.watermarks.list(),engines:capabilities(null),source:source&&basename(source),waifu:!!process.env.RETOUCH_MODEL});
+          return send(res,{...book.view(p),subject:installed(),converter:canConvert(),photoshop:book.photoshopAllowed,profiles:profiles.list(),watermarks:book.watermarks.list(),engines:capabilities(null),source:source&&basename(source),waifu:!!process.env.RETOUCH_MODEL});
         }
         if(path==='/cache'){
           if(!p)throw Error('请先选择项目');
@@ -124,6 +125,11 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
           if(mode==='candidate'&&f.candidate&&q('v')===f.candidate.info.id){
             res.setHeader('Content-Type','image/jpeg');
             return await pipeline(createReadStream(f.candidate.version.preview),res);
+          }
+          if(mode==='mask'&&v?.qa.subject){
+            res.setHeader('Content-Type','image/png');
+            res.setHeader('Cache-Control','no-store');
+            return await pipeline(createReadStream(join(dirname(v.file),'subject.png')),res);
           }
           if(mode==='master'&&v?.qa.grade){
             res.setHeader('Content-Type','image/tiff');

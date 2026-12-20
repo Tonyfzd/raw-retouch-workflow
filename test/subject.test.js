@@ -1,0 +1,106 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import sharp from 'sharp';
+import { installed, probabilityMask, size, verify } from '../subject/model.js';
+import { edgeLift } from '../studio/edge-lift.js';
+import { hash } from '../studio/process.js';
+import { serve } from '../studio/server.js';
+
+test('Subject detection rejects corrupt weights, blank, non-finite and full-frame maps',()=>{
+  assert.throws(()=>verify(Buffer.alloc(size)),/checksum/);
+  const scores=new Float32Array(320*320);
+  for(const v of [.01,1,NaN,Infinity]){
+    scores.fill(v);
+    scores[0]=0;
+    assert.throws(()=>probabilityMask(scores),/Uncertain/);
+  }
+  scores.fill(.01);
+  scores.fill(.97,0,320*80);
+  const {bytes,coverage}=probabilityMask(scores);
+  assert.equal(coverage,25);
+  assert.equal(bytes[100],255);
+  assert.equal(bytes.at(-1),0);
+});
+
+test('Edge lift ignores isolated noise, respects channel limits and responds to a reliable gradient',()=>{
+  const a=new Uint16Array(27).fill(3000);
+  a.fill(51000,12,15);
+  assert.equal(edgeLift(a,12,9,2),0);
+  a.fill(3100,12,15);
+  a.fill(3400,15,18);
+  assert.equal(edgeLift(a,12,9,2),0);
+  a.fill(50000,15,18);
+  a.fill(30000,12,15);
+  const light=edgeLift(a,12,9,1),moderate=edgeLift(a,12,9,2);
+  assert.ok(light>0 && moderate>light && moderate<=1280);
+  a[12]=65535;
+  assert.equal(edgeLift(a,12,9,2),0);
+});
+
+async function fixture(t) {
+  const root=await realpath(await mkdtemp(join(tmpdir(),'subject-')));
+  t.after(()=>rm(root,{recursive:true,force:true,maxRetries:4}));
+  const {server,url,book}=await serve(root,{port:0});
+  t.after(()=>server.close());
+  const file=join(root,'test.tif');
+  const drawing=Buffer.from('<svg width="640" height="420" xmlns="http://www.w3.org/2000/svg"><rect width="640" height="420" fill="#cadfec"/><ellipse cx="300" cy="230" rx="138" ry="95" fill="#b05535"/><ellipse cx="290" cy="110" rx="75" ry="52" fill="#b05535"/><circle cx="310" cy="108" r="18"/><path d="M355 90L420 115L355 130Z" fill="#d99431"/></svg>');
+  await sharp(drawing).toColourspace('rgb16').withIccProfile('srgb').tiff({compression:'lzw'}).toFile(file);
+  const before=await hash(file);
+  const p=book.create('Test');
+  book.add(p,[{file,name:'test.tif'}]);
+  await book.drain();
+  const act=async(op,args)=>{
+    book.action(p,{op,frame:1,...args});
+    await book.drain();
+    const j=p.jobs.at(-1);
+    assert.equal(j.status,'done',j.error);
+    return j.engine;
+  };
+  await act('trial',{engines:['local']});
+  await act('mark',{choice:'local',mark:'edit'});
+  return {p,f:p.items[0],act,book,url,before,file};
+}
+
+test('Manual adaptive sharpening remains available offline, validates options and keeps the original choice',async t=>{
+  const {p,f,act,book,file,before}=await fixture(t);
+  const args={base:'local',center:[.5,.5],radius:.2};
+  for(const bad of [{strength:-1},{strength:3},{strength:'1'},{mode:'other'},{mode:'subject',center:null}])
+    assert.throws(()=>book.action(p,{op:'protect',frame:1,...args,...bad}));
+  if(!installed())assert.throws(()=>book.action(p,{op:'protect',frame:1,base:'local',mode:'subject'}),/setup:subject/);
+  const key=await act('protect',{...args,strength:1});
+  assert.equal(f.versions[key].qa.protection.strength,1);
+  assert.equal(f.versions[key].qa.subject,undefined);
+  assert.equal(f.choice,'local');
+  assert.equal(await hash(file),before);
+});
+
+test('Real CPU inference, manual supplement, mask preview and grade survive a cache pass',
+  {skip:installed()?false:'Opt in with npm run setup:subject'},async t=>{
+    const {p,f,act,book,url,file,before}=await fixture(t);
+    const opts={mode:'subject',base:'local',strength:1};
+    const ai=await act('protect',opts);
+    const combined=await act('protect',{...opts,center:[.1,.1],radius:.1});
+    assert.notEqual(ai,combined);
+    assert.equal(f.choice,'local');
+    assert.equal(f.versions[ai].qa.subject.model,'u2netp');
+    const mask=async key=>{
+      const r=await fetch(url+'/photo?id='+p.id+'&type=mask&f=1&v='+key);
+      assert.equal(r.headers.get('content-type'),'image/png');
+      return sharp(Buffer.from(await r.arrayBuffer())).greyscale().raw().toBuffer();
+    };
+    const first=await mask(ai),second=await mask(combined);
+    assert.ok(first[230*640+300]>220);
+    assert.ok(first[42*640+64]<10);
+    assert.equal(second[42*640+64],255);
+    assert.ok(second.every((v,i)=>v>=first[i]));
+    const grade=await act('grade',{base:combined,params:{exposure:10}});
+    await act('mark',{choice:grade});
+    await book.clearCache(p);
+    assert.ok(!f.versions[ai]);
+    assert.ok(f.versions.local);
+    assert.deepEqual(await mask(combined),second);
+    assert.equal(await hash(file),before);
+  });

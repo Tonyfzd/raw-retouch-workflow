@@ -48,6 +48,7 @@ output/
 *.exe
 *.dll
 *.bin
+*.onnx
 *.param
 .DS_Store
 Thumbs.db

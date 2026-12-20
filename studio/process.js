@@ -111,7 +111,7 @@ async function renderColor(input,dir,params){
 async function version(f,dir,engine,grade,protection){
   const original=f.versions.original;
   const warnings=[];
-  let file,denoise;
+  let file,denoise,subject;
   if(engine==='original')file=await base(f,dir);
   else {
     if(!original)throw Error('基准显影未完成，请先重试基准任务');
@@ -119,7 +119,7 @@ async function version(f,dir,engine,grade,protection){
       const input=f.versions[protection.base];
       if(!input)throw Error('保护区底图缺失');
       file=join(dir,'protected.tif');
-      await protectRegion(original.file,input.file,file,protection);
+      subject=await protectRegion(original.file,input.file,file,protection);
       denoise=input.qa.denoise;
       warnings.push(...input.qa.warnings.filter(w=>w.includes('Subject protection')));
     }else if(grade){
@@ -135,7 +135,7 @@ async function version(f,dir,engine,grade,protection){
       warnings.push(...result.warnings);
     }
   }
-  return reviewVersion(f,dir,file,{grade,protection,denoise},warnings);
+  return reviewVersion(f,dir,file,{grade,protection,denoise,subject},warnings);
 }
 
 export async function reviewVersion(f,dir,file,details,warnings=[]){

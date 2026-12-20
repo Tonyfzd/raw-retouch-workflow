@@ -1,5 +1,8 @@
 import sharp from 'sharp';
 import { open } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { detectSubject } from '../subject/model.js';
+import { edgeLift } from './edge-lift.js';
 import { checkTiff } from '../src/prepare.js';
 
 export function validateRegion(center, radius) {
@@ -49,42 +52,65 @@ async function tagOutput(file, profile) {
   }
 }
 
-// Keep a single full frame in memory. Read only the matching baseline rectangle.
-export async function protectRegion(original, clean, file, { center, radius }) {
-  validateRegion(center, radius);
+// Manual-only jobs still decode just the selected baseline rectangle.
+export async function protectRegion(original, clean, file, { center, radius, mode, strength=0 }) {
+  const auto=mode==='subject';
+  if(!auto||center!==undefined||radius!==undefined)validateRegion(center, radius);
+  if(![0,1,2].includes(strength))throw Error('Invalid sharpening level');
   const { width, height } = await checkTiff(original);
   const m = await sharp(clean).metadata();
   const { icc } = await sharp(original).metadata();
   if (!icc || !m.icc?.equals(icc)) throw Error('保护区与基准的色彩配置不一致 / ICC profile mismatch');
   if (m.width !== width || m.height !== height || m.depth !== 'ushort' || m.channels !== 3 ||
       (m.orientation ?? 1) !== 1 || (m.pages ?? 1) !== 1) throw Error('Version mismatch');
-  const r = radius * Math.min(width, height);
-  const cx = center[0] * width, cy = center[1] * height;
-  const left = Math.max(0, Math.floor(cx - r)), top = Math.max(0, Math.floor(cy - r));
-  const w = Math.min(width, Math.ceil(cx + r)) - left;
-  const h = Math.min(height, Math.ceil(cy + r)) - top;
+  const r = (radius??0) * Math.min(width, height);
+  const cx = (center?.[0]??0) * width, cy = (center?.[1]??0) * height;
+  const left = auto?0:Math.max(0, Math.floor(cx - r)), top = auto?0:Math.max(0, Math.floor(cy - r));
+  const w = auto?width:Math.min(width, Math.ceil(cx + r)) - left;
+  const h = auto?height:Math.min(height, Math.ceil(cy + r)) - top;
+  let mask,subject;
+  if(auto){
+    const {bytes,coverage}=await detectSubject(original);
+    mask=await sharp(bytes,{raw:{width:320,height:320,channels:1}})
+      .resize(width,height,{fit:'fill',kernel:'linear'}).greyscale().raw().toBuffer();
+    subject={model:'u2netp',coverage};
+  }
   const read = async pipe => {
     const buf = await pipe.toColourspace('rgb16').raw({ depth: 'ushort' }).toBuffer();
     return new Uint16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2);
   };
   const data = await read(sharp(clean, { ignoreIcc: true }));
   const patch = await read(sharp(original, { ignoreIcc: true }).extract({ left, top, width: w, height: h }));
-  // Preserve the inner 75% of the radius, feather only the outer ring.
+  // A manual circle can supplement a missed subject. Take the union, so it
+  // cannot weaken protection already present in the model's mask.
   for (let y = 0; y < h; y++) {
     const dy = top + y + 0.5 - cy;
     for (let x = 0; x < w; x++) {
       const dx = left + x + 0.5 - cx;
       const d2 = dx * dx + dy * dy;
-      if (d2 >= r * r) continue;
-      const t = Math.max(0, Math.sqrt(d2) / r * 4 - 3);
-      const mix = t * t * (3 - 2 * t);
+      const pixel = y * w + x;
+      let alpha = mask ? mask[pixel]/255 : 0;
+      if (d2 < r*r) {
+        const t = Math.max(0, Math.sqrt(d2) / r * 4 - 3);
+        alpha = Math.max(alpha,1-t*t*(3-2*t));
+        if(mask)mask[pixel]=Math.round(255*alpha);
+      }
+      if(alpha===0)continue;
       let i = ((top + y) * width + left + x) * 3;
-      let j = (y * w + x) * 3;
-      for (let c = 0; c < 3; c++, i++, j++) data[i] = Math.round(patch[j] + mix * (data[i] - patch[j]));
+      let j = pixel * 3;
+      const lift = strength && alpha>.5 && x>0 && x+1<w && y>0 && y+1<h ?
+        edgeLift(patch,j,w*3,strength)*(2*alpha-1) : 0;
+      for (let c = 0; c < 3; c++, i++, j++)
+        data[i] = Math.round(patch[j] + (1-alpha)*(data[i]-patch[j]) + alpha*lift);
     }
+  }
+  if(mask){
+    await sharp(mask,{raw:{width,height,channels:1}}).resize(2000,2000,{fit:'inside',withoutEnlargement:true})
+      .greyscale().png().toFile(join(dirname(file),'subject.png'));
   }
   await sharp(data, { raw: { width, height, channels: 3 } }).toColourspace('rgb16')
     .tiff({ compression: 'lzw' }).toFile(file);
   await tagOutput(file, icc);
   await checkTiff(file);
+  return subject;
 }

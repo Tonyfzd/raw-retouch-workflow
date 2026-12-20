@@ -32,7 +32,7 @@ const btn=(op,title,cls='',attr='')=>`<button class="${cls}" data-do="${op}" ${a
 let state={},id=localStorage.project||'',tab='select',focus=1,filter='all',page=0,sort='name',search='',currentGroup=0
 let health={},zoom=0,region='detail',blind=false,variant='',split=50,jobFilter='all',uploading=false,showFocus=false
 let manualPoint=null,customQa=null,qaTicket=0,cullUndo=[]
-let protection=null,protectRadius=0.2
+let protection=null,protectRadius=0.2,sharpLevel=0
 function pushCullUndo(frames){
  const snap=frames.filter(f=>f?.analysis).map(f=>({frame:f.id,mark:f.mark,stars:f.stars}))
  if(!snap.length)return
@@ -250,10 +250,16 @@ function lab(){
  ${btn('trial',icon('play')+' '+t('genSingle'),'primary wide')}${btn('batch',t('genBatch',{n:state.inventory.length}),'wide')}
  <p>${t('engineBatchNote')}</p>
  ${a?.denoise?`<p class="${a.denoise.subjectConfirmed?'':'warn'}">${t(a.denoise.subjectConfirmed?'protectConfirmed':a.denoise.region==='image'?'protectImage':'protectWhole')}</p>`:''}
- ${protectable?`<hr><b>${t('protectTitle')}</b><p>${t('protectHint')}</p>
+ ${a?.subject?`<hr><b>${t('subjectCoverage',{n:a.subject.coverage})}</b>
+ <p class="${a.subject.coverage<1?'warn':''}">${t('subjectReview')}</p>
+ <div class="row">${btn('maskPreview',t('viewMask'))}${state.subject?btn('extendSubject',t('extendSubject')):''}</div>`:''}
+ ${protectable?`<hr><b>${t('protectTitle')}</b>
+ <label>${t('edgeAmount')}<select id="edgeAmount">${[0,1,2].map(n=>`<option value="${n}" ${sharpLevel===n?'selected':''}>${t('edgeLevel'+n)}</option>`).join('')}</select></label>
+ ${state.subject?btn('subject',t(draft?.center?'subjectPlus':'subjectAuto'),'wide',draft?.picking?'disabled':''):`<p>${t('subjectSetup')} <code>npm run setup:subject</code></p>`}
+ <p>${t('protectHint')}</p>
  <div class="row">${btn('pickArea',t(draft?.picking?'cancelCenter':'pickCenter'),draft?.picking?'active':'')}
  <select id="protectRadius" aria-label="${t('protectRadius')}" title="${t('protectRadius')}">${[5,10,15,20,25,30,40,50].map(n=>`<option value="${n}" ${n/100===protectRadius?'selected':''}>${n}%</option>`).join('')}</select></div>
- ${btn('protect',t('protectSave'),'wide',draft?.center&&!draft.picking?'':'disabled')}`:''}
+ <div class="row">${btn('protect',t('protectSave'),'',draft?.center&&!draft.picking?'':'disabled')}${draft?.center?btn('clearCircle',t('clearCircle')):''}</div>`:''}
  ${(()=>{
   if(!a)return ''
   const custom=manualPoint?.key===key&&customQa?.key===key+'/'+variant?customQa.data:null
@@ -491,14 +497,25 @@ async function dispatch(op,value){
   const route=op==='save'?'selection':'inventory'
   await api(path(route));const a=document.createElement('a');a.href=path(route);return a.click()
  }
+ if(op==='maskPreview'&&f?.versions[variant]?.subject)
+  return modal(`<h3>${t('maskLegend')}</h3><img class="large" alt="${t('maskLegend')}" src="${photo(f,'mask',variant)}">`)
+ if(op==='extendSubject'&&f?.versions[variant]?.subject){
+  const config=f.versions[variant].protection
+  sharpLevel=config.strength||0;variant=config.base;zoom=0
+  protection={key:id+'/'+f.id,base:variant,radius:protectRadius,picking:true}
+  return render()
+ }
+ if(op==='clearCircle'){protection=null;return render()}
  if(op==='pickArea'){
   zoom=0
   protection=protection?.picking&&protection.key===id+'/'+f.id&&protection.base===variant?null:{key:id+'/'+f.id,base:variant,radius:protectRadius,picking:true}
  }
- if(op==='protect'){
-  if(!protection?.center||protection.key!==id+'/'+f.id||protection.base!==variant||protection.picking)return
-  const {base,center,radius}=protection
-  await action('protect',{frame:f.id,base,center,radius})
+ if(op==='protect'||op==='subject'){
+  const auto=op==='subject'
+  const circle=protection?.key===id+'/'+f.id&&protection.base===variant?protection:null
+  if(circle?.picking||(!auto&&!circle?.center))return
+  await action('protect',{frame:f.id,base:variant,strength:sharpLevel,
+   ...(auto?{mode:'subject'}:{}),...(circle?.center?{center:circle.center,radius:circle.radius}:{})})
   protection=null;render();return toast(t('protectQueued'))
  }
  if(op==='variant'){protection=null;variant=value;if(manualPoint?.key===id+'/'+f?.id)void refreshQa(f,variant,manualPoint.point)}
@@ -582,6 +599,7 @@ document.addEventListener('keydown',e=>{
 })
 main.addEventListener('change',e=>{
  const el=e.target
+ if(el.id==='edgeAmount'){sharpLevel=Number(el.value);return}
  if(el.id==='protectRadius'){
   protectRadius=Number(el.value)/100
   if(protection)protection.radius=protectRadius

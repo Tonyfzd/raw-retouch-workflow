@@ -2,6 +2,15 @@
 
 [简体中文](studio.md) · **English** · [Home](../README.en.md)
 
+## AI subject protection and adaptive sharpening
+
+1. Run `npm ci` in the project root. For automatic detection, run `npm run setup:subject` and restart Studio. Setup downloads a pinned ONNX Runtime Web release and the [compact U²-Net weights from rembg](https://github.com/danielgatis/rembg/releases/tag/v0.0.0). Inference runs locally on the CPU. No photo upload or API key is required.
+2. In the lab, render and open a denoised version. Choose an optional sharpening level (off by default), then **Detect and protect subject**. Open the new candidate and choose **View mask**. White retains the baseline, black uses the selected denoised version and gray feathers the transition. Sharpening targets reliable edges in protected regions.
+3. [U²-Net](https://github.com/xuebinqin/U-2-Net) detects salient regions. It can miss small subjects, groups and fine lines. Initial coverage estimates the share of the 320 × 320 prediction above threshold. Choose **Pick a new circle**, click the full image, adjust the radius and choose **Protect AI subject + circle**. Each attempt adds one circle to the automatic mask. Manual-only protection remains available.
+4. Check contours, lettering and shadow noise at 100%. Preserving detail also restores baseline noise. An unreliable detection fails the job and keeps the current delivery choice. Each protection pass creates a candidate. Recipes exclude the mask and per-image sharpening.
+
+The model lives at `work/models/u2netp.onnx`. For offline setup copy it and `subject/node_modules/` from a working installation on the same platform. Each inference verifies SHA-256. Move a damaged model aside before rerunning setup. Setup never overwrites a mismatched file.
+
 ## Local protection and Photoshop returns
 
 1. Open a rendered denoise candidate in the lab. Zoom in when Z Process reports full-image processing. Check subject detail visually even when the engine confirms protection.
