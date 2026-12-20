@@ -1,0 +1,41 @@
+name: Adobe DNG on macOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['release/v*']
+    paths:
+      - .github/workflows/adobe-dng.yml
+      - scripts/verify-dng.js
+      - studio/recovery.js
+      - studio/process.js
+      - src/raw.js
+      - src/decode-worker.js
+      - package-lock.json
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Fetch and verify the public CC0 Nikon Z 7 sample
+        run: |
+          mkdir -p work
+          curl --fail --location --retry 3 --max-time 180 --proto '=https' --output work/sample.NEF \
+            'https://raw.pixls.us/getfile.php/2788/nice/Nikon%20-%20Z%207%20-%2012bit%2012bit%20compressed%20%283%3A2%29.NEF'
+          echo 'ef046d37ffb11807648dd0b55589c02825f98c2c99416f4a7a74ae965a8eeb72  work/sample.NEF' | shasum -a 256 -c -
+      - name: Install Adobe DNG Converter on the ephemeral runner
+        run: brew install --cask adobe-dng-converter
+      - name: Check conversion, frame identity and file integrity
+        run: npm run verify:dng -- work/sample.NEF
