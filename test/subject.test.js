@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { protectRegion, normalizeRegions } from '../studio/protect.js';
 import sharp from 'sharp';
 import { installed, probabilityMask, size, verify } from '../subject/model.js';
 import { edgeLift } from '../studio/edge-lift.js';
@@ -67,17 +69,88 @@ async function fixture(t) {
 test('Manual adaptive sharpening remains available offline, validates options and keeps the original choice',async t=>{
   const {p,f,act,book,file,before}=await fixture(t);
   const args={base:'local',center:[.5,.5],radius:.2};
-  for(const bad of [{strength:-1},{strength:3},{strength:'1'},{mode:'other'},{mode:'subject',center:null}])
+  for(const bad of [
+    {strength:-1},{strength:3},{strength:'1'},{mode:'other'},{mode:'subject',center:null}
+  ])
     assert.throws(()=>book.action(p,{op:'protect',frame:1,...args,...bad}));
+  const circle={center:[.5,.5],radius:.2};
+  const submit=opts=>book.action(p,{op:'protect',frame:1,base:'local',...opts});
+  for(const [regions,reason] of [
+    [[],/Invalid protection regions/],
+    [Array(25).fill(circle),/Invalid protection regions/],
+    [[{...circle,op:'subtract'}],/Manual mode requires/],
+    [[{...circle,op:'xor'}],/Invalid protection region/],
+    [[circle,{...circle,center:[1.1,.5]}],/Invalid protection region/],
+    [[{...circle,radius:NaN}],/Invalid protection region/]
+  ]) assert.throws(()=>submit({regions}),reason);
+  assert.throws(()=>submit({...circle,regions:[circle]}),/Conflicting region/);
+  assert.equal(normalizeRegions({regions:Array(24).fill(circle)}).length,24);
   if(!installed())assert.throws(()=>book.action(p,{op:'protect',frame:1,base:'local',mode:'subject'}),/setup:subject/);
   const key=await act('protect',{...args,strength:1});
+  const count=p.jobs.length;
+  submit({strength:1,regions:[circle]});
+  assert.equal(p.jobs.length,count);
   assert.equal(f.versions[key].qa.protection.strength,1);
   assert.equal(f.versions[key].qa.subject,undefined);
   assert.equal(f.choice,'local');
   assert.equal(await hash(file),before);
+
+  // Multiple additive circles + subtractive erasure in manual mode
+  const multi=await act('protect',{
+    base:'local',strength:0,
+    regions:[
+      {center:[.25,.5],radius:.18,op:'add'},
+      {center:[.75,.5],radius:.18,op:'add'},
+      {center:[.25,.5],radius:.08,op:'subtract'}
+    ]
+  });
+  assert.equal(f.versions[multi].qa.protection.regions.length,3);
+  assert.equal(await hash(file),before);
 });
 
-test('Real CPU inference, manual supplement, mask preview and grade survive a cache pass',
+test('Ordered region edits blend distinct 16-bit inputs, feather boundaries and restore erased detail',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'blend-'));
+  t.after(()=>rm(root,{recursive:true,force:true,maxRetries:4}));
+  const make=async (name,background)=>{
+    const path=join(root,name+'.tif');
+    await sharp({create:{width:640,height:420,channels:3,background}})
+      .toColourspace('rgb16').withIccProfile('srgb').tiff({compression:'lzw'}).toFile(path);
+    return path;
+  };
+  const original=await make('original','#edbcaf'),clean=await make('clean','#222835');
+  const output=join(root,'out.tif');
+  const add={center:[.5,.5],radius:.4};
+  const erase={...add,radius:.25,op:'subtract'};
+  const restore={...add,radius:.1};
+  await protectRegion(original,clean,output,{regions:[add,erase,restore]});
+  const readPx=async pth=>{
+    const {data,info}=await sharp(pth,{ignoreIcc:true}).toColourspace('rgb16').raw({depth:'ushort'}).toBuffer({resolveWithObject:true});
+    const u=new Uint16Array(data.buffer,data.byteOffset,data.byteLength/2);
+    return (x,y)=>{const i=(y*info.width+x)*3;return [u[i],u[i+1],u[i+2]];};
+  };
+  const light=(await readPx(original))(0,0),dark=(await readPx(clean))(0,0);
+  const out=await readPx(output);
+  assert.notDeepEqual(light,dark);
+  assert.deepEqual(out(320,210),light);
+  assert.deepEqual(out(380,210),dark);
+  assert.deepEqual(out(432,210),light);
+  assert.ok(out(467,210).every((v,i)=>v>dark[i]&&v<light[i]));
+  assert.deepEqual(out(500,210),dark);
+  const reversed=join(root,'reversed.tif');
+  await protectRegion(original,clean,reversed,{regions:[add,restore,erase]});
+  assert.deepEqual((await readPx(reversed))(320,210),dark);
+});
+
+test('Benchmark worker refuses an existing output directory before writing',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'bench-'));
+  t.after(()=>rm(root,{recursive:true,force:true,maxRetries:4}));
+  const script=join(import.meta.dirname,'../scripts/v11-subject-bench.js');
+  const result=spawnSync(process.execPath,[script,'--worker','--stage','protect','--out',root,script,script],{encoding:'utf8'});
+  assert.notEqual(result.status,0);
+  assert.match(result.stderr,/EEXIST/);
+});
+
+test('Real CPU inference, multi-add and subtract edits, mask preview and grade survive a cache pass',
   {skip:installed()?false:'Opt in with npm run setup:subject'},async t=>{
     const {p,f,act,book,url,file,before}=await fixture(t);
     const opts={mode:'subject',base:'local',strength:1};
@@ -96,10 +169,27 @@ test('Real CPU inference, manual supplement, mask preview and grade survive a ca
     assert.ok(first[42*640+64]<10);
     assert.equal(second[42*640+64],255);
     assert.ok(second.every((v,i)=>v>=first[i]));
+
+    // Multi-region AI refinement: add two missed corners AND erase a center patch
+    const refined=await act('protect',{
+      ...opts,
+      regions:[
+        {center:[.1,.1],radius:.1,op:'add'},
+        {center:[.9,.1],radius:.1,op:'add'},
+        {center:[300/640,230/420],radius:.08,op:'subtract'}
+      ]
+    });
+    const third=await mask(refined);
+    assert.equal(third[42*640+64],255);
+    assert.equal(third[42*640+576],255);
+    assert.equal(third[230*640+300],0);
+    assert.ok(f.versions[refined].qa.protection.regions.length===3);
+
     const grade=await act('grade',{base:combined,params:{exposure:10}});
     await act('mark',{choice:grade});
     await book.clearCache(p);
     assert.ok(!f.versions[ai]);
+    assert.ok(!f.versions[refined]);
     assert.ok(f.versions.local);
     assert.deepEqual(await mask(combined),second);
     assert.equal(await hash(file),before);

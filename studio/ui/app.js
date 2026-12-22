@@ -207,11 +207,16 @@ function reviewPanel(qa,base){
  ${flags.map(k=>`<p class="warn">${t('qa_'+k)}</p>`).join('')}
  ${unavailable.length?'<p>'+t('qa_missing')+'</p>':!flags.length?'<p>'+t('qa_noFlag')+'</p>':''}`
 }
-function protectionOverlay({width,height},{center,radius}){
- const r=Math.min(width,height)*radius
- return `<svg class="protectRing" viewBox="0 0 ${width} ${height}" aria-hidden="true">
- <g transform="translate(${width*center[0]} ${height*center[1]})" fill="none" stroke="white">
- <circle r="${r}" vector-effect="non-scaling-stroke"/><circle r="${r*.75}" vector-effect="non-scaling-stroke" stroke-dasharray="5 4"/></g></svg>`
+function protectionOverlay({width,height},strokes){
+ if(!strokes?.length)return ''
+ const shortEdge=Math.min(width,height)
+ return `<svg class="protectRing" viewBox="0 0 ${width} ${height}" aria-hidden="true">${strokes.map(({center,radius,op})=>{
+  const r=shortEdge*radius, sub=op==='subtract', col=sub?'#ff6b6b':'#ffffff', m=Math.max(4,r*.16)
+  return `<g transform="translate(${width*center[0]} ${height*center[1]})" fill="none" stroke="${col}">`+
+   `<circle r="${r}" vector-effect="non-scaling-stroke"/><circle r="${r*.75}" vector-effect="non-scaling-stroke" stroke-dasharray="5 4"/>`+
+   (sub?`<line x1="${-m}" y1="0" x2="${m}" y2="0" vector-effect="non-scaling-stroke"/>`:`<line x1="${-m}" y1="0" x2="${m}" y2="0" vector-effect="non-scaling-stroke"/><line x1="0" y1="${-m}" x2="0" y2="${m}" vector-effect="non-scaling-stroke"/>`)+
+   `</g>`
+ }).join('')}</svg>`
 }
 function lab(){
  const f=get(), E=engines()
@@ -225,7 +230,10 @@ function lab(){
  const a=qa[variant],pt=manualPoint?.key===key?manualPoint.point:f.analysis[region]
  const protectable=!!base&&variant!=='original'&&engineKeys.includes(variant)
  const draft=protectable&&protection?.key===key&&protection.base===variant?protection:null
- const ring=draft?.center&&!zoom?protectionOverlay(base,draft):''
+ const strokes=draft?.strokes||[]
+ const addCount=strokes.filter(s=>s.op!=='subtract').length
+ const subCount=strokes.length-addCount
+ const ring=strokes.length&&!zoom?protectionOverlay(base,strokes):''
  const renderImg=v=>`<img class="proof" style="${zoom?`width:${Math.min(base.width,850)*zoom}px;height:${Math.min(base.height,650)*zoom}px`:''}" src="${photo(f,zoom?'crop':'view',v,pt)}">`
  const dataRow=(name,sub)=>`<div class="metric">${name}<b>${sub}</b></div>`
  return `<div class="workspace"><div class="library">
@@ -252,14 +260,16 @@ function lab(){
  ${a?.denoise?`<p class="${a.denoise.subjectConfirmed?'':'warn'}">${t(a.denoise.subjectConfirmed?'protectConfirmed':a.denoise.region==='image'?'protectImage':'protectWhole')}</p>`:''}
  ${a?.subject?`<hr><b>${t('subjectCoverage',{n:a.subject.coverage})}</b>
  <p class="${a.subject.coverage<1?'warn':''}">${t('subjectReview')}</p>
- <div class="row">${btn('maskPreview',t('viewMask'))}${state.subject?btn('extendSubject',t('extendSubject')):''}</div>`:''}
+ <div class="row mask-tools">${btn('maskPreview',t('viewMask'))}${state.subject?btn('extendSubject',t('extendSubject')):''}</div>`:''}
  ${protectable?`<hr><b>${t('protectTitle')}</b>
  <label>${t('edgeAmount')}<select id="edgeAmount">${[0,1,2].map(n=>`<option value="${n}" ${sharpLevel===n?'selected':''}>${t('edgeLevel'+n)}</option>`).join('')}</select></label>
- ${state.subject?btn('subject',t(draft?.center?'subjectPlus':'subjectAuto'),'wide',draft?.picking?'disabled':''):`<p>${t('subjectSetup')} <code>npm run setup:subject</code></p>`}
+ ${state.subject?btn('subject',strokes.length?t('subjectMulti',{add:addCount,sub:subCount}):t('subjectAuto'),'wide'):`<p>${t('subjectSetup')} <code>npm run setup:subject</code></p>`}
  <p>${t('protectHint')}</p>
- <div class="row">${btn('pickArea',t(draft?.picking?'cancelCenter':'pickCenter'),draft?.picking?'active':'')}
+ <div class="row mask-tools">${btn('pickAdd',t('pickAdd'),draft?.picking&&draft.tool==='add'?'active':'')}${btn('pickSub',t('pickSub'),draft?.picking&&draft.tool==='subtract'?'active':'')}
  <select id="protectRadius" aria-label="${t('protectRadius')}" title="${t('protectRadius')}">${[5,10,15,20,25,30,40,50].map(n=>`<option value="${n}" ${n/100===protectRadius?'selected':''}>${n}%</option>`).join('')}</select></div>
- <div class="row">${btn('protect',t('protectSave'),'',draft?.center&&!draft.picking?'':'disabled')}${draft?.center?btn('clearCircle',t('clearCircle')):''}</div>`:''}
+ ${draft?.picking||strokes.length?`<div class="row mask-tools">${draft?.picking?btn('stopPick',t('donePicking')):''}${strokes.length?btn('undoStroke',t('undoStroke'))+btn('clearCircle',t('clearCircle')):''}</div>`:''}
+ ${strokes.length?`<p>${t('strokeCount',{add:addCount,sub:subCount})}</p>`:''}
+ <div class="row">${btn('protect',t('protectSave'),'',addCount?'':'disabled')}</div>`:''}
  ${(()=>{
   if(!a)return ''
   const custom=manualPoint?.key===key&&customQa?.key===key+'/'+variant?customQa.data:null
@@ -502,20 +512,39 @@ async function dispatch(op,value){
  if(op==='extendSubject'&&f?.versions[variant]?.subject){
   const config=f.versions[variant].protection
   sharpLevel=config.strength||0;variant=config.base;zoom=0
-  protection={key:id+'/'+f.id,base:variant,radius:protectRadius,picking:true}
+  const existing=Array.isArray(config.regions)?config.regions.map(r=>({center:[...r.center],radius:r.radius,op:r.op==='subtract'?'subtract':'add'})):
+   (config.center?[{center:[...config.center],radius:config.radius,op:'add'}]:[])
+  protection={key:id+'/'+f.id,base:variant,strokes:existing,tool:'add',picking:true}
   return render()
  }
  if(op==='clearCircle'){protection=null;return render()}
- if(op==='pickArea'){
+ if(op==='undoStroke'){
+  if(protection?.strokes?.length){protection={...protection,strokes:protection.strokes.slice(0,-1)};if(!protection.strokes.length&&!protection.picking)protection=null}
+  return render()
+ }
+ if(op==='stopPick'){
+  if(protection)protection=protection.strokes?.length?{...protection,picking:false}:null
+  return render()
+ }
+ if(op==='pickAdd'||op==='pickSub'||op==='pickArea'){
   zoom=0
-  protection=protection?.picking&&protection.key===id+'/'+f.id&&protection.base===variant?null:{key:id+'/'+f.id,base:variant,radius:protectRadius,picking:true}
+  const tool=op==='pickSub'?'subtract':'add'
+  const same=protection?.key===id+'/'+f.id&&protection.base===variant
+  if(same&&protection.picking&&protection.tool===tool){
+   protection=protection.strokes?.length?{...protection,picking:false}:null
+  }else{
+   protection={key:id+'/'+f.id,base:variant,strokes:same?[...(protection.strokes||[])]:[],tool,picking:true}
+  }
+  return render()
  }
  if(op==='protect'||op==='subject'){
   const auto=op==='subject'
-  const circle=protection?.key===id+'/'+f.id&&protection.base===variant?protection:null
-  if(circle?.picking||(!auto&&!circle?.center))return
+  const cur=protection?.key===id+'/'+f.id&&protection.base===variant?protection:null
+  const list=cur?.strokes||[]
+  if(!auto&&!list.some(s=>s.op!=='subtract'))return
   await action('protect',{frame:f.id,base:variant,strength:sharpLevel,
-   ...(auto?{mode:'subject'}:{}),...(circle?.center?{center:circle.center,radius:circle.radius}:{})})
+   ...(auto?{mode:'subject'}:{}),
+   ...(list.length?{regions:list}:{})})
   protection=null;render();return toast(t('protectQueued'))
  }
  if(op==='variant'){protection=null;variant=value;if(manualPoint?.key===id+'/'+f?.id)void refreshQa(f,variant,manualPoint.point)}
@@ -574,7 +603,13 @@ document.addEventListener('click',safe(e=>{
   const x=.5+(e.clientX-box.left-box.width/2)/(width*scale)
   const y=.5+(e.clientY-box.top-box.height/2)/(height*scale)
   if(x>=0&&x<=1&&y>=0&&y<=1){
-   if(e.target.id==='pickArea'){protection={...protection,center:[x,y],picking:false};render();return}
+   if(e.target.id==='pickArea'){
+    const list=[...(protection?.strokes||[])]
+    if(list.length>=24){toast(t('strokeLimit'));return}
+    list.push({center:[x,y],radius:protectRadius,op:protection?.tool==='subtract'?'subtract':'add'})
+    protection={...protection,strokes:list,picking:true}
+    render();return
+   }
    manualPoint={key:id+'/'+f.id,point:[x,y]};zoom=1;render();void refreshQa(f,variant,manualPoint.point)
   }
   return
@@ -602,7 +637,6 @@ main.addEventListener('change',e=>{
  if(el.id==='edgeAmount'){sharpLevel=Number(el.value);return}
  if(el.id==='protectRadius'){
   protectRadius=Number(el.value)/100
-  if(protection)protection.radius=protectRadius
   zoom=0;render();return
  }
  if(!el.matches('[data-size],#borderOpt,#infoOpt,#brandIconOpt,#cameraLabelOpt,#wmEnabledOpt,#wmIdOpt,#wmPosOpt,#wmScaleOpt,#wmOpacityOpt'))return

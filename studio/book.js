@@ -13,7 +13,7 @@ import { photoshopEnabled, handoffPhotoshop } from './photoshop.js';
 import { eligible, stageDng, verifyDng } from './recovery.js';
 import { group } from './vision.js';
 import { engines, processFrame, reviewVersion, hash, guard } from './process.js';
-import { validateRegion } from './protect.js';
+import { normalizeRegions } from './protect.js';
 import { installed } from '../subject/model.js';
 
 export const supported=name=>isRaw(name)||/\.(jpg|jpeg|png|tiff?|webp)$/i.test(name);
@@ -213,9 +213,12 @@ export class Book {
       if(a.mode!==undefined&&!auto)throw Error('Invalid protection mode');
       if(a.strength!==undefined&&![0,1,2].includes(a.strength))throw Error('Invalid sharpening level');
       const protection={base:a.base};
-      if(!auto||a.center!==undefined||a.radius!==undefined){
-        validateRegion(a.center,a.radius);
-        Object.assign(protection,{center:[...a.center],radius:a.radius});
+      const normalized=normalizeRegions({center:a.center,radius:a.radius,regions:a.regions},{auto});
+      // Keep the existing version key when Studio reopens a legacy single circle.
+      if(normalized.length>1||normalized[0]?.op==='subtract'){
+        protection.regions=normalized;
+      }else if(normalized.length){
+        Object.assign(protection,{center:[...normalized[0].center],radius:normalized[0].radius});
       }
       if(auto){
         if(!installed())throw Error('请先运行 npm run setup:subject / Run npm run setup:subject first');

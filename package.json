@@ -13,6 +13,7 @@
     "studio:agent": "node studio/server.js --agent",
     "bench:raw": "node scripts/raw-bench.js",
     "bench:full": "node scripts/raw-bench.js --full all --cleanup",
+    "bench:subject": "node scripts/v11-subject-bench.js --cleanup",
     "verify:engines": "node scripts/v1-consistency.js --cleanup",
     "verify:dng": "node scripts/verify-dng.js",
     "test": "node --test \"test/*.test.js\"",

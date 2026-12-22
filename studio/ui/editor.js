@@ -14,7 +14,7 @@ function titleOf(f,engine,names){
  if(qa?.psReturn)return 'Photoshop · '+(Object.keys(f.versions).filter(k=>f.versions[k].psReturn).indexOf(engine)+1)
  if(qa?.protection){
   const p=qa.protection
-  const label=t(qa.subject?(p.center?'subjectMixedName':'subjectName'):'protectedName',
+  const label=t(qa.subject?(p.center||p.regions?.length?'subjectMixedName':'subjectName'):'protectedName',
    {n:Object.keys(f.versions).filter(k=>f.versions[k].protection).indexOf(engine)+1,base:names[p.base]})
   return p.strength?label+' · '+t('edgeLevel'+p.strength):label
  }

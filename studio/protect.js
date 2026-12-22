@@ -5,11 +5,38 @@ import { detectSubject } from '../subject/model.js';
 import { edgeLift } from './edge-lift.js';
 import { checkTiff } from '../src/prepare.js';
 
-export function validateRegion(center, radius) {
+export const MAX_REGIONS = 24;
+
+export function validateRegion(center, radius, op = 'add') {
   if (!Array.isArray(center) || center.length !== 2 ||
       ![center[0], center[1]].every(n => Number.isFinite(n) && n >= 0 && n <= 1) ||
-      !Number.isFinite(radius) || radius < 0.05 || radius > 0.5)
+      !Number.isFinite(radius) || radius < 0.05 || radius > 0.5 ||
+      (op !== 'add' && op !== 'subtract'))
     throw Error('无效保护范围 / Invalid protection region');
+}
+
+export function normalizeRegions({ center, radius, regions } = {}, { auto = false } = {}) {
+  const hasSingle = center !== undefined || radius !== undefined;
+  const hasList = regions !== undefined;
+  if (hasSingle && hasList) throw Error('无效保护范围 / Conflicting region parameters');
+  if (hasList) {
+    if (!Array.isArray(regions) || !regions.length || regions.length > MAX_REGIONS)
+      throw Error('无效保护范围 / Invalid protection regions');
+    const list = regions.map(r => {
+      if (!r || typeof r !== 'object') throw Error('无效保护范围 / Invalid protection region');
+      const op = r.op === undefined ? 'add' : r.op;
+      validateRegion(r.center, r.radius, op);
+      return { center: [r.center[0], r.center[1]], radius: r.radius, op };
+    });
+    if (!auto && !list.some(r => r.op === 'add'))
+      throw Error('手动模式至少需要一个加选区域 / Manual mode requires at least one add region');
+    return list;
+  }
+  if (hasSingle || !auto) {
+    validateRegion(center, radius, 'add');
+    return [{ center: [center[0], center[1]], radius, op: 'add' }];
+  }
+  return [];
 }
 
 // libvips withIccProfile() transforms raw samples even when they are already
@@ -52,62 +79,159 @@ async function tagOutput(file, profile) {
   }
 }
 
-// Manual-only jobs still decode just the selected baseline rectangle.
-export async function protectRegion(original, clean, file, { center, radius, mode, strength=0 }) {
-  const auto=mode==='subject';
-  if(!auto||center!==undefined||radius!==undefined)validateRegion(center, radius);
-  if(![0,1,2].includes(strength))throw Error('Invalid sharpening level');
+const AI_SIDE = 320;
+function sampleAiMask(aiBytes, u, v) {
+  const gx = Math.max(0, Math.min(AI_SIDE - 1, u * AI_SIDE - 0.5));
+  const gy = Math.max(0, Math.min(AI_SIDE - 1, v * AI_SIDE - 0.5));
+  const x0 = Math.floor(gx), y0 = Math.floor(gy);
+  const x1 = Math.min(AI_SIDE - 1, x0 + 1), y1 = Math.min(AI_SIDE - 1, y0 + 1);
+  const fx = gx - x0, fy = gy - y0;
+  const i00 = y0 * AI_SIDE + x0, i01 = y0 * AI_SIDE + x1;
+  const i10 = y1 * AI_SIDE + x0, i11 = y1 * AI_SIDE + x1;
+  const top = aiBytes[i00] + (aiBytes[i01] - aiBytes[i00]) * fx;
+  const bot = aiBytes[i10] + (aiBytes[i11] - aiBytes[i10]) * fx;
+  return (top + (bot - top) * fy) / 255;
+}
+
+function compileStrokes(list, width, height) {
+  const shortEdge = Math.min(width, height);
+  return list.map(({ center, radius, op }) => {
+    const r = radius * shortEdge;
+    return { cx: center[0] * width, cy: center[1] * height, r, r2: r * r, subtract: op === 'subtract' };
+  });
+}
+
+function applyStrokes(alpha, px, py, strokes) {
+  for (let s = 0; s < strokes.length; s++) {
+    const st = strokes[s];
+    const dx = px - st.cx;
+    const dy = py - st.cy;
+    const d2 = dx * dx + dy * dy;
+    if (d2 >= st.r2) continue;
+    const t = Math.max(0, Math.sqrt(d2) / st.r * 4 - 3);
+    const w = 1 - t * t * (3 - 2 * t);
+    if (st.subtract) alpha *= (1 - w);
+    else if (w > alpha) alpha = w;
+  }
+  return alpha;
+}
+
+function activeBounds(width, height, aiBytes, strokes) {
+  let minX = width, minY = height, maxX = 0, maxY = 0;
+  if (aiBytes) {
+    let gMinX = AI_SIDE, gMinY = AI_SIDE, gMaxX = -1, gMaxY = -1;
+    for (let y = 0; y < AI_SIDE; y++) {
+      const row = y * AI_SIDE;
+      for (let x = 0; x < AI_SIDE; x++) {
+        if (aiBytes[row + x] > 0) {
+          if (x < gMinX) gMinX = x;
+          if (x > gMaxX) gMaxX = x;
+          if (y < gMinY) gMinY = y;
+          if (y > gMaxY) gMaxY = y;
+        }
+      }
+    }
+    if (gMaxX >= gMinX) {
+      minX = Math.max(0, Math.floor((gMinX - 1) * width / AI_SIDE));
+      minY = Math.max(0, Math.floor((gMinY - 1) * height / AI_SIDE));
+      maxX = Math.min(width, Math.ceil((gMaxX + 2) * width / AI_SIDE));
+      maxY = Math.min(height, Math.ceil((gMaxY + 2) * height / AI_SIDE));
+    }
+  }
+  for (const st of strokes) {
+    if (st.subtract) continue;
+    minX = Math.min(minX, Math.max(0, Math.floor(st.cx - st.r)));
+    minY = Math.min(minY, Math.max(0, Math.floor(st.cy - st.r)));
+    maxX = Math.max(maxX, Math.min(width, Math.ceil(st.cx + st.r)));
+    maxY = Math.max(maxY, Math.min(height, Math.ceil(st.cy + st.r)));
+  }
+  if (maxX <= minX || maxY <= minY) return { left: 0, top: 0, w: 0, h: 0 };
+  // Add 1px margin for edgeLift neighbors when sharpening is active
+  const left = Math.max(0, minX - 1);
+  const top = Math.max(0, minY - 1);
+  const right = Math.min(width, maxX + 1);
+  const bottom = Math.min(height, maxY + 1);
+  return { left, top, w: right - left, h: bottom - top };
+}
+
+// Compute tight bounding box for the baseline patch and sample the 320x320 AI
+// mask on the fly so 45-100 MP frames avoid allocating a full-res mask buffer.
+export async function protectRegion(original, clean, file, { center, radius, regions, mode, strength = 0 }) {
+  const auto = mode === 'subject';
+  const normalized = normalizeRegions({ center, radius, regions }, { auto });
+  if (![0, 1, 2].includes(strength)) throw Error('Invalid sharpening level');
   const { width, height } = await checkTiff(original);
   const m = await sharp(clean).metadata();
   const { icc } = await sharp(original).metadata();
   if (!icc || !m.icc?.equals(icc)) throw Error('保护区与基准的色彩配置不一致 / ICC profile mismatch');
   if (m.width !== width || m.height !== height || m.depth !== 'ushort' || m.channels !== 3 ||
       (m.orientation ?? 1) !== 1 || (m.pages ?? 1) !== 1) throw Error('Version mismatch');
-  const r = (radius??0) * Math.min(width, height);
-  const cx = (center?.[0]??0) * width, cy = (center?.[1]??0) * height;
-  const left = auto?0:Math.max(0, Math.floor(cx - r)), top = auto?0:Math.max(0, Math.floor(cy - r));
-  const w = auto?width:Math.min(width, Math.ceil(cx + r)) - left;
-  const h = auto?height:Math.min(height, Math.ceil(cy + r)) - top;
-  let mask,subject;
-  if(auto){
-    const {bytes,coverage}=await detectSubject(original);
-    mask=await sharp(bytes,{raw:{width:320,height:320,channels:1}})
-      .resize(width,height,{fit:'fill',kernel:'linear'}).greyscale().raw().toBuffer();
-    subject={model:'u2netp',coverage};
+
+  let aiBytes = null, subject;
+  if (auto) {
+    const det = await detectSubject(original);
+    aiBytes = det.bytes;
+    subject = { model: 'u2netp', coverage: det.coverage };
   }
+
+  const strokes = compileStrokes(normalized, width, height);
+  const { left, top, w, h } = activeBounds(width, height, aiBytes, strokes);
+
   const read = async pipe => {
     const buf = await pipe.toColourspace('rgb16').raw({ depth: 'ushort' }).toBuffer();
     return new Uint16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2);
   };
   const data = await read(sharp(clean, { ignoreIcc: true }));
-  const patch = await read(sharp(original, { ignoreIcc: true }).extract({ left, top, width: w, height: h }));
-  // A manual circle can supplement a missed subject. Take the union, so it
-  // cannot weaken protection already present in the model's mask.
-  for (let y = 0; y < h; y++) {
-    const dy = top + y + 0.5 - cy;
-    for (let x = 0; x < w; x++) {
-      const dx = left + x + 0.5 - cx;
-      const d2 = dx * dx + dy * dy;
-      const pixel = y * w + x;
-      let alpha = mask ? mask[pixel]/255 : 0;
-      if (d2 < r*r) {
-        const t = Math.max(0, Math.sqrt(d2) / r * 4 - 3);
-        alpha = Math.max(alpha,1-t*t*(3-2*t));
-        if(mask)mask[pixel]=Math.round(255*alpha);
+
+  if (w > 0 && h > 0) {
+    const patch = await read(sharp(original, { ignoreIcc: true }).extract({ left, top, width: w, height: h }));
+    const invW = 1 / width, invH = 1 / height;
+    for (let y = 0; y < h; y++) {
+      const py = top + y + 0.5;
+      const v = py * invH;
+      for (let x = 0; x < w; x++) {
+        const px = left + x + 0.5;
+        let alpha = aiBytes ? sampleAiMask(aiBytes, px * invW, v) : 0;
+        if (strokes.length) alpha = applyStrokes(alpha, px, py, strokes);
+        if (alpha <= 0) continue;
+        if (alpha > 1) alpha = 1;
+        const pixel = y * w + x;
+        let i = ((top + y) * width + left + x) * 3;
+        let j = pixel * 3;
+        const lift = strength && alpha > 0.5 && x > 0 && x + 1 < w && y > 0 && y + 1 < h ?
+          edgeLift(patch, j, w * 3, strength) * (2 * alpha - 1) : 0;
+        for (let c = 0; c < 3; c++, i++, j++)
+          data[i] = Math.round(patch[j] + (1 - alpha) * (data[i] - patch[j]) + alpha * lift);
       }
-      if(alpha===0)continue;
-      let i = ((top + y) * width + left + x) * 3;
-      let j = pixel * 3;
-      const lift = strength && alpha>.5 && x>0 && x+1<w && y>0 && y+1<h ?
-        edgeLift(patch,j,w*3,strength)*(2*alpha-1) : 0;
-      for (let c = 0; c < 3; c++, i++, j++)
-        data[i] = Math.round(patch[j] + (1-alpha)*(data[i]-patch[j]) + alpha*lift);
     }
   }
-  if(mask){
-    await sharp(mask,{raw:{width,height,channels:1}}).resize(2000,2000,{fit:'inside',withoutEnlargement:true})
-      .greyscale().png().toFile(join(dirname(file),'subject.png'));
+
+  if (aiBytes) {
+    const scale = Math.min(1, 2000 / Math.max(width, height));
+    const pw = Math.max(1, Math.round(width * scale));
+    const ph = Math.max(1, Math.round(height * scale));
+    const pStrokes = compileStrokes(normalized, pw, ph);
+    const previewMask = Buffer.alloc(pw * ph);
+    let fg = 0;
+    const invPw = 1 / pw, invPh = 1 / ph;
+    for (let y = 0; y < ph; y++) {
+      const py = y + 0.5, v = py * invPh, row = y * pw;
+      for (let x = 0; x < pw; x++) {
+        const px = x + 0.5;
+        let alpha = sampleAiMask(aiBytes, px * invPw, v);
+        if (pStrokes.length) alpha = applyStrokes(alpha, px, py, pStrokes);
+        const byte = Math.max(0, Math.min(255, Math.round(255 * alpha)));
+        previewMask[row + x] = byte;
+        if (byte >= 128) fg++;
+      }
+    }
+    if (normalized.length) {
+      subject.coverage = Math.round(1000 * fg / (pw * ph)) / 10;
+    }
+    await sharp(previewMask, { raw: { width: pw, height: ph, channels: 1 } })
+      .greyscale().png().toFile(join(dirname(file), 'subject.png'));
   }
+
   await sharp(data, { raw: { width, height, channels: 3 } }).toColourspace('rgb16')
     .tiff({ compression: 'lzw' }).toFile(file);
   await tagOutput(file, icc);
