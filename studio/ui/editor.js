@@ -12,7 +12,12 @@ function titleOf(f,engine,names){
  const qa=f?.versions[engine]
  if(qa?.grade)return t('gradePrefix',{n:grades(f).indexOf(engine)+1,base:titleOf(f,qa.grade.base,names)})
  if(qa?.psReturn)return 'Photoshop · '+(Object.keys(f.versions).filter(k=>f.versions[k].psReturn).indexOf(engine)+1)
- if(qa?.protection)return t('protectedName',{n:Object.keys(f.versions).filter(k=>f.versions[k].protection).indexOf(engine)+1,base:names[qa.protection.base]})
+ if(qa?.protection){
+  const p=qa.protection
+  const label=t(qa.subject?(p.center||p.regions?.length?'subjectMixedName':'subjectName'):'protectedName',
+   {n:Object.keys(f.versions).filter(k=>f.versions[k].protection).indexOf(engine)+1,base:names[p.base]})
+  return p.strength?label+' · '+t('edgeLevel'+p.strength):label
+ }
  return names[engine]||''
 }
 function load(key,f,force){

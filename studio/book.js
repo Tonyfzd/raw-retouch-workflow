@@ -13,7 +13,8 @@ import { photoshopEnabled, handoffPhotoshop } from './photoshop.js';
 import { eligible, stageDng, verifyDng } from './recovery.js';
 import { group } from './vision.js';
 import { engines, processFrame, reviewVersion, hash, guard } from './process.js';
-import { validateRegion } from './protect.js';
+import { normalizeRegions } from './protect.js';
+import { installed } from '../subject/model.js';
 
 export const supported=name=>isRaw(name)||/\.(jpg|jpeg|png|tiff?|webp)$/i.test(name);
 const pending=j=>['running','queued','blocked'].includes(j.status);
@@ -208,8 +209,22 @@ export class Book {
       const f=get(p.items,a.frame);
       if(!engines.includes(a.base)||a.base==='original'||!f.versions[a.base]||!f.versions.original)
         throw Error('请先选择一张降噪版本 / Select a denoised version');
-      validateRegion(a.center,a.radius);
-      const protection={base:a.base,center:[...a.center],radius:a.radius};
+      const auto=a.mode==='subject';
+      if(a.mode!==undefined&&!auto)throw Error('Invalid protection mode');
+      if(a.strength!==undefined&&![0,1,2].includes(a.strength))throw Error('Invalid sharpening level');
+      const protection={base:a.base};
+      const normalized=normalizeRegions({center:a.center,radius:a.radius,regions:a.regions},{auto});
+      // Keep the existing version key when Studio reopens a legacy single circle.
+      if(normalized.length>1||normalized[0]?.op==='subtract'){
+        protection.regions=normalized;
+      }else if(normalized.length){
+        Object.assign(protection,{center:[...normalized[0].center],radius:normalized[0].radius});
+      }
+      if(auto){
+        if(!installed())throw Error('请先运行 npm run setup:subject / Run npm run setup:subject first');
+        protection.mode='subject';
+      }
+      if(a.strength)protection.strength=a.strength;
       const engine='protect-'+createHash('sha256').update(JSON.stringify(protection)).digest('hex').slice(0,16);
       if(!f.versions[engine])this.enqueue(p,f,'version',engine,undefined,protection);
     }else if(a.op==='grade'||a.op==='gradeBatch'){
