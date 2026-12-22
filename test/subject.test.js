@@ -170,13 +170,25 @@ test('Real CPU inference, multi-add and subtract edits, mask preview and grade s
     assert.equal(second[42*640+64],255);
     assert.ok(second.every((v,i)=>v>=first[i]));
 
+    // A lone eraser must not be saved as a legacy additive circle.
+    const erase={center:[300/640,230/420],radius:.08,op:'subtract'};
+    const erased=await act('protect',{...opts,regions:[erase]});
+    const reduced=await mask(erased);
+    assert.deepEqual(f.versions[erased].qa.protection.regions,[erase]);
+    assert.equal(reduced[230*640+300],0);
+    assert.ok(reduced.every((v,i)=>v<=first[i]));
+    assert.equal(reduced[108*640+310],first[108*640+310]);
+    const foreground=reduced.reduce((count,v)=>count+Number(v>=128),0);
+    assert.equal(f.versions[erased].qa.subject.coverage,Math.round(1000*foreground/reduced.length)/10);
+    assert.equal(f.choice,'local');
+
     // Multi-region AI refinement: add two missed corners AND erase a center patch
     const refined=await act('protect',{
       ...opts,
       regions:[
         {center:[.1,.1],radius:.1,op:'add'},
         {center:[.9,.1],radius:.1,op:'add'},
-        {center:[300/640,230/420],radius:.08,op:'subtract'}
+        erase
       ]
     });
     const third=await mask(refined);
