@@ -2,6 +2,15 @@
 
 [简体中文](studio.md) · **English** · [Home](../README.en.md)
 
+## Genre-aware adaptive denoising (v1.2 preview)
+
+1. Choose a genre in the Denoise Lab, then render and open a denoised candidate. Switching genres changes review guidance without rewriting existing images or delivery choices.
+2. Adaptive denoise starts off. Light keeps more baseline grain, Balanced favors lines and Strong relies more on the denoised candidate. Strong may lose subtle detail. Start with sharpening off.
+3. With no strokes, choose **Adaptive full frame** for a star field or building. Alternatively, use manual regions or the optional AI subject mask. Areas outside the mask keep the denoised image. White indicates where blending is allowed. The actual blend varies by pixel. Each candidate records its genre and level.
+4. At 100%, check faint stars, window grids, feather strands or wing veins. Stars with neighboring bright pixels get extra weight. A single exposure cannot reliably distinguish a single-pixel star from a hot pixel. Check adjacent frames.
+
+The CPU blends existing pixels using local edges, ridges and isolated peaks in a 3 × 3 neighborhood. Full-frame and manual modes require no model. The four new genre thresholds are experimental and need checking against your own photos.
+
 ## AI subject protection and adaptive sharpening
 
 1. Run `npm ci` in the project root. For automatic detection, run `npm run setup:subject` and restart Studio. Setup downloads a pinned ONNX Runtime Web release and the [compact U²-Net weights from rembg](https://github.com/danielgatis/rembg/releases/tag/v0.0.0). Inference runs locally on the CPU. No photo upload or API key is required.
@@ -54,7 +63,7 @@ Measurements use 100 × 100 patches. Readouts include mean brightness, [bright p
 ## 调色工作室 · Color editor
 
 1. Choose a frame and open **调色工作室**, or select a variant in the denoise lab and click **继续调色**. The **底图** menu switches between the baseline and available denoised images.
-2. Pick one of ten thumbnails based on the [grading guide](grading.en.md). Each look replaces the current global settings. Undo restores the previous settings. Local masking and Photoshop instructions in the guide remain separate.
+2. Pick one of fourteen thumbnails based on the [grading guide](grading.en.md). Each look replaces the current global settings. Undo restores the previous settings. Local masking and Photoshop instructions in the guide remain separate.
 3. **光线** controls exposure in 0.01 EV steps, contrast, highlights, shadows, whites and blacks. **自动明暗** estimates exposure, highlights and shadows from the base preview. **色彩** controls warmth, tint, vibrance, saturation and monochrome blending. **分色饱和度** adjusts red, orange, yellow, green, cyan, blue, purple and magenta. Click a numeric value to reset that control.
 4. Drag the **前后对比** divider. RGB histograms and clipping percentages use the graded preview. **曝光警告** shows pixels with a clipped high channel in red and pure black pixels in blue. Overlays stay out of exports.
 5. **生成全尺寸版本** queues a separate 16-bit sRGB TIFF. For RAW files, the first run develops the full sensor data through LibRaw. The result may differ from an embedded preview. Color adjustments operate on developed RGB. Clipped channels cannot be recovered. Import an existing rendered TIFF to preserve Lightroom edits.
@@ -108,6 +117,10 @@ The denoise lab remembers a subject per project. It updates guidance for existin
 | [Overcast](../.agents/skills/shibaraw-overcast/SKILL.md) | `overcast` | 4 | 82-115% | 1.2 | `local` |
 | [High-contrast landscape](../.agents/skills/shibaraw-landscape/SKILL.md) | `landscape` | 3 | 90-118% | 1.2 | `refine` |
 | [Night neon](../.agents/skills/shibaraw-night/SKILL.md) | `night` | 2 | 78-112% | 0.8 | `local` |
+| [Stars & Milky Way](../.agents/skills/shibaraw-astro/SKILL.md) | `astro` | 2 | 92-110% | 0.7 | `local` |
+| [Architecture](../.agents/skills/shibaraw-architecture/SKILL.md) | `architecture` | 3 | 92-108% | 1 | `local` |
+| [Birds & wildlife](../.agents/skills/shibaraw-wildlife/SKILL.md) | `wildlife` | 3 | 93-112% | 0.9 | `local` |
+| [Macro & insects](../.agents/skills/shibaraw-macro/SKILL.md) | `macro` | 2 | 94-109% | 0.8 | `local` |
 
 Open the repository in a client that recognizes project skills or point the agent to one of the linked instructions. Select the subject in Studio. No color preset is applied automatically.
 

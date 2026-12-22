@@ -13,7 +13,7 @@ import { photoshopEnabled, handoffPhotoshop } from './photoshop.js';
 import { eligible, stageDng, verifyDng } from './recovery.js';
 import { group } from './vision.js';
 import { engines, processFrame, reviewVersion, hash, guard } from './process.js';
-import { normalizeRegions } from './protect.js';
+import { normalizeRegions, normalizeAdaptive } from './protect.js';
 import { installed } from '../subject/model.js';
 
 export const supported=name=>isRaw(name)||/\.(jpg|jpeg|png|tiff?|webp)$/i.test(name);
@@ -210,10 +210,12 @@ export class Book {
       if(!engines.includes(a.base)||a.base==='original'||!f.versions[a.base]||!f.versions.original)
         throw Error('请先选择一张降噪版本 / Select a denoised version');
       const auto=a.mode==='subject';
-      if(a.mode!==undefined&&!auto)throw Error('Invalid protection mode');
+      const adaptive=normalizeAdaptive(a);
       if(a.strength!==undefined&&![0,1,2].includes(a.strength))throw Error('Invalid sharpening level');
       const protection={base:a.base};
-      const normalized=normalizeRegions({center:a.center,radius:a.radius,regions:a.regions},{auto});
+      if(adaptive)protection.adaptive=adaptive;
+      if(a.mode==='frame')protection.mode='frame';
+      const normalized=a.mode==='frame'?[]:normalizeRegions({center:a.center,radius:a.radius,regions:a.regions},{auto});
       // Keep the existing version key when Studio reopens a legacy single circle.
       if(normalized.length>1||normalized[0]?.op==='subtract'){
         protection.regions=normalized;

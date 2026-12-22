@@ -173,6 +173,7 @@ button.danger{color:#f0a8a8;border-color:#5a3737}button.danger:hover{background:
 .look{flex-direction:column;gap:3px;overflow:hidden;font-size:12px;padding:3px 3px 5px;background:#1c1f22}
 .look canvas{width:100%;height:clamp(42px,6.2vh,90px);object-fit:cover;border-radius:4px}
 .look.active{border-color:var(--accent)}
+.look span{max-width:100%;overflow-wrap:anywhere}
 .color-history{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
 .chip{display:inline-flex;align-items:center;gap:2px}
 .chip .icon{padding:4px 6px;font-size:13px}

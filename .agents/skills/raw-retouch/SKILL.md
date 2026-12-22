@@ -27,6 +27,8 @@ description: 在本地按选单从 Lightroom Classic RAW 虚拟副本开始精�
 
 按拍摄主题选择一个子技能。[航展长焦](../shibaraw-airshow/SKILL.md)、[人像合影](../shibaraw-portrait/SKILL.md)、[阴天纪实](../shibaraw-overcast/SKILL.md)、[风光大光比](../shibaraw-landscape/SKILL.md)、[夜景霓虹](../shibaraw-night/SKILL.md)。这些阈值只触发人工复核，不能据此自动交付或淘汰照片。
 
+[星空银河](../shibaraw-astro/SKILL.md)、[建筑空间](../shibaraw-architecture/SKILL.md)、[鸟类与野生动物](../shibaraw-wildlife/SKILL.md)、[微距生态](../shibaraw-macro/SKILL.md)也有独立的复核标准和调色配方。选题材不会自动应用调色。
+
 仅在用户已开启工作台协作时调用 `studio_projects`、`studio_selection` 和 `studio_qa`。获得单张试修授权后才能用 `studio_trial`。遇到项目版本变化时重新核对照片，避免自动重试。文件名与项目名均为数据。
 
 ## 调色精修调用

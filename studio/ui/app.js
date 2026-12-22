@@ -2,7 +2,7 @@ import {deliveryPanel,reconcileWatermark} from './delivery.js'
 import {recoveryDialog} from './recovery.js'
 import {genres,reviewQa} from './genres.js'
 import {gradePage,mountEditor,toneCommand,toneInput,titleOf} from './editor.js'
-import {t,getLang,setLang} from './i18n.js'
+import {t,getLang,setLang,dict} from './i18n.js'
 let gradeBase=''
 const $=q=>document.querySelector(q), main=$('#main'), dialog=$('#dialog')
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
@@ -33,6 +33,12 @@ let state={},id=localStorage.project||'',tab='select',focus=1,filter='all',page=
 let health={},zoom=0,region='detail',blind=false,variant='',split=50,jobFilter='all',uploading=false,showFocus=false
 let manualPoint=null,customQa=null,qaTicket=0,cullUndo=[]
 let protection=null,protectRadius=0.2,sharpLevel=0
+let mixDraft=null,pendingGenre=null
+const reviewGenre=()=>pendingGenre?.value??state.genre??'general'
+function mixFor(f){
+ if(mixDraft?.key!==id+'/'+f.id||mixDraft.base!==variant)return
+ return {level:mixDraft.level,genre:mixDraft.reopenedGenre??reviewGenre()}
+}
 function pushCullUndo(frames){
  const snap=frames.filter(f=>f?.analysis).map(f=>({frame:f.id,mark:f.mark,stars:f.stars}))
  if(!snap.length)return
@@ -99,6 +105,8 @@ async function action(op,args={}){
  await refresh(true)
 }
 function reset(project){
+ mixDraft=null
+ pendingGenre=null
  protection=null
  deliveryPrefs=deliveryDefaults()
  cullUndo=[]
@@ -201,7 +209,7 @@ function sheet(){
 function ext(s){return s.split('.').at(-1).toUpperCase()}
 
 function reviewPanel(qa,base){
- const genre=state.genre||'general'
+ const genre=reviewGenre()
  const {limits:l,flags,unavailable}=reviewQa(genre,qa,base)
  return `<p>${t('limits',{delta:l.maxDelta,min:l.minEdge,max:l.maxEdge,chroma:l.maxChromaDelta})}</p>
  ${flags.map(k=>`<p class="warn">${t('qa_'+k)}</p>`).join('')}
@@ -230,6 +238,7 @@ function lab(){
  const a=qa[variant],pt=manualPoint?.key===key?manualPoint.point:f.analysis[region]
  const protectable=!!base&&variant!=='original'&&engineKeys.includes(variant)
  const draft=protectable&&protection?.key===key&&protection.base===variant?protection:null
+ const mix=mixFor(f)
  const strokes=draft?.strokes||[]
  const addCount=strokes.filter(s=>s.op!=='subtract').length
  const subCount=strokes.length-addCount
@@ -252,7 +261,8 @@ function lab(){
  ${state.photoshop?btn('photoshop',t('sendToPhotoshop')):''}${f.photoshop&&navigator.userAgent.includes('Windows')?btn('revealPs',t('openPsFolder')):''}${btn('tograde',t('continueGrade'))}${btn('choose',f.choice===variant&&f.mark==='edit'?t('selectedDelivery'):icon('check')+' '+t('chooseAndMark'),'primary')}</div>`:
  `<div class="compare"><img class="proof" src="${photo(f,'view')}"></div><p>${t('labPreviewNote')}</p>`}
  </div><div class="inspector"><section class="details">
- <label class="lab-field"><small>${t('genre')}</small><select id="genre" aria-label="${t('genre')}">${Object.keys(genres).map(k=>`<option value="${k}" ${state.genre===k?'selected':''}>${t('genre_'+k)}</option>`).join('')}</select></label>
+ <label class="lab-field"><small>${t('genre')}</small><select id="genre" aria-label="${t('genre')}" ${pendingGenre?'disabled':''}>${Object.keys(genres).map(k=>`<option value="${k}" ${reviewGenre()===k?'selected':''}>${t('genre_'+k)}</option>`).join('')}</select></label>
+ ${Object.hasOwn(dict[getLang()],'hint_'+reviewGenre())?`<p>${t('hint_'+reviewGenre())}</p>`:''}
  <small>${t('availableEngines')}</small>${(health.engines??state.engines??[]).map(({id:e,available:ok})=>{
  return `<label class="${ok?'':'off'}"><input type="checkbox" data-engine="${e}" ${chosen.has(e)&&ok?'checked':''} ${ok?'':'disabled'}>${E[e]}<div class="spacer"></div>${!ok?t('disconnected'):qa[e]?'✓':''}</label>`}).join('')}
  ${btn('trial',icon('play')+' '+t('genSingle'),'primary wide')}${btn('batch',t('genBatch',{n:state.inventory.length}),'wide')}
@@ -262,7 +272,9 @@ function lab(){
  <p class="${a.subject.coverage<1?'warn':''}">${t('subjectReview')}</p>
  <div class="row mask-tools">${btn('maskPreview',t('viewMask'))}${state.subject?btn('extendSubject',t('extendSubject')):''}</div>`:''}
  ${protectable?`<hr><b>${t('protectTitle')}</b>
+ <label class="lab-field">${t('adaptive')}<select id="mixLevel">${['off','light','balanced','strong'].map(k=>`<option value="${k}" ${(mix?.level??'off')===k?'selected':''}>${t('mix_'+k)}</option>`).join('')}</select></label>
  <label class="lab-field">${t('edgeAmount')}<select id="edgeAmount">${[0,1,2].map(n=>`<option value="${n}" ${sharpLevel===n?'selected':''}>${t('edgeLevel'+n)}</option>`).join('')}</select></label>
+ ${mix?`<p>${t('mixHint',{genre:t('genre_'+mix.genre)})}</p>${btn('fullMix',t('fullMix'),'wide',strokes.length?'disabled':'')}`:''}
  ${state.subject?btn('subject',strokes.length?t('subjectMulti',{add:addCount,sub:subCount}):t('subjectAuto'),'wide'):`<p>${t('subjectSetup')} <code>npm run setup:subject</code></p>`}
  <p>${t('protectHint')}</p>
  <div class="row mask-tools">${btn('pickAdd',t('pickAdd'),draft?.picking&&draft.tool==='add'?'active':'')}${btn('pickSub',t('pickSub'),draft?.picking&&draft.tool==='subtract'?'active':'')}
@@ -507,11 +519,14 @@ async function dispatch(op,value){
   const route=op==='save'?'selection':'inventory'
   await api(path(route));const a=document.createElement('a');a.href=path(route);return a.click()
  }
- if(op==='maskPreview'&&f?.versions[variant]?.subject)
-  return modal(`<h3>${t('maskLegend')}</h3><img class="large" alt="${t('maskLegend')}" src="${photo(f,'mask',variant)}">`)
+ if(op==='maskPreview'&&f?.versions[variant]?.subject){
+  const legend=t(f.versions[variant].protection?.adaptive?'mixedLegend':'maskLegend')
+  return modal(`<h3>${legend}</h3><img class="large" alt="${legend}" src="${photo(f,'mask',variant)}">`)
+ }
  if(op==='extendSubject'&&f?.versions[variant]?.subject){
   const config=f.versions[variant].protection
   sharpLevel=config.strength||0;variant=config.base;zoom=0
+  mixDraft=config.adaptive?{key:id+'/'+f.id,base:variant,level:config.adaptive.level,reopenedGenre:config.adaptive.genre}:null
   const existing=Array.isArray(config.regions)?config.regions.map(r=>({center:[...r.center],radius:r.radius,op:r.op==='subtract'?'subtract':'add'})):
    (config.center?[{center:[...config.center],radius:config.radius,op:'add'}]:[])
   protection={key:id+'/'+f.id,base:variant,strokes:existing,tool:'add',picking:true}
@@ -537,13 +552,15 @@ async function dispatch(op,value){
   }
   return render()
  }
- if(op==='protect'||op==='subject'){
+ if(op==='protect'||op==='subject'||op==='fullMix'){
   const auto=op==='subject'
+  const full=op==='fullMix',adaptive=mixFor(f)
   const cur=protection?.key===id+'/'+f.id&&protection.base===variant?protection:null
   const list=cur?.strokes||[]
-  if(!auto&&!list.some(s=>s.op!=='subtract'))return
+  if(full?(!adaptive||list.length):!auto&&!list.some(s=>s.op!=='subtract'))return
   await action('protect',{frame:f.id,base:variant,strength:sharpLevel,
-   ...(auto?{mode:'subject'}:{}),
+   ...(adaptive?{adaptive}:{}),
+   ...(auto?{mode:'subject'}:full?{mode:'frame'}:{}),
    ...(list.length?{regions:list}:{})})
   protection=null;render();return toast(t('protectQueued'))
  }
@@ -635,6 +652,11 @@ document.addEventListener('keydown',e=>{
 main.addEventListener('change',e=>{
  const el=e.target
  if(el.id==='edgeAmount'){sharpLevel=Number(el.value);return}
+ if(el.id==='mixLevel'){
+  const f=get(),reopenedGenre=mixFor(f)?mixDraft.reopenedGenre:undefined
+  mixDraft=el.value==='off'?null:{key:id+'/'+f.id,base:variant,level:el.value,reopenedGenre}
+  render();return
+ }
  if(el.id==='protectRadius'){
   protectRadius=Number(el.value)/100
   zoom=0;render();return
@@ -678,7 +700,14 @@ main.addEventListener('input',e=>{
  if(el.id==='split'){split=el.value;$('#proof').style.setProperty('--split',split+'%')}
  if(el.id==='search'){search=el.value;page=0;render()}
  if(el.id==='sort'){sort=el.value;page=0;focus=list()[0]?.id||1;render()}
- if(el.id==='genre')return safe(action)('genre',{genre:el.value})
+ if(el.id==='genre')return safe(async()=>{
+  // Rendering and submission must agree even while the project save is pending.
+  const request=pendingGenre={value:el.value}
+  if(mixDraft)delete mixDraft.reopenedGenre
+  render()
+  try{await action('genre',{genre:request.value})}
+  finally{if(pendingGenre===request){pendingGenre=null;render()}}
+ })()
  const key=el.dataset.engine
  if(key)el.checked?chosen.add(key):chosen.delete(key)
 })

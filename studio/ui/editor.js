@@ -1,6 +1,6 @@
 import { settings, presets, groups, limits, transform, autoLight } from './color.js'
 import { matchReference } from './reference.js'
-import { toXmp, fromXmp, exportRecipe, parseRecipe } from './xmp.js'
+import { toXmp, fromXmp, exportRecipe, parseRecipe, GENRES } from './xmp.js'
 import { t } from './i18n.js'
 
 const $=s=>document.querySelector(s)
@@ -16,7 +16,9 @@ function titleOf(f,engine,names){
   const p=qa.protection
   const label=t(qa.subject?(p.center||p.regions?.length?'subjectMixedName':'subjectName'):'protectedName',
    {n:Object.keys(f.versions).filter(k=>f.versions[k].protection).indexOf(engine)+1,base:names[p.base]})
-  return p.strength?label+' · '+t('edgeLevel'+p.strength):label
+  const scope=p.mode==='frame'?t('fullMix')+' · '+names[p.base]:label
+  const recipe=p.adaptive?' · '+t('genre_'+p.adaptive.genre)+' · '+t('mixName_'+p.adaptive.level):''
+  return scope+recipe+(p.strength?' · '+t('edgeLevel'+p.strength):'')
  }
  return names[engine]||''
 }
@@ -29,6 +31,7 @@ function load(key,f,force){
      const v=JSON.parse(localStorage.getItem(key))
      if(v&&(v.base==='original'||Object.hasOwn(f.versions,v.base)&&!f.versions[v.base].grade)){
        d.base=v.base;d.params=settings(v.params)
+       if(GENRES.includes(v.genre))d.genre=v.genre
      }
    }catch{}
    drafts.set(key,d)
@@ -41,14 +44,14 @@ function load(key,f,force){
  return d
 }
 function persist(d){
- try{localStorage.setItem(editor.key,JSON.stringify({base:d.base,params:d.params}))}
+ try{localStorage.setItem(editor.key,JSON.stringify({base:d.base,params:d.params,genre:d.genre}))}
  catch{editor.toast(t('draftSaveFailed'))}
 }
-function update(d,params,base=d.base){
- if(base===d.base&&JSON.stringify(d.params)===JSON.stringify(params))return
- d.undo.push({base:d.base,params:d.params})
+function update(d,params,base=d.base,genre=d.genre){
+ if(base===d.base&&d.genre===genre&&JSON.stringify(d.params)===JSON.stringify(params))return
+ d.undo.push({base:d.base,params:d.params,genre:d.genre})
  if(d.undo.length>40)d.undo.shift()
- d.redo=[];d.params=params;d.base=base
+ d.redo=[];d.params=params;d.base=base;d.genre=genre
 }
 function sliders(d){
  return Object.entries(groups[d.section][1]).map(([k])=>{
@@ -171,7 +174,7 @@ function mountEditor(){
      const isXmp=file.name.toLowerCase().endsWith('.xmp')||text.trimStart().startsWith('<')
      const loaded=isXmp?fromXmp(text):parseRecipe(JSON.parse(text))
      d.refNote=loaded.name?loaded.name:''
-     update(d,settings(loaded.params))
+     update(d,settings(loaded.params),d.base,loaded.genre??null)
      persist(d)
      target.render()
      target.toast(isXmp?t('xmpLoaded'):t('recipeLoaded'))
@@ -247,7 +250,7 @@ function toneInput(el){
  if(!k)return
  if(point!==el){
    point=el
-   d.undo.push({base:d.base,params:d.params})
+   d.undo.push({base:d.base,params:d.params,genre:d.genre})
    if(d.undo.length>40)d.undo.shift()
    d.redo=[]
  }
@@ -264,7 +267,7 @@ async function toneCommand(op,value){
  if(op==='ref'){if(!input)return toast(t('waitBaseLoad'));return $('#refInput').click()}
  if(op==='upload')return $('#recipeInput').click()
  if(op==='download'){
-   const json=JSON.stringify(exportRecipe({denoiser:editor.engines[d.base]?d.base:'original',params}),null,2)
+   const json=JSON.stringify(exportRecipe({genre:d.genre??editor.state.genre,denoiser:editor.engines[d.base]?d.base:'original',params}),null,2)
    const a=document.createElement('a')
    a.href=URL.createObjectURL(new Blob([json],{type:'application/json'}))
    a.download='ShibaRAW-recipe.json'
@@ -288,7 +291,7 @@ async function toneCommand(op,value){
    if(!name||!name.trim())return
    if(editor.state.profiles?.some(p=>p.name.toLowerCase()===name.trim().toLowerCase())&&
       !await ask(t('replaceProfile',{name:name.trim()})))return
-   await action('saveProfile',{profile:{name:name.trim(),denoiser:editor.engines[d.base]?d.base:'original',params}})
+   await action('saveProfile',{profile:{name:name.trim(),genre:d.genre??editor.state.genre,denoiser:editor.engines[d.base]?d.base:'original',params}})
    return toast(t('profileSaved',{name:name.trim()}))
  }
  if(op==='applyProfile'){
@@ -296,7 +299,7 @@ async function toneCommand(op,value){
    if(!prof)return
    d.refNote=prof.name
    const preferred=prof.denoiser
-   update(d,settings(prof.params),preferred==='original'||Object.hasOwn(f.versions,preferred)?preferred:d.base)
+   update(d,settings(prof.params),preferred==='original'||Object.hasOwn(f.versions,preferred)?preferred:d.base,prof.genre??null)
    persist(d)
    render()
    return toast(t('profileApplied',{name:prof.name}))
@@ -315,12 +318,12 @@ async function toneCommand(op,value){
  if(op==='undo'||op==='redo'){
    const prior=d[op].pop()
    if(!prior)return
-   d[op==='undo'?'redo':'undo'].push({params,base:d.base})
+   d[op==='undo'?'redo':'undo'].push({params,base:d.base,genre:d.genre})
    Object.assign(d,prior)
  }
- if(op==='reset')update(d,settings())
+ if(op==='reset')update(d,settings(),d.base,null)
  if(op==='one')update(d,{...params,[value]:0})
- if(op==='preset')update(d,settings(presets[value][1]))
+ if(op==='preset')update(d,settings(presets[value][1]),d.base,GENRES.includes(value)?value:null)
  if(op==='restore'){
    const v=f.versions[value].grade
    update(d,v.params,v.base)

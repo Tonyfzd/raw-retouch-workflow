@@ -27,6 +27,22 @@ For MCP, call `get_grade` with `{}` to list choices or `{"look":"airshow","issue
 
 ## Choose a look
 
+### Stars & Milky Way (`astro`)
+
+Preserve the colors of bright and faint stars. Hold the horizon lights and leave room for dust lanes in the shadows. Compare adjacent frames to distinguish sensor hot pixels from stars. Check a sky patch without stars for noise.
+
+### Architecture (`architecture`)
+
+Set white balance from a neutral building material. Retain light direction on façades while opening interior shadows. Check repetitive grids, masonry and rooflines for false color or double edges. The preset does not correct perspective.
+
+### Birds & wildlife (`wildlife`)
+
+Protect white plumage and keep dark feathers separated. Adjust green backgrounds gently. Check eyes, feather strands and hair at actual size. Exclude twigs from the noise sample.
+
+### Macro & insects (`macro`)
+
+Preserve specular highlights on wings and dew. Check saturated petals before adding color. Protect the plane of focus and leave bokeh soft. Check antennae and fine veins before accepting any noise reduction.
+
 ### Natural color (`natural`)
 
 For travel and documentary photos, check neutral whites and midtones first. If the image feels dull and highlights have room, try Whites +4 to +10 and Vibrance +5 to +12. If the subject still blends into the background, try a local lift of 0.10–0.25 EV. Keep separation in dark tones.

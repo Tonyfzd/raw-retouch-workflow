@@ -1,6 +1,10 @@
 // Soft review thresholds, not a quality score or a delivery decision.
 export const genres = {
   general:   { maxDelta:3, minEdge:80, maxEdge:120, maxChromaDelta:1.2 },
+  astro: { maxDelta:2, minEdge:92, maxEdge:110, maxChromaDelta:0.7 },
+  architecture: { maxDelta:3, minEdge:92, maxEdge:108, maxChromaDelta:1 },
+  wildlife: { maxDelta:3, minEdge:93, maxEdge:112, maxChromaDelta:0.9 },
+  macro: { maxDelta:2, minEdge:94, maxEdge:109, maxChromaDelta:0.8 },
   airshow:   { maxDelta:3, minEdge:90, maxEdge:115, maxChromaDelta:1 },
   portrait:  { maxDelta:3, minEdge:85, maxEdge:110, maxChromaDelta:1 },
   overcast:  { maxDelta:4, minEdge:82, maxEdge:115, maxChromaDelta:1.2 },
