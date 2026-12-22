@@ -75,6 +75,8 @@ em.running{color:#88d4ff}
 .sub span:first-child{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:70%}
 .inspector{position:sticky;top:0}
 .details{padding:16px}
+.details .lab-field{display:grid;grid-template-columns:minmax(0,1fr);gap:5px}
+.lab-field select{width:100%;min-width:0;padding:7px 8px;font-size:13px}
 .preview{width:100%;padding:0;aspect-ratio:1.56;position:relative;overflow:hidden;margin:12px 0 4px;background:#090b0c}
 .details h3{font-size:16px;margin:4px 0}
 .stars button{padding:7px 3px;font-size:19px;color:#545b61}

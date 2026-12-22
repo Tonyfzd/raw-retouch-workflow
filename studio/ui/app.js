@@ -252,7 +252,7 @@ function lab(){
  ${state.photoshop?btn('photoshop',t('sendToPhotoshop')):''}${f.photoshop&&navigator.userAgent.includes('Windows')?btn('revealPs',t('openPsFolder')):''}${btn('tograde',t('continueGrade'))}${btn('choose',f.choice===variant&&f.mark==='edit'?t('selectedDelivery'):icon('check')+' '+t('chooseAndMark'),'primary')}</div>`:
  `<div class="compare"><img class="proof" src="${photo(f,'view')}"></div><p>${t('labPreviewNote')}</p>`}
  </div><div class="inspector"><section class="details">
- <div class="row"><small>${t('genre')}</small><select id="genre" aria-label="${t('genre')}">${Object.keys(genres).map(k=>`<option value="${k}" ${state.genre===k?'selected':''}>${t('genre_'+k)}</option>`).join('')}</select></div>
+ <label class="lab-field"><small>${t('genre')}</small><select id="genre" aria-label="${t('genre')}">${Object.keys(genres).map(k=>`<option value="${k}" ${state.genre===k?'selected':''}>${t('genre_'+k)}</option>`).join('')}</select></label>
  <small>${t('availableEngines')}</small>${(health.engines??state.engines??[]).map(({id:e,available:ok})=>{
  return `<label class="${ok?'':'off'}"><input type="checkbox" data-engine="${e}" ${chosen.has(e)&&ok?'checked':''} ${ok?'':'disabled'}>${E[e]}<div class="spacer"></div>${!ok?t('disconnected'):qa[e]?'✓':''}</label>`}).join('')}
  ${btn('trial',icon('play')+' '+t('genSingle'),'primary wide')}${btn('batch',t('genBatch',{n:state.inventory.length}),'wide')}
@@ -262,7 +262,7 @@ function lab(){
  <p class="${a.subject.coverage<1?'warn':''}">${t('subjectReview')}</p>
  <div class="row mask-tools">${btn('maskPreview',t('viewMask'))}${state.subject?btn('extendSubject',t('extendSubject')):''}</div>`:''}
  ${protectable?`<hr><b>${t('protectTitle')}</b>
- <label>${t('edgeAmount')}<select id="edgeAmount">${[0,1,2].map(n=>`<option value="${n}" ${sharpLevel===n?'selected':''}>${t('edgeLevel'+n)}</option>`).join('')}</select></label>
+ <label class="lab-field">${t('edgeAmount')}<select id="edgeAmount">${[0,1,2].map(n=>`<option value="${n}" ${sharpLevel===n?'selected':''}>${t('edgeLevel'+n)}</option>`).join('')}</select></label>
  ${state.subject?btn('subject',strokes.length?t('subjectMulti',{add:addCount,sub:subCount}):t('subjectAuto'),'wide'):`<p>${t('subjectSetup')} <code>npm run setup:subject</code></p>`}
  <p>${t('protectHint')}</p>
  <div class="row mask-tools">${btn('pickAdd',t('pickAdd'),draft?.picking&&draft.tool==='add'?'active':'')}${btn('pickSub',t('pickSub'),draft?.picking&&draft.tool==='subtract'?'active':'')}

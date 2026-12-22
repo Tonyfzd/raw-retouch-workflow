@@ -10,7 +10,7 @@ Cull a shoot, develop a selected RAW file, and compare the finished photo with t
 
 ## ShibaRAW desktop workspace
 
-**v1.1.0-rc.1** · Try [AI subject protection and adaptive sharpening](docs/studio.en.md#ai-subject-protection-and-adaptive-sharpening). After `npm ci`, optionally run `npm run setup:subject` and restart Studio. Manual protection and sharpening work without a model. Inspect the mask before selecting a delivery version.
+**v1.1.0** · [AI subject protection and adaptive sharpening](docs/studio.en.md#ai-subject-protection-and-adaptive-sharpening) now supports mask previews, up to 24 ordered add or erase strokes, undo and further edits. After `npm ci`, optionally run `npm run setup:subject` and restart Studio. Manual protection and sharpening work without a model. Sharpening defaults to off. Protected areas also retain baseline noise, so inspect edges at 100% before delivery.
 
 **v1.0.0** · In the [denoise lab](docs/studio.en.md#local-protection-and-photoshop-returns), choose a detail to preserve and create a feathered version. On Windows, bring a 16-bit Photoshop TIFF back into Studio for grading. Both actions keep the current delivery choice. [RAW measurements](docs/raw.en.md#high-resolution-raw-measurements) cover 46, 61 and 102 MP files.
 
