@@ -43,16 +43,18 @@ function protectedVersions(p, f) {
     if (j.frame !== f.id || !['running', 'queued', 'blocked'].includes(j.status)) continue;
     add(j.engine);
     add(j.grade?.base);
+    add(j.grade?.mask?.version);
     add(j.protection?.base);
   }
   // Recursively keep every version referenced by the choice or pending jobs
-  // (grade base, protection base, and Photoshop return base).
+  // (grade base/mask, protection base, and Photoshop return base).
   const versions = f.versions || {};
   for (const key of keep) {
     const qa = Object.hasOwn(versions, key) ? versions[key]?.qa : null;
     if (!qa) continue;
     add(qa.protection?.base);
     add(qa.grade?.base);
+    add(qa.grade?.mask?.version);
     add(qa.psReturn?.base);
   }
   return keep;

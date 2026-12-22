@@ -1,15 +1,21 @@
 // Zero-dependency Lightroom Classic / Camera Raw XMP <-> ShibaRAW recipe converter.
 // Shared by browser Color Studio and Node.js CLI/tests (no DOM or fs calls).
-import { settings } from './color.js';
+import { settings, limits } from './color.js';
+
+// Only ShibaRAW interprets this extension. Keep Camera Raw fields interoperable.
+const studioNamespace='urn:shibaraw:grade:1';
+const framing=['straighten','cropAspect','cropZoom','cropX','cropY'];
+const fadeCode=v=>Math.max(1,Math.min(64,Math.round(v*0.0028*255)));
 
 import { genres } from './genres.js';
 export const GENRES = [...Object.keys(genres), 'sunset', 'film', 'mono'];
-export const DENOISERS = ['original', 'local', 'refine', 'median', 'guided', 'scunet', 'waifu2x'];
+export const DENOISERS = ['original', 'local', 'refine', 'chroma', 'median', 'drunet', 'scunet_onnx', 'guided', 'scunet', 'waifu2x'];
 
 const BAND_MAP = [
   ['red', 'Red'], ['orange', 'Orange'], ['yellow', 'Yellow'], ['green', 'Green'],
   ['cyan', 'Aqua'], ['blue', 'Blue'], ['purple', 'Purple'], ['magenta', 'Magenta']
 ];
+const cap = s => s[0].toUpperCase() + s.slice(1);
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const cleanText = (v, max = 120) => {
@@ -66,16 +72,52 @@ export function toXmp(inputParams, meta = {}) {
   if (s.shadows) attrs.push(`   crs:Shadows2012="${signed(s.shadows)}"`);
   if (s.whites) attrs.push(`   crs:Whites2012="${signed(s.whites)}"`);
   if (s.blacks) attrs.push(`   crs:Blacks2012="${signed(s.blacks)}"`);
+  if (s.curveShadows) attrs.push(`   crs:ParametricShadows="${signed(s.curveShadows)}"`);
+  if (s.curveDarks) attrs.push(`   crs:ParametricDarks="${signed(s.curveDarks)}"`);
+  if (s.curveLights) attrs.push(`   crs:ParametricLights="${signed(s.curveLights)}"`);
+  if (s.curveHighlights) attrs.push(`   crs:ParametricHighlights="${signed(s.curveHighlights)}"`);
   if (s.temperature) attrs.push(`   crs:IncrementalTemperature="${signed(s.temperature)}"`);
   if (s.tint) attrs.push(`   crs:IncrementalTint="${signed(s.tint)}"`);
   if (s.vibrance) attrs.push(`   crs:Vibrance="${signed(s.vibrance)}"`);
   if (s.saturation) attrs.push(`   crs:Saturation="${signed(s.saturation)}"`);
+  if (s.shadowSat || s.shadowHue) {
+    attrs.push(`   crs:SplitToningShadowHue="${s.shadowHue}"`);
+    attrs.push(`   crs:SplitToningShadowSaturation="${s.shadowSat}"`);
+  }
+  if (s.highlightSat || s.highlightHue) {
+    attrs.push(`   crs:SplitToningHighlightHue="${s.highlightHue}"`);
+    attrs.push(`   crs:SplitToningHighlightSaturation="${s.highlightSat}"`);
+  }
+  if (s.colorBalance) attrs.push(`   crs:SplitToningBalance="${signed(s.colorBalance)}"`);
   if (s.mono >= 50) attrs.push('   crs:ConvertToGrayscale="True"');
   for (const [key, crsColor] of BAND_MAP) {
+    const hueKey = 'hue' + cap(key);
+    const lumKey = 'lum' + cap(key);
+    if (s[hueKey]) attrs.push(`   crs:HueAdjustment${crsColor}="${signed(s[hueKey])}"`);
     if (s[key]) attrs.push(`   crs:SaturationAdjustment${crsColor}="${signed(s[key])}"`);
+    if (s[lumKey]) attrs.push(`   crs:LuminanceAdjustment${crsColor}="${signed(s[lumKey])}"`);
   }
 
   if (s.mono > 0 && s.mono < 50) attrs.push('   crs:ConvertToGrayscale="False"');
+  const extraKeys=framing.filter(k=>s[k]);
+  if(s.mono>0&&s.mono<100)extraKeys.push('mono');
+  if(s.fade)extraKeys.push('fade');
+  if(extraKeys.length){
+    attrs.push(`   xmlns:shiba="${studioNamespace}"`);
+    for(const k of extraKeys)attrs.push(`   shiba:${k}="${s[k]}"`);
+  }
+  const extras = [];
+  if (s.fade > 0) {
+    const liftPx = fadeCode(s.fade);
+    extras.push(
+      '   <crs:ToneCurvePV2012>',
+      '    <rdf:Seq>',
+      `     <rdf:li>0, ${liftPx}</rdf:li>`,
+      '     <rdf:li>255, 255</rdf:li>',
+      '    </rdf:Seq>',
+      '   </crs:ToneCurvePV2012>'
+    );
+  }
   return [
     '<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="ShibaRAW">',
     ' <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">',
@@ -93,6 +135,7 @@ export function toXmp(inputParams, meta = {}) {
     `     <rdf:li xml:lang="x-default">${xmlEsc(group)}</rdf:li>`,
     '    </rdf:Alt>',
     '   </crs:Group>',
+    ...extras,
     '  </rdf:Description>',
     ' </rdf:RDF>',
     '</x:xmpmeta>',
@@ -128,7 +171,10 @@ export function fromXmp(xmlText) {
   for (const [key, tag] of [
     ['contrast', 'Contrast2012'], ['highlights', 'Highlights2012'],
     ['shadows', 'Shadows2012'], ['whites', 'Whites2012'], ['blacks', 'Blacks2012'],
-    ['vibrance', 'Vibrance'], ['saturation', 'Saturation']
+    ['curveShadows', 'ParametricShadows'], ['curveDarks', 'ParametricDarks'],
+    ['curveLights', 'ParametricLights'], ['curveHighlights', 'ParametricHighlights'],
+    ['vibrance', 'Vibrance'], ['saturation', 'Saturation'],
+    ['colorBalance', 'SplitToningBalance']
   ]) {
     const v = readNum(tag, -100, 100);
     if (v !== null) out[key] = v;
@@ -137,13 +183,47 @@ export function fromXmp(xmlText) {
   if (incTemp !== null) out.temperature = incTemp;
   const incTint = readNum('IncrementalTint', -100, 100);
   if (incTint !== null) out.tint = incTint;
+  const shHue = readNum('SplitToningShadowHue', 0, 360);
+  const shSat = readNum('SplitToningShadowSaturation', 0, 100);
+  if (shHue !== null) out.shadowHue = shHue;
+  if (shSat !== null) out.shadowSat = shSat;
+  const hiHue = readNum('SplitToningHighlightHue', 0, 360);
+  const hiSat = readNum('SplitToningHighlightSaturation', 0, 100);
+  if (hiHue !== null) out.highlightHue = hiHue;
+  if (hiSat !== null) out.highlightSat = hiSat;
+
   const gray = readField('ConvertToGrayscale');
   if (/^(true|false)$/i.test(gray)) out.mono = gray.toLowerCase() === 'true' ? 100 : 0;
   for (const [key, crsColor] of BAND_MAP) {
-    const v = readNum('SaturationAdjustment' + crsColor, -100, 100);
-    if (v !== null) out[key] = v;
+    const hv = readNum('HueAdjustment' + crsColor, -100, 100);
+    if (hv !== null) out['hue' + cap(key)] = hv;
+    const sv = readNum('SaturationAdjustment' + crsColor, -100, 100);
+    if (sv !== null) out[key] = sv;
+    const lv = readNum('LuminanceAdjustment' + crsColor, -100, 100);
+    if (lv !== null) out['lum' + cap(key)] = lv;
   }
 
+  const curveBlock = /<crs:ToneCurvePV2012>[\s\S]*?<rdf:li[^>]*>\s*0\s*,\s*(\d+)\s*<\/rdf:li>/i.exec(xmlText);
+  if (curveBlock) {
+    const liftPx = Number(curveBlock[1]);
+    if (Number.isFinite(liftPx) && liftPx > 0) {
+      out.fade = Math.round(clamp(liftPx / (0.0028 * 255), 1, 60));
+    }
+  }
+
+  // Only restore finer precision when the corresponding Adobe value was not changed.
+  const desc=/<rdf:Description\b[^>]*>/i.exec(xmlText)?.[0]||'';
+  if(desc.includes(`xmlns:shiba="${studioNamespace}"`)){
+    for(const k of [...framing,'mono','fade']){
+      const match=new RegExp('\\sshiba:'+k+'="(-?[0-9]{1,3})"').exec(desc);
+      if(!match)continue;
+      const n=Number(match[1]),[lo,hi]=limits(k);
+      if(n<lo||n>hi)continue;
+      if(k==='mono'&&out.mono!==(n>=50?100:0))continue;
+      if(k==='fade'&&(!n||Number(curveBlock?.[1])!==fadeCode(n)))continue;
+      out[k]=n;
+    }
+  }
   if (!Object.keys(out).length) throw Error('XMP 未包含支持的调色参数');
   const nameMatch = /<crs:Name>[\s\S]*?<rdf:li[^>]*>([^<]+)<\/rdf:li>/i.exec(xmlText);
   const name = nameMatch ? cleanText(xmlUnesc(nameMatch[1]), 80) : '';

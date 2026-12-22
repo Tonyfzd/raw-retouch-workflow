@@ -14,6 +14,7 @@ export const genres = {
 export function reviewQa(genre,qa,baseline){
   if(!Object.hasOwn(genres,genre))throw Error('Unknown QA genre');
   const limits=genres[genre], flags=[], unavailable=[];
+  if(qa.cropped)return {genre,limits,flags,unavailable:['luma','edge','chroma'],chromaDelta:null};
   const current=qa.current??qa.shadow, original=qa.base??baseline?.shadow;
   const chromaDelta=Number.isFinite(current?.chroma)&&Number.isFinite(original?.chroma)
     ? Math.round((current.chroma-original.chroma)*100)/100 : null;

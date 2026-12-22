@@ -1,8 +1,8 @@
 import sharp from 'sharp';
-import { settings, transform } from './ui/color.js';
+import { settings, transform, hasTone, hasCrop, computeCropBox } from './ui/color.js';
 import { createReadStream } from 'node:fs';
 import { mkdir, lstat } from 'node:fs/promises';
-import { join, extname } from 'node:path';
+import { dirname, join, extname } from 'node:path';
 import { createHash } from 'node:crypto';
 import { isRaw, rawPreview, develop } from '../src/raw.js';
 import { checkTiff } from '../src/prepare.js';
@@ -133,15 +133,46 @@ async function base(f,dir,referencePreview){
   await checkTiff(file);
   return {file,developed};
 }
-async function renderColor(input,dir,params){
+async function renderColor(input,dir,params,maskOpt=null){
+  const s=settings(params);
   const {data,info:{width,height,channels}}=await sharp(input).toColourspace('rgb16')
     .raw({depth:'ushort'}).toBuffer({resolveWithObject:true});
   if(channels!==3)throw Error('调色需要 RGB 图像');
   const pixels=new Uint16Array(data.buffer,data.byteOffset,data.byteLength/2);
-  transform(pixels,3,settings(params));
+  if(hasTone(s)){
+    const orig=maskOpt?new Uint16Array(pixels):null;
+    transform(pixels,3,s);
+    if(maskOpt&&orig){
+      const maskBuf=await sharp(maskOpt.file).resize(width,height,{fit:'fill'}).greyscale().raw().toBuffer();
+      const subj=maskOpt.scope==='subject';
+      for(let p=0,i=0;p<maskBuf.length;p++,i+=3){
+        const a=maskBuf[p]/255;
+        const w=subj?a:1-a;
+        const inv=1-w;
+        pixels[i]=Math.round(orig[i]*inv+pixels[i]*w);
+        pixels[i+1]=Math.round(orig[i+1]*inv+pixels[i+1]*w);
+        pixels[i+2]=Math.round(orig[i+2]*inv+pixels[i+2]*w);
+      }
+    }
+  }
   const file=join(dir,'graded.tif');
-  await sharp(pixels,{raw:{width,height,channels}}).toColourspace('rgb16')
-    .withIccProfile('srgb').tiff({compression:'lzw'}).toFile(file);
+  let out=sharp(pixels,{raw:{width,height,channels}}).toColourspace('rgb16');
+  if(hasCrop(s)){
+    if(s.straighten){
+      const rot=await out.pipelineColourspace('rgb16').rotate(s.straighten/10,{background:{r:0,g:0,b:0}})
+        .toColourspace('rgb16').raw({depth:'ushort'}).toBuffer({resolveWithObject:true});
+      const box=computeCropBox(width,height,s,rot.info.width,rot.info.height);
+      // Sharp infers raw sample depth from the typed array, never from Buffer bytes.
+      const rgb16=new Uint16Array(rot.data.buffer,rot.data.byteOffset,rot.data.byteLength/2);
+      out=sharp(rgb16,{raw:{width:rot.info.width,height:rot.info.height,channels:3}})
+        .extract({left:box.left,top:box.top,width:box.width,height:box.height})
+        .toColourspace('rgb16');
+    }else{
+      const box=computeCropBox(width,height,s,width,height);
+      out=out.extract({left:box.left,top:box.top,width:box.width,height:box.height});
+    }
+  }
+  await out.withIccProfile('srgb').tiff({compression:'lzw'}).toFile(file);
   await checkTiff(file);
   return file;
 }
@@ -166,7 +197,14 @@ async function version(f,dir,engine,grade,protection,referencePreview,engineTogg
     }else if(grade){
       const input=f.versions[grade.base];
       if(!input)throw Error('调色底图缺失');
-      file=await renderColor(input.file,dir,grade.params);
+      let maskOpt=null;
+      if(grade.mask!=null){
+        if(!['subject','background'].includes(grade.mask.scope))throw Error('无效的调色范围 / Invalid grade mask');
+        const mv=f.versions[grade.mask.version];
+        if(!mv?.qa?.subject||input.qa.cropped)throw Error('找不到与底图对齐的主体蒙版');
+        maskOpt={file:join(dirname(mv.file),'subject.png'),scope:grade.mask.scope};
+      }
+      file=await renderColor(input.file,dir,grade.params,maskOpt);
       denoise=input.qa.denoise;
       warnings.push(...input.qa.warnings.filter(w=>w.includes('Subject protection')));
     }else {
@@ -188,7 +226,13 @@ export async function reviewVersion(f,dir,file,details,warnings=[]){
   const original=f.versions.original;
   const meta=await sharp(file).metadata();
   if(meta.depth!=='ushort'||meta.channels!==3)throw Error('未能保留 16 位 RGB');
-  const qa=await quality(file,f.analysis,original?.qa);
+  const baseKey=details.psReturn?.base??details.grade?.base;
+  const parent=baseKey&&f.versions[baseKey]?.qa;
+  const ownCrop=hasCrop(details.grade?.params);
+  if(baseKey&&!parent)throw Error('底图缺失 / Missing parent version');
+  if(parent&&!ownCrop&&(meta.width!==parent.width||meta.height!==parent.height))
+    throw Error('尺寸不一致 / Version size changed');
+  const qa=await quality(file,f.analysis,original?.qa,{allowCropped:ownCrop||!!parent?.cropped});
   for(const [key,value] of Object.entries(details))if(value)qa[key]=value;
   qa.warnings.push(...warnings);
   const preview=join(dir,'view.jpg');

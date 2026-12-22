@@ -195,7 +195,7 @@ test('operations.qa strictly validates registered engines and Book version IDs w
     original:{qa:sampleQa},
     scunet_onnx:{qa:sampleQa},
     [protectVersion]:{qa:sampleQa},
-    [gradeVersion]:{qa:sampleQa},
+    [gradeVersion]:{qa:{...sampleQa,cropped:true,delta:null,retained:null}},
     [psVersion]:{qa:sampleQa}
   };
   const p={
@@ -212,6 +212,11 @@ test('operations.qa strictly validates registered engines and Book version IDs w
     const res=handleStudio(mockBook,{op:'qa',args:{project,frame,version}});
     assert.equal(res.status,'ready');
     assert.equal(res.version,version);
+    if(version===gradeVersion){
+      assert.equal(res.cropped,true);
+      assert.equal(res.flatSample,null);
+      assert.deepEqual(res.review.unavailable,['luma','edge','chroma']);
+    }
   }
   assert.throws(()=>handleStudio(mockBook,{op:'qa',args:{project,frame,version:'arbitrary'}}));
 });

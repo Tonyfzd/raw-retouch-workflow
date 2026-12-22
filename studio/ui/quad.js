@@ -54,10 +54,11 @@ export function quadGridHtml({
 
   const panes = slots.map((ver, idx) => {
     const qa = frame.versions[ver];
+    const linked = zoom && !qa?.cropped;
     const isActive = ver === activeVariant;
     const isChoice = ver === frame.choice && frame.mark === 'edit';
     const review = ver !== 'original' && qa && base ? reviewQaFn(genre, qa, base) : null;
-    const miniQa = ver !== 'original' && qa
+    const miniQa = qa?.cropped ? `<span class="quad-qa" title="${esc(t('cropGrid'))}">${esc(t('cropFit'))}</span>` : ver !== 'original' && qa
       ? `<span class="quad-qa${review?.flags?.length ? ' warn' : ''}">${esc(t('quadQaMini', {
           noise: qa.shadow?.noise ?? '—',
           edge: qa.retained == null ? '—' : qa.retained + '%'
@@ -71,8 +72,8 @@ export function quadGridHtml({
 
     return `<div class="quad-pane${isActive ? ' active' : ''}" data-pane-slot="${idx}" data-pane-version="${esc(ver)}">` +
       `<div class="quad-head">${head}${miniQa}</div>` +
-      `<div class="quad-stage${zoom ? ' pannable' : ''}" data-pane-version="${esc(ver)}" data-zoom="${zoom}">` +
-      `<img class="proof quad-img" draggable="false" style="${imgStyle}" src="${photoUrl(frame, zoom ? 'crop' : 'view', ver, zoom ? pt : null)}" alt="${esc(labelOf(ver))}">` +
+      `<div class="quad-stage${linked ? ' pannable' : ''}" data-pane-version="${esc(ver)}" data-zoom="${linked?zoom:0}">` +
+      `<img class="proof quad-img" draggable="false" style="${linked?imgStyle:''}" src="${photoUrl(frame, linked ? 'crop' : 'view', ver, linked?pt:null)}" alt="${esc(labelOf(ver))}">` +
       `</div></div>`;
   }).join('');
 

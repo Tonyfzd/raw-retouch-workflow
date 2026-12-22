@@ -129,29 +129,37 @@ async function sample(file,width,height,point){
   high.sort((a,b)=>a-b); ch.sort((a,b)=>a-b);
   return {...peaks(p),noise:round(high[5000]/3.016),chroma:round(ch[5000]/3.016),edge:edge/10000};
 }
-export async function quality(file,points,reference){
+export async function quality(file,points,reference,{allowCropped=false}={}){
   const {width,height}=await sharp(file).metadata();
-  if(reference&&(width!==reference.width||height!==reference.height))throw Error('尺寸不一致');
-  if(Math.min(width,height)<106)return {width,height,warnings:['样区不足']};
+  const resized=Boolean(reference&&(width!==reference.width||height!==reference.height));
+  if(resized&&!allowCropped)throw Error('尺寸不一致');
+  const ref=allowCropped?null:reference;
+  const geometry=allowCropped?{cropped:true,delta:null,retained:null}:{};
+  if(Math.min(width,height)<106)return {width,height,warnings:['样区不足'],...geometry};
   const shadow=await sample(file,width,height,points.shadow);
   const detail=await sample(file,width,height,points.detail);
   const warnings=[];
-  if(!points.flat)warnings.push('暗部样区可能有纹理');
-  const delta=reference?round(shadow.mean-reference.shadow.mean):0;
-  const retained=reference?.detail.edge>.05?Math.round(100*detail.edge/reference.detail.edge):null;
+  if(allowCropped||!points.flat)warnings.push('暗部样区可能有纹理');
+  const delta=ref?round(shadow.mean-ref.shadow.mean):0;
+  const retained=ref?.detail.edge>.05?Math.round(100*detail.edge/ref.detail.edge):null;
   if(Math.abs(delta)>3)warnings.push('亮度变化，噪声数值不可直接比较');
   if(retained!==null&&retained<80)warnings.push('边缘减弱，检查涂抹');
   if(retained>120)warnings.push('反差增强，检查白边');
-  if(reference?.shadow?.chroma!=null&&shadow.chroma>reference.shadow.chroma+1.2)warnings.push('暗部彩噪升高，建议复核');
+  if(ref?.shadow?.chroma!=null&&shadow.chroma>ref.shadow.chroma+1.2)warnings.push('暗部彩噪升高，建议复核');
   if(shadow.mean<10)warnings.push('暗部接近纯黑');
-  return {width,height,shadow,detail,delta,retained,warnings};
+  return {width,height,shadow,detail,delta,retained,warnings,...geometry};
 }
-export async function inspectPatch(file,point,referenceFile){
+export async function inspectPatch(file,point,referenceFile,{allowCropped=false}={}){
   if(!Array.isArray(point)||point.length!==2||!point.every(n=>Number.isFinite(n)&&n>=0&&n<=1))
     throw Error('样区坐标无效');
   const {width,height}=await sharp(file).metadata();
   if(Math.min(width,height)<106)throw Error('图像尺寸不足 106 像素');
   let base;
+  if(allowCropped){
+    const current=await sample(file,width,height,point);
+    return {x:point[0],y:point[1],cropped:true,base:null,current,delta:null,retained:null,
+      warnings:current.mean<10?['该区域接近纯黑']:[]};
+  }
   if(referenceFile&&referenceFile!==file){
     const rm=await sharp(referenceFile).metadata();
     if(rm.width!==width||rm.height!==height)throw Error('尺寸不一致');
