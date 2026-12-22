@@ -20,6 +20,63 @@ async function setup(t){
   const b=new Book(root);
   return {root,b,p:b.create('测试拍摄')};
 }
+// A synthetic Nikon type 3 note with an independent TIFF byte order.
+function jpegExif(label){
+  const b=Buffer.alloc(144);
+  b.write('Exif\0\0II');b.writeUInt16LE(42,8);b.writeUInt32LE(8,10);
+  function field(p,id,type,count,value){
+    b.writeUInt16LE(id,p);b.writeUInt16LE(type,p+2);
+    b.writeUInt32LE(count,p+4);b.writeUInt32LE(value,p+8);
+  }
+  b.writeUInt16LE(3,14);
+  field(16,0x10f,2,6,50);b.write('NIKON\0',56);
+  field(28,0x112,3,1,6);
+  field(40,0x8769,4,1,56);
+  b.writeUInt16LE(1,62);field(64,0x927c,7,64,74);
+  b.write('Nikon\0\x02\x11\0\0MM',80);
+  b.writeUInt16BE(42,92);b.writeUInt32BE(8,94);
+  b.writeUInt16BE(1,98);b.writeUInt16BE(4,100);b.writeUInt16BE(2,102);
+  b.writeUInt32BE(8,104);b.writeUInt32BE(28,108);b.write(label,118);
+  return b;
+}
+test('Nikon JPEG quality requires a valid maker tag and never guesses from bytes',()=>{
+  for(const label of ['BASIC','NORMAL','FINE'])
+    assert.equal(parseExif(jpegExif(label)).jpegQuality,label);
+  const invalid=jpegExif('FINE');
+  invalid.writeUInt32BE(0xffffffff,108);
+  for(const b of [invalid,jpegExif('OTHER'),jpegExif('FINE').subarray(0,123)]){
+    assert.equal(parseExif(b).jpegQuality,undefined);
+    assert.equal(parseExif(b).camera,'NIKON');
+  }
+});
+test('Standalone FINE JPEG keeps orientation and source through adaptive grading and export',async t=>{
+  const {root,b,p}=await setup(t);
+  const file=join(root,'portrait.JPG');
+  const jpg=await sharp({create:{width:320,height:160,channels:3,background:'#416589'}})
+    .jpeg({quality:96}).toBuffer();
+  const exif=jpegExif('FINE');
+  const app=Buffer.from([255,225,0,0]);app.writeUInt16BE(exif.length+2,2);
+  await writeFile(file,Buffer.concat([jpg.subarray(0,2),app,exif,jpg.subarray(2)]));
+  const before=await hash(file);
+  b.add(p,[{file,name:'portrait.JPG'}]);await b.drain();
+  const [f]=p.items;
+  assert.deepEqual([f.kind,f.jpegQuality,f.width,f.height],['jpeg','FINE',160,320]);
+  const run=async action=>{
+    b.action(p,{frame:f.id,...action});await b.drain();
+    assert.deepEqual(p.jobs.filter(j=>j.error),[]);
+    return Object.keys(f.versions).at(-1);
+  };
+  await run({op:'trial',engines:['local']});
+  const base=await run({op:'protect',mode:'frame',base:'local',adaptive:{genre:'wildlife',level:'light'}});
+  const choice=await run({op:'grade',base,params:presets.wildlife[1]});
+  assert.equal(f.choice,'original');
+  const m=await sharp(f.versions[choice].file).metadata();
+  assert.deepEqual([m.width,m.height,m.depth,m.hasProfile],[160,320,'ushort',true]);
+  await run({op:'mark',choice,mark:'edit'});await run({op:'export'});
+  const output=await sharp(f.delivery.file).metadata();
+  assert.deepEqual([output.format,output.width,output.height],['jpeg',160,320]);
+  assert.equal(await hash(file),before);
+});
 test('Studio ranks synthetic pairs, remembers choices and reconciles deliveries',async t=>{
   const {root,b,p}=await setup(t);
   const files=(await samples(join(root,'input'))).slice(0,4);

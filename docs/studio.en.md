@@ -2,6 +2,12 @@
 
 [简体中文](studio.md) · **English** · [Home](../README.en.md)
 
+## Editing FINE JPEGs
+
+Import a full-size JPG or JPEG into a new project without a matching RAW. The detail panel shows JPEG and, when a supported Nikon camera tag is present, FINE, NORMAL or BASIC. Missing tags do not limit editing. Embedded RAW previews are for culling only.
+
+Grade the base directly to retain the camera look. For grainy shadows, generate a local candidate in Denoise Lab and try Light adaptive denoising with sharpening off. Compare at 100% before selecting a delivery version. Studio applies EXIF orientation at full resolution and works on separate 16-bit sRGB copies until JPEG export. A higher working bit depth cannot recover clipped highlights or lost texture.
+
 ## Genre-aware adaptive denoising (v1.2 preview)
 
 1. Choose a genre in the Denoise Lab, then render and open a denoised candidate. Switching genres changes review guidance without rewriting existing images or delivery choices.

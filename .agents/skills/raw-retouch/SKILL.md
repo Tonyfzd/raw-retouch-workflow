@@ -52,6 +52,8 @@ description: 在本地按选单从 Lightroom Classic RAW 虚拟副本开始精�
 
 ## 多品牌 RAW
 
+用户提供独立 JPG / JPEG（含 FINE）作为修图素材时，可直接在 Studio 以全尺寸 JPEG 建立基准。核对来源和方向，保留机内色彩，优先直接调色。仅在需要时尝试轻度自适应降噪并关闭额外锐化。避免反复压缩。缺少画质标记时保留未知。不可用 RAW 内嵌预览或同名小图替代原片。
+
 先读 docs/raw.md。按文件所在目录、实际文件名、机型和拍摄信息核对，不把所有文件当成 NEF。直接选 RAW 用 raw_contact_sheet，核对 manifest.json 的 skipped 与同名冲突。机内 JPEG 只能用作预览。遇到同场多机位，按品牌、机型、光线分组校色，每组各取一帧确认白平衡和颜色，避免跨机复制同一组绝对参数。
 
 如果用户选择本地解码或没有 Lightroom，可对已确认的原片调用 develop_raw，再将成功生成的 frame.tif 交给 prepare_tiff。此路径不读取 Lightroom 显影、裁剪或蒙版。解码失败就隔离该照片，用已支持机型的 Lightroom 或厂商软件导出 16 位 sRGB TIFF，不得回退为预览图加工。提示词见 docs/prompts.md。

@@ -12,6 +12,29 @@ import { protectRegion } from './protect.js';
 
 export { engines } from './engines.js';
 
+// Nikon type 3 MakerNote has its own TIFF origin and byte order. Expose
+// only the quality tag, never the rest of the private camera metadata.
+function nikonQuality(note){
+  if(!note || note.length<20 || note.toString('latin1',0,7)!=='Nikon\0\x02')return;
+  const tiff=note.subarray(10);
+  const order=tiff.toString('latin1',0,2);
+  if(order!=='II'&&order!=='MM')return;
+  const read=(i,n=2)=>order==='II'?tiff.readUIntLE(i,n):tiff.readUIntBE(i,n);
+  if(read(2)!==42)return;
+  const dir=read(4,4);
+  if(dir<8||dir+2>tiff.length)return;
+  const count=read(dir);
+  if(count>256||dir+2+12*count>tiff.length)return;
+  for(let i=0;i<count;i++){
+    const e=dir+2+i*12;
+    if(read(e)!==4||read(e+2)!==2)continue;
+    const size=read(e+4,4), pos=size<=4?e+8:read(e+8,4);
+    if(!size||size>24||pos+size>tiff.length)return;
+    const value=tiff.toString('latin1',pos,pos+size).split('\0')[0].trim();
+    if(['FINE','NORMAL','BASIC'].includes(value))return value;
+  }
+}
+
 // Minimal zero-dependency EXIF reader for JPEG/TIFF/WebP previews.
 export function parseExif(buf){
   if(!buf||buf.length<14)return null;
@@ -31,6 +54,11 @@ export function parseExif(buf){
       const e=base+2+i*12;
       if(e+12>buf.length)break;
       const tag=u16(e), type=u16(e+2), num=u32(e+4);
+      if(tag===0x927c&&type===7&&num>=20&&num<=65535){
+        const pos=start+u32(e+8);
+        if(pos+num<=buf.length)map.set(tag,buf.subarray(pos,pos+num));
+        continue;
+      }
       const size={1:1,2:1,3:2,4:4,5:8,7:1,9:4,10:8}[type];
       if(!size||!num||num>256)continue;
       const bytes=size*num, pos=bytes<=4?e+8:start+u32(e+8);
@@ -58,7 +86,8 @@ export function parseExif(buf){
   const aperture=pos(sub.get(0x829d))?Math.round(sub.get(0x829d)*10)/10:null;
   const focal=pos(sub.get(0x920a))?Math.round(sub.get(0x920a)*10)/10:null;
   const exif=[iso,shutter,aperture,focal,time].some(v=>v!==null)?{iso,shutter,aperture,focal,time}:null;
-  return camera||exif?{camera,exif}:null;
+  const jpegQuality=/^nikon\b/i.test(make)?nikonQuality(sub.get(0x927c)):undefined;
+  return camera||exif?{camera,exif,...(jpegQuality&&{jpegQuality})}:null;
 }
 export async function hash(file){
   const hash=createHash('sha256');
@@ -80,6 +109,7 @@ async function scan(f,dir){
   const parsed=raw?null:parseExif(meta.exif);
   return {preview,thumb,analysis,sensor:data?.sensor,camera:data?.camera||parsed?.camera||'',
     exif:data?.exif||parsed?.exif||null,kind:data?.kind||meta.format,
+    ...(meta.format==='jpeg'&&parsed?.jpegQuality&&{jpegQuality:parsed.jpegQuality}),
     width:meta.autoOrient?.width||meta.width,height:meta.autoOrient?.height||meta.height};
 }
 

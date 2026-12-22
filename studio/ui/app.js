@@ -170,7 +170,7 @@ function detail(f){
  <div class="row"><small>${t('photoDetail')} &nbsp;/&nbsp; ${String(f.id).padStart(3,'0')}</small><div class="spacer"></div>
  ${a.hotspots?.length?btn('hotspots',showFocus?t('hideHotspots'):t('showHotspots'),showFocus?'active':''):''}${btn('expand',icon('eye'),'icon')}</div>
  <button class="preview" data-do="expand"><span class="stage" style="aspect-ratio:${f.width}/${f.height}"><img src="${photo(f,'view')}">${hotspotOverlay(f)}</span></button>
- <h3 title="${esc(f.name)}">${esc(f.name)}</h3><span>${esc(f.camera)} ${['sensor','embedded'].includes(f.kind)?t('rawPreview'):''}${f.width} × ${f.height}</span>
+ <h3 title="${esc(f.name)}">${esc(f.name)}</h3><span>${esc(f.camera)} ${['sensor','embedded'].includes(f.kind)?t('rawPreview'):''}${f.kind==='jpeg'?'JPEG '+esc(f.jpegQuality||'')+' · ':''}${f.width} × ${f.height}</span>
  ${exifText?`<div class="exif-bar">${esc(exifText)}</div>`:''}
  ${hints.map(h=>`<p class="warn">${esc(h)}</p>`).join('')}
  <div class="stars">${[1,2,3,4,5].map(i=>btn('star','★',i<=f.stars?'lit':'',`data-value="${i}"`)).join('')}</div>
@@ -263,6 +263,7 @@ function lab(){
  </div><div class="inspector"><section class="details">
  <label class="lab-field"><small>${t('genre')}</small><select id="genre" aria-label="${t('genre')}" ${pendingGenre?'disabled':''}>${Object.keys(genres).map(k=>`<option value="${k}" ${reviewGenre()===k?'selected':''}>${t('genre_'+k)}</option>`).join('')}</select></label>
  ${Object.hasOwn(dict[getLang()],'hint_'+reviewGenre())?`<p>${t('hint_'+reviewGenre())}</p>`:''}
+ ${f.kind==='jpeg'?`<p>${t('jpegHint')}</p>`:''}
  <small>${t('availableEngines')}</small>${(health.engines??state.engines??[]).map(({id:e,available:ok})=>{
  return `<label class="${ok?'':'off'}"><input type="checkbox" data-engine="${e}" ${chosen.has(e)&&ok?'checked':''} ${ok?'':'disabled'}>${E[e]}<div class="spacer"></div>${!ok?t('disconnected'):qa[e]?'✓':''}</label>`}).join('')}
  ${btn('trial',icon('play')+' '+t('genSingle'),'primary wide')}${btn('batch',t('genBatch',{n:state.inventory.length}),'wide')}
