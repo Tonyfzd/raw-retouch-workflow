@@ -88,6 +88,16 @@ export class Book {
     return p;
   }
   project(id){return get(this.data.projects,id);}
+  engineToggles(){
+    const c=this.data.connectors||{};
+    return {scunet_onnx:c.scunet_onnx!==false,waifu2x:c.waifu2x!==false};
+  }
+  setEngineToggle(engine,enabled){
+    if(!['scunet_onnx','waifu2x'].includes(engine)||typeof enabled!=='boolean')throw Error('无效的引擎开关');
+    this.data.connectors={...this.engineToggles(),[engine]:enabled};
+    this.save();
+    return this.engineToggles();
+  }
   assertEditable(p){
     if(this.cleaning.has(p))throw Error('正在清理该项目缓存，请稍后重试 / Cache cleanup in progress');
   }
@@ -376,9 +386,12 @@ export class Book {
         f.photoshop={...psOut,version:j.engine,returned,time:Date.now()};
       }
       else {
-        const result=await this.run(f,j,dir);
+        const result=await this.run(f,j,dir,this.engineToggles());
         if(j.type==='scan'){Object.assign(f,result);group(p.items);}
-        if(j.type==='version')f.versions[j.engine]=result;
+        if(j.type==='version'){
+          if(result.recovery){f.recovery=result.recovery;delete result.recovery;}
+          f.versions[j.engine]=result;
+        }
         if(baseline(j))resumeFrame(p,f);
         if(j.type==='export')f.delivery={...result,time:statSync(result.file).mtimeMs};
       }

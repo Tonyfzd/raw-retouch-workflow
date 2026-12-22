@@ -2,7 +2,7 @@ import sharp from 'sharp';
 import { settings, transform } from './ui/color.js';
 import { createReadStream } from 'node:fs';
 import { mkdir, lstat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, extname } from 'node:path';
 import { createHash } from 'node:crypto';
 import { isRaw, rawPreview, develop } from '../src/raw.js';
 import { checkTiff } from '../src/prepare.js';
@@ -109,21 +109,29 @@ async function scan(f,dir){
   const parsed=raw?null:parseExif(meta.exif);
   return {preview,thumb,analysis,sensor:data?.sensor,camera:data?.camera||parsed?.camera||'',
     exif:data?.exif||parsed?.exif||null,kind:data?.kind||meta.format,
+    ...(data?.rawCompression&&{rawCompression:data.rawCompression}),
     ...(meta.format==='jpeg'&&parsed?.jpegQuality&&{jpegQuality:parsed.jpegQuality}),
     width:meta.autoOrient?.width||meta.width,height:meta.autoOrient?.height||meta.height};
 }
 
-async function base(f,dir){
+async function base(f,dir,referencePreview){
   const file=join(dir,'frame.tif');
-  if(isRaw(f.source))await develop(f.source,dir);
-  else {
+  let developed=null;
+  if(isRaw(f.source)){
+    const autoBridge=process.env.RETOUCH_AUTO_BRIDGE!=='0'&&extname(f.source).toLowerCase()!=='.dng';
+    developed=await develop(f.source,dir,{
+      bridge:autoBridge?'auto':'off',
+      colorProfile:'camera',
+      ...(referencePreview&&{referencePreview})
+    });
+  }else {
     const meta=await sharp(f.source).metadata();
     if((meta.pages??1)!==1)throw Error('请使用单层图像');
     await sharp(f.source).autoOrient().removeAlpha().toColourspace('rgb16')
       .withIccProfile('srgb').tiff({compression:'lzw'}).toFile(file);
   }
   await checkTiff(file);
-  return file;
+  return {file,developed};
 }
 async function renderColor(input,dir,params){
   const {data,info:{width,height,channels}}=await sharp(input).toColourspace('rgb16')
@@ -138,12 +146,15 @@ async function renderColor(input,dir,params){
   return file;
 }
 
-async function version(f,dir,engine,grade,protection){
+async function version(f,dir,engine,grade,protection,referencePreview,engineToggles=null){
   const original=f.versions.original;
   const warnings=[];
-  let file,denoise,subject;
-  if(engine==='original')file=await base(f,dir);
-  else {
+  let file,denoise,subject,developed;
+  if(engine==='original'){
+    const out=await base(f,dir,referencePreview);
+    file=out.file;
+    developed=out.developed;
+  }else {
     if(!original)throw Error('基准显影未完成，请先重试基准任务');
     if(protection){
       const input=f.versions[protection.base];
@@ -159,13 +170,18 @@ async function version(f,dir,engine,grade,protection){
       denoise=input.qa.denoise;
       warnings.push(...input.qa.warnings.filter(w=>w.includes('Subject protection')));
     }else {
-      const result=await runEngine(engine,original.file,dir);
+      const result=await runEngine(engine,original.file,dir,engineToggles);
       file=result.file;
       denoise=result.denoise;
       warnings.push(...result.warnings);
     }
   }
-  return reviewVersion(f,dir,file,{grade,protection,denoise,subject},warnings);
+  const details={grade,protection,denoise,subject,
+    ...(developed?.decoder&&{decoder:developed.decoder}),
+    ...(developed?.cameraMatch&&{colorMatch:developed.cameraMatch})};
+  const result=await reviewVersion(f,dir,file,details,warnings);
+  if(developed?.recovery)result.recovery=developed.recovery;
+  return result;
 }
 
 export async function reviewVersion(f,dir,file,details,warnings=[]){
@@ -180,12 +196,12 @@ export async function reviewVersion(f,dir,file,details,warnings=[]){
   return {file,qa,preview};
 }
 
-export async function processFrame(f,job,dir){
+export async function processFrame(f,job,dir,engineToggles=null){
   await guard(f);
   await mkdir(dir,{recursive:false});
   let value;
   if(job.type==='scan')value=await scan(f,dir);
-  if(job.type==='version')value=await version(f,dir,job.engine,job.grade,job.protection);
+  if(job.type==='version')value=await version(f,dir,job.engine,job.grade,job.protection,job.referencePreview,engineToggles);
   if(job.type==='export'){
     const v=f.versions[job.engine];
     if(!v?.file)throw Error('请先生成所选版本');

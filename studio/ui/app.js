@@ -2,6 +2,7 @@ import {deliveryPanel,reconcileWatermark} from './delivery.js'
 import {recoveryDialog} from './recovery.js'
 import {genres,reviewQa} from './genres.js'
 import {gradePage,mountEditor,toneCommand,toneInput,titleOf} from './editor.js'
+import {pickQuadVersions,swapQuadSlot,panPoint,quadGridHtml,baselineBadges} from './quad.js'
 import {t,getLang,setLang,dict} from './i18n.js'
 let gradeBase=''
 const $=q=>document.querySelector(q), main=$('#main'), dialog=$('#dialog')
@@ -19,7 +20,7 @@ const icons={
 const icon=n=>`<svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round" viewBox="0 0 24 24"><path d="${icons[n]}"/></svg>`
 const tabKeys=['select','lab','grade','queue','deliver']
 const markKeys=['edit','hold','skip']
-const engineKeys=['original','local','refine','median','guided','scunet','waifu2x']
+const engineKeys=['original','local','refine','chroma','median','drunet','scunet_onnx','guided','scunet','waifu2x']
 const stageKeys=['queued','running','failed','blocked','done','cancelled']
 const mapOf=(keys,prefix)=>Object.fromEntries(keys.map(k=>[k,t(prefix+k)]))
 const titles=()=>mapOf(tabKeys,'tab_')
@@ -30,7 +31,7 @@ const tasks=()=>mapOf(['scan','version','export','pack','delivery','photoshop'],
 const stages=()=>mapOf(stageKeys,'stage_')
 const btn=(op,title,cls='',attr='')=>`<button class="${cls}" data-do="${op}" ${attr}>${title}</button>`
 let state={},id=localStorage.project||'',tab='select',focus=1,filter='all',page=0,sort='name',search='',currentGroup=0
-let health={},zoom=0,region='detail',blind=false,variant='',split=50,jobFilter='all',uploading=false,showFocus=false
+let health={},zoom=0,region='detail',blind=false,variant='',split=50,jobFilter='all',uploading=false,showFocus=false,labLayout='split',quadSlots=null
 let manualPoint=null,customQa=null,qaTicket=0,cullUndo=[]
 let protection=null,protectRadius=0.2,sharpLevel=0
 let mixDraft=null,pendingGenre=null
@@ -59,6 +60,7 @@ const chosen=new Set(['local','median']), pageSize=36, orders=new Map()
 let serial=0,toastTimer
 function toast(msg){clearTimeout(toastTimer);$('#toast').textContent=msg;$('#toast').classList.add('show');toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),4300)}
 function modal(body){dialog.innerHTML=btn('close',icon('cross'),'close')+body;if(!dialog.open)dialog.showModal()}
+dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close()})
 // Embedded browsers can silently dismiss native prompt/confirm dialogs.
 function ask(message,initial=null,limit=80){
  return new Promise(resolve=>{
@@ -81,7 +83,12 @@ function ask(message,initial=null,limit=80){
  })
 }
 async function api(path,data){
- const r=await fetch(path,{method:data?'POST':'GET',headers:{'X-Studio':'local'},body:data instanceof File?data:JSON.stringify(data)})
+ let r
+ try{
+  r=await fetch(path,{method:data?'POST':'GET',headers:{'X-Studio':'local'},body:data instanceof File?data:JSON.stringify(data)})
+ }catch{
+  throw Error(t('serverOffline'))
+ }
  const json=await r.json()
  if(!r.ok)throw Error(json.error||t('reqFailed'))
  return json
@@ -97,12 +104,14 @@ async function refresh(force=false){
   deliveryPrefs=next
   toast(t('watermarkMissing'))
  }
+ if(!health.engineState&&state.engineState)status()
  render()
 }
 async function action(op,args={}){
  const res=await api(path('action'),{op,...args})
  if(['create','demo','source'].includes(op))reset(res.id)
  await refresh(true)
+ return res
 }
 function reset(project){
  mixDraft=null
@@ -126,11 +135,30 @@ function list(){
  if(sort==='group')l.sort((a,b)=>a.group-b.group||Number(b.best)-Number(a.best))
  return l
 }
+function infoTip(tipId,title,descKey,bestKey){
+ const label=t('engInfoLabel',{name:title})
+ return `<button type="button" class="info-btn" interestfor="${tipId}" popovertarget="${tipId}" popovertargetaction="show" aria-expanded="false" aria-label="${esc(label)}">i</button>`+
+  `<div id="${tipId}" class="eng-tip" popover="hint" role="tooltip"><b>${esc(title)}</b><span class="eng-tip-desc">${esc(t(descKey))}</span><small>${esc(t(bestKey))}</small></div>`
+}
 function status(){
  const {active,free}=health
+ const engList=health.engines??state.engines??[]
+ const es=health.engineState??state.engineState??{}
+ const hasOnnx=id=>engList.some(e=>e.id===id&&e.available)
+ const scOn=Boolean(es.scunet_onnx?es.scunet_onnx.installed&&es.scunet_onnx.enabled:hasOnnx('scunet_onnx'))
+ const wfOn=Boolean(es.waifu2x?es.waifu2x.installed&&es.waifu2x.enabled:state.waifu)
+ const scBusy=Boolean(es.scunet_onnx?.installing)
+ const rows=[
+  ['LibRaw',true,'libraw',false,false],
+  ['DRUNet AI',hasOnnx('drunet'),'drunet',false,false],
+  ['SCUNet ONNX',scOn,'scunet_onnx',true,scBusy],
+  ['Z Process',!!active,'zprocess',false,false],
+  ['waifu2x',wfOn,'waifu2x',true,false]
+ ]
  $('#connect').innerHTML=`<div class="row"><small>${t('localEngines')}</small><div class="spacer"></div>${btn('health',icon('refresh'),'icon')}</div>`+
- [['LibRaw',true],['Z Process',!!active],['SCUNet',active?.some(x=>x.includes('denoise_models'))],['waifu2x',state.waifu]]
- .map(([k,on])=>`<p><i class="${on?'on':''}"></i>${k}<span>${on?(k==='waifu2x'?t('configured'):t('ready')):k==='Z Process'?t('disconnected'):t('disabled')}</span></p>`).join('')
+ rows.map(([k,on,key,sw,busyFlag])=>`<div class="conn-row"><i class="${on?'on':''}"></i><span class="conn-name">${k}</span>${infoTip('eng-tip-side-'+key,k,'engDesc_'+key,'engBest_'+key)}${sw
+   ?`<button type="button" class="conn-switch${on?' on':''}" role="switch" aria-checked="${on}" aria-label="${esc(t('toggleConn',{name:k}))}" title="${esc(t(on?'connOnTip':'connOffTip',{name:k}))}" data-do="connSwitch" data-value="${key}" ${busyFlag?'disabled':''}></button>`
+   :`<span class="conn-state">${on?t('ready'):key==='zprocess'?t('disconnected'):t('disabled')}</span>`}</div>`).join('')
  $('#disk').textContent=free!=null?t('diskFree',{n:free}):t('localProcessing')
 }
 async function check(){health=await api('/health');status();if(tab==='lab')render()}
@@ -170,7 +198,7 @@ function detail(f){
  <div class="row"><small>${t('photoDetail')} &nbsp;/&nbsp; ${String(f.id).padStart(3,'0')}</small><div class="spacer"></div>
  ${a.hotspots?.length?btn('hotspots',showFocus?t('hideHotspots'):t('showHotspots'),showFocus?'active':''):''}${btn('expand',icon('eye'),'icon')}</div>
  <button class="preview" data-do="expand"><span class="stage" style="aspect-ratio:${f.width}/${f.height}"><img src="${photo(f,'view')}">${hotspotOverlay(f)}</span></button>
- <h3 title="${esc(f.name)}">${esc(f.name)}</h3><span>${esc(f.camera)} ${['sensor','embedded'].includes(f.kind)?t('rawPreview'):''}${f.kind==='jpeg'?'JPEG '+esc(f.jpegQuality||'')+' · ':''}${f.width} × ${f.height}</span>
+ <h3 title="${esc(f.name)}">${esc(f.name)}</h3><span>${esc(f.camera)} ${['sensor','embedded'].includes(f.kind)?t('rawPreview')+(f.rawCompression?.label?esc(f.rawCompression.label)+' · ':''):''}${f.kind==='jpeg'?'JPEG '+esc(f.jpegQuality||'')+' · ':''}${f.width} × ${f.height}</span>
  ${exifText?`<div class="exif-bar">${esc(exifText)}</div>`:''}
  ${hints.map(h=>`<p class="warn">${esc(h)}</p>`).join('')}
  <div class="stars">${[1,2,3,4,5].map(i=>btn('star','★',i<=f.stars?'lit':'',`data-value="${i}"`)).join('')}</div>
@@ -245,27 +273,30 @@ function lab(){
  const ring=strokes.length&&!zoom?protectionOverlay(base,strokes):''
  const renderImg=v=>`<img class="proof" style="${zoom?`width:${Math.min(base.width,850)*zoom}px;height:${Math.min(base.height,650)*zoom}px`:''}" src="${photo(f,zoom?'crop':'view',v,pt)}">`
  const dataRow=(name,sub)=>`<div class="metric">${name}<b>${sub}</b></div>`
+ const isGrid=labLayout==='grid'&&vs.length>=2&&!draft?.picking
+ const slots=isGrid?pickQuadVersions(vs,variant,quadSlots?.key===key?quadSlots.slots:null):[]
+ const baseBadges=baselineBadges(f,t)
  return `<div class="workspace"><div class="library">
  <div class="toolbar"><b class="ellipsis">${esc(f.name)}</b>${btn('walk','‹','','data-value="-1"')}${btn('walk','›','','data-value="1"')}
- <div class="spacer"></div>${btn('blind',blind?t('revealNames'):t('blindMode'),blind?'active':'')}</div>
+ <div class="spacer"></div>${vs.length>=2?btn('labLayout',isGrid?t('viewSplit'):t('viewGrid'),isGrid?'active':''):''}${btn('blind',blind?t('revealNames'):t('blindMode'),blind?'active':'')}</div>
  <div class="filters">${vs.map(v=>btn('variant',esc(label(v))+(v===f.choice?' ✓':''),variant===v?'active':'',`data-value="${v}"`)).join('')}</div>
- ${base?`<div class="compare" id="proof" style="--split:${split}%">
+ ${base?(isGrid?quadGridHtml({frame:f,slots,allVersions:vs,activeVariant:variant,blind,zoom,pt,labelOf:label,photoUrl:photo,reviewQaFn:reviewQa,genre:reviewGenre(),baseQa:base,t,esc}):`<div class="compare" id="proof" style="--split:${split}%">
  ${renderImg(variant)}<div class="before">${renderImg('original')}</div><div class="line"></div>
  <span class="tag left">${t('baselineTag')}</span><span class="tag right">${esc(label(variant))}</span>
  ${ring}
- ${draft?.picking&&!zoom?`<button id="pickArea" aria-label="${t('pickingCenter')}"></button>`:`<input id="split" type="range" min="0" max="100" value="${split}" aria-label="${t('beforeAfter')}">`}</div>
- <div class="toolbar">${[0,1,2,4].map(n=>btn('zoom',n?n*100+'%':t('fullFrame'),zoom===n?'active':'',`data-value="${n}"`)).join('')}
+ ${draft?.picking&&!zoom?`<button id="pickArea" aria-label="${t('pickingCenter')}"></button>`:`<input id="split" type="range" min="0" max="100" value="${split}" aria-label="${t('beforeAfter')}">`}</div>`)+
+ `<div class="toolbar">${[0,1,2,4].map(n=>btn('zoom',n?n*100+'%':t('fullFrame'),zoom===n?'active':'',`data-value="${n}"`)).join('')}
  <div class="spacer"></div>${['shadow','detail'].map(r=>btn('region',r==='shadow'?t('shadowReg'):t('detailReg'),region===r&&zoom&&manualPoint?.key!==key?'active':'',`data-value="${r}"`)).join('')}</div>
- <p>${t('labHint')}</p>
- <div class="row"><b>${base.width} × ${base.height}</b><div class="spacer"></div>
+ <p>${isGrid?(zoom?t('quadDragHint'):t('quadHint')):t('labHint')}</p>
+ <div class="row"><b>${base.width} × ${base.height}</b>${baseBadges.map(b=>`<span class="badge-chip">${esc(b)}</span>`).join('')}<div class="spacer"></div>
  ${state.photoshop?btn('photoshop',t('sendToPhotoshop')):''}${f.photoshop&&navigator.userAgent.includes('Windows')?btn('revealPs',t('openPsFolder')):''}${btn('tograde',t('continueGrade'))}${btn('choose',f.choice===variant&&f.mark==='edit'?t('selectedDelivery'):icon('check')+' '+t('chooseAndMark'),'primary')}</div>`:
  `<div class="compare"><img class="proof" src="${photo(f,'view')}"></div><p>${t('labPreviewNote')}</p>`}
  </div><div class="inspector"><section class="details">
  <label class="lab-field"><small>${t('genre')}</small><select id="genre" aria-label="${t('genre')}" ${pendingGenre?'disabled':''}>${Object.keys(genres).map(k=>`<option value="${k}" ${reviewGenre()===k?'selected':''}>${t('genre_'+k)}</option>`).join('')}</select></label>
  ${Object.hasOwn(dict[getLang()],'hint_'+reviewGenre())?`<p>${t('hint_'+reviewGenre())}</p>`:''}
  ${f.kind==='jpeg'?`<p>${t('jpegHint')}</p>`:''}
- <small>${t('availableEngines')}</small>${(health.engines??state.engines??[]).map(({id:e,available:ok})=>{
- return `<label class="${ok?'':'off'}"><input type="checkbox" data-engine="${e}" ${chosen.has(e)&&ok?'checked':''} ${ok?'':'disabled'}>${E[e]}<div class="spacer"></div>${!ok?t('disconnected'):qa[e]?'✓':''}</label>`}).join('')}
+ <small>${t('availableEngines')}</small>${(health.engines??state.engines??[]).map(({id:e,available:ok,installed:inst,enabled:en})=>{
+ return `<div class="eng-row ${ok?'':'off'}"><label><input type="checkbox" name="engine-${e}" data-engine="${e}" ${chosen.has(e)&&ok?'checked':''} ${ok?'':'disabled'}>${E[e]}</label>${infoTip('eng-tip-lab-'+e,E[e],'engDesc_'+e,'engBest_'+e)}<div class="spacer"></div><span class="eng-state">${!ok?(inst&&en===false?t('switchedOff'):t('disconnected')):qa[e]?'✓':''}</span></div>`}).join('')}
  ${btn('trial',icon('play')+' '+t('genSingle'),'primary wide')}${btn('batch',t('genBatch',{n:state.inventory.length}),'wide')}
  <p>${t('engineBatchNote')}</p>
  ${a?.denoise?`<p class="${a.denoise.subjectConfirmed?'':'warn'}">${t(a.denoise.subjectConfirmed?'protectConfirmed':a.denoise.region==='image'?'protectImage':'protectWhole')}</p>`:''}
@@ -465,6 +496,60 @@ async function dispatch(op,value){
  const f=get()
  if(['new','demo','upload','source'].includes(op)&&uploading)return toast(t('importingWait'))
  if(op==='close')return dialog.close()
+ if(op==='connSwitch'){
+  const allEs=health.engineState??state.engineState
+  if(!allEs)return toast(t('staleServer'))
+  const es=allEs[value]
+  const name=value==='scunet_onnx'?'SCUNet ONNX':'waifu2x'
+  if(es?.installed){
+   const next=!es.enabled
+   const res=await action('toggleEngine',{engine:value,enabled:next})
+   if(res?.engineState){health={...health,engineState:res.engineState};status()}
+   await check()
+   return toast(t(next?'connEnabled':'connDisabled',{name}))
+  }
+  if(value==='scunet_onnx'){
+   return modal(`<small>LOCAL ONNX ENGINE</small><h2>${t('setupScunetTitle')}</h2><p>${t('setupScunetBody')}</p>
+    <p><code>npm run setup:denoise:gpu -- scunet</code></p>
+    <div class="row">${btn('installScunet',t('setupScunetBtn'),'primary')}${btn('close',t('cancel'))}</div>`)
+  }
+  return modal(`<small>LOCAL EXECUTABLE</small><h2>${t('setupWaifuTitle')}</h2><p>${t('setupWaifuBody')}</p>
+   <p><code>$env:RETOUCH_MODEL = "C:\\path\\to\\waifu2x-ncnn-vulkan.exe"</code></p>
+   <p><code>export RETOUCH_MODEL="/path/to/waifu2x-ncnn-vulkan"</code></p>
+   <p>${t('setupWaifuNote')}</p>
+   <div class="row">${btn('close',t('confirmAction'),'primary')}</div>`)
+ }
+ if(op==='installScunet'){
+  modal(`<small>LOCAL ONNX ENGINE</small><h2>${t('setupScunetTitle')}</h2><p id="scunetStatus" role="status">${t('setupScunetWait')}</p>`)
+  try{
+   const res=await action('setupScunet')
+   if(res.installed){
+    await check()
+    dialog.close()
+    return toast(t('connEnabled',{name:'SCUNet ONNX'}))
+   }
+   while(true){
+    await new Promise(ok=>setTimeout(ok,800))
+    await check()
+    const sc=health.engineState?.scunet_onnx
+    if(!sc)break
+    const el=$('#scunetStatus')
+    if(el&&sc.installing&&sc.received>0&&sc.total>0){
+     const pct=Math.min(99,Math.round(sc.received*100/sc.total))
+     el.textContent=t('setupScunetProgress',{done:(sc.received/1048576).toFixed(1),total:(sc.total/1048576).toFixed(1),pct})
+    }
+    if(!sc.installing){
+     await refresh(true)
+     dialog.close()
+     if(sc.installed)return toast(t('connEnabled',{name:'SCUNet ONNX'}))
+     return toast(sc.error||t('reqFailed'))
+    }
+   }
+  }catch(e){
+   dialog.close()
+   return toast(e.message)
+  }
+ }
  if(op==='lang'){setLang(getLang()==='zh'?'en':'zh');return render()}
  if(op==='new')return newProject()
  if(op==='projects')return modal(`<h2>${t('manageProjects')}</h2><p>${t('deleteProjectNote')}</p>${state.projects.map(p=>`<div class="proj-row">${btn('switch',esc(p.name)+' · '+p.count,p.id===id?'active':'',`data-value="${p.id}"`)}${btn('renameProject',t('rename'),'',`data-value="${p.id}"`)}${btn('deleteProject',t('delete'),'danger',`data-value="${p.id}"`)}</div>`).join('')}${btn('new',t('newProjectBtn'),'primary wide')}`)
@@ -566,6 +651,7 @@ async function dispatch(op,value){
   protection=null;render();return toast(t('protectQueued'))
  }
  if(op==='variant'){protection=null;variant=value;if(manualPoint?.key===id+'/'+f?.id)void refreshQa(f,variant,manualPoint.point)}
+ if(op==='labLayout'){labLayout=labLayout==='grid'?'split':'grid';if(labLayout==='grid'&&protection?.picking)protection={...protection,picking:false}}
  if(op==='autoQa'){manualPoint=null;customQa=null}
  if(op==='zoom')zoom=Number(value)
  if(op==='blind')blind=!blind
@@ -634,7 +720,62 @@ document.addEventListener('click',safe(e=>{
  }
  const el=e.target.closest('[data-do]')
  if(el)return dispatch(el.dataset.do,el.dataset.value)
+ const qStage=e.target.closest('.quad-stage')
+ if(qStage){
+  const f=get(), ver=qStage.dataset.paneVersion
+  if(!f?.versions?.original)return
+  if(e.shiftKey&&!zoom){
+   const {width,height}=f.versions.original
+   const box=qStage.getBoundingClientRect(), scale=Math.min(box.width/width,box.height/height)
+   const x=.5+(e.clientX-box.left-box.width/2)/(width*scale)
+   const y=.5+(e.clientY-box.top-box.height/2)/(height*scale)
+   if(x>=0&&x<=1&&y>=0&&y<=1){
+    if(ver)variant=ver
+    manualPoint={key:id+'/'+f.id,point:[x,y]};zoom=1;render();void refreshQa(f,variant,manualPoint.point)
+    return
+   }
+  }
+  if(ver&&ver!==variant&&!quadDragged){
+   variant=ver;render()
+   if(manualPoint?.key===id+'/'+f.id)void refreshQa(f,variant,manualPoint.point)
+  }
+ }
 }))
+let quadDrag=null, quadDragged=false
+document.addEventListener('pointerdown',e=>{
+ const stage=e.target.closest('.quad-stage.pannable')
+ if(!stage||e.button!==0)return
+ const f=get()
+ if(!f?.versions?.original||!zoom)return
+ quadDragged=false
+ const key=id+'/'+f.id
+ const curPt=manualPoint?.key===key?manualPoint.point:f.analysis[region]
+ quadDrag={pointerId:e.pointerId,stage,x0:e.clientX,y0:e.clientY,dx:0,dy:0,pt:curPt,base:f.versions.original,key,frame:f}
+ try{stage.setPointerCapture(e.pointerId)}catch{}
+})
+document.addEventListener('pointermove',e=>{
+ if(!quadDrag||e.pointerId!==quadDrag.pointerId)return
+ quadDrag.dx=e.clientX-quadDrag.x0;quadDrag.dy=e.clientY-quadDrag.y0
+ if(Math.abs(quadDrag.dx)+Math.abs(quadDrag.dy)>3)quadDragged=true
+ for(const img of document.querySelectorAll('#quadGrid .pannable .quad-img')){
+  img.style.transform=`translate(${quadDrag.dx}px,${quadDrag.dy}px)`
+ }
+})
+function endQuadDrag(e){
+ if(!quadDrag||e.pointerId!==quadDrag.pointerId)return
+ const d=quadDrag; quadDrag=null
+ try{d.stage.releasePointerCapture(e.pointerId)}catch{}
+ for(const img of document.querySelectorAll('#quadGrid .quad-img'))img.style.transform=''
+ if(Math.abs(d.dx)+Math.abs(d.dy)>=4){
+  const next=panPoint(d.pt,d.dx,d.dy,d.base.width,d.base.height,zoom)
+  manualPoint={key:d.key,point:next}
+  render()
+  void refreshQa(d.frame,variant,next)
+ }
+ setTimeout(()=>{quadDragged=false},0)
+}
+document.addEventListener('pointerup',endQuadDrag)
+document.addEventListener('pointercancel',endQuadDrag)
 document.addEventListener('keydown',e=>{
  if($('dialog[open]')||['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return
  if((e.ctrlKey||e.metaKey)&&!e.altKey&&e.key.toLowerCase()==='z'&&tab==='select'&&cullUndo.length){
@@ -661,6 +802,15 @@ main.addEventListener('change',e=>{
  if(el.id==='protectRadius'){
   protectRadius=Number(el.value)/100
   zoom=0;render();return
+ }
+ if(el.classList.contains('quad-pick')){
+  const f=get(), key=id+'/'+f.id, slot=Number(el.dataset.slot)
+  const vs=Object.keys(f.versions)
+  const cur=pickQuadVersions(vs,variant,quadSlots?.key===key?quadSlots.slots:null)
+  quadSlots={key,slots:swapQuadSlot(cur,slot,el.value)}
+  variant=el.value
+  if(manualPoint?.key===key)void refreshQa(f,variant,manualPoint.point)
+  render();return
  }
  if(!el.matches('[data-size],#borderOpt,#infoOpt,#brandIconOpt,#cameraLabelOpt,#wmEnabledOpt,#wmIdOpt,#wmPosOpt,#wmScaleOpt,#wmOpacityOpt'))return
  const border=$('#borderOpt')?.checked??deliveryPrefs.border
@@ -742,6 +892,83 @@ $('#files').onchange=safe(async e=>{
   else toast(t('importDone'))
  }finally{uploading=false}
 })
+// Toggletip lifecycle: popover="hint" fallback, aria-expanded sync, and offline hover/focus fallback.
+function initEngineTips(){
+ const probe=document.createElement('div')
+ probe.popover='hint'
+ if(probe.popover!=='hint'){
+  document.addEventListener('beforetoggle',e=>{
+   const tip=e.target
+   if(e.newState==='open'&&tip?.getAttribute?.('popover')==='hint'&&document.querySelector(`[popovertarget="${CSS.escape(tip.id)}"]`))tip.popover='auto'
+  },true)
+ }
+ document.addEventListener('toggle',e=>{
+  const tip=e.target
+  if(!tip?.id||!tip.classList?.contains('eng-tip'))return
+  const open=e.newState==='open'
+  if(!open)delete tip.dataset.pinned
+  for(const trigger of document.querySelectorAll(`[interestfor="${CSS.escape(tip.id)}"]`))trigger.setAttribute('aria-expanded',String(open))
+ },true)
+ const hasAnchor=typeof CSS!=='undefined'&&CSS.supports?.('position-area: block-start')
+ const placeTip=(trigger,tip)=>{
+  if(hasAnchor)return
+  const r=trigger.getBoundingClientRect(), w=Math.min(264,window.innerWidth-16)
+  const h=tip.offsetHeight||96
+  const left=Math.max(8,Math.min(window.innerWidth-w-8,r.right-w>8&&r.left>window.innerWidth/2?r.right-w:r.left))
+  const top=r.top-h-8>8?r.top-h-8:Math.min(window.innerHeight-h-8,r.bottom+8)
+  tip.style.left=Math.round(left)+'px';tip.style.top=Math.round(top)+'px'
+ }
+ const openTip=(trigger,pin=false)=>{
+  const tip=document.getElementById(trigger.getAttribute('interestfor')||'')
+  if(!tip)return
+  clearTimeout(tip._hideTimer)
+  for(const other of document.querySelectorAll('.eng-tip:popover-open')){if(other!==tip)try{other.hidePopover()}catch{}}
+  if(pin)tip.dataset.pinned='1'
+  if(!tip.matches(':popover-open')){
+   try{tip.showPopover({source:trigger})}catch{try{tip.showPopover()}catch{}}
+  }
+  placeTip(trigger,tip)
+ }
+ const scheduleClose=tip=>{
+  if(!tip||tip.dataset.pinned==='1')return
+  clearTimeout(tip._hideTimer)
+  tip._hideTimer=setTimeout(()=>{
+   if(tip.dataset.pinned!=='1'&&tip.matches(':popover-open'))try{tip.hidePopover()}catch{}
+  },180)
+ }
+ document.addEventListener('click',e=>{
+  const trigger=e.target.closest?.('.info-btn')
+  if(!trigger)return
+  e.preventDefault();e.stopPropagation()
+  openTip(trigger,true)
+ })
+ if(!('interestForElement' in HTMLButtonElement.prototype)){
+  document.addEventListener('pointerover',e=>{
+   const trigger=e.target.closest?.('.info-btn')
+   if(trigger)return openTip(trigger,false)
+   const tip=e.target.closest?.('.eng-tip')
+   if(tip)clearTimeout(tip._hideTimer)
+  })
+  document.addEventListener('pointerout',e=>{
+   const trigger=e.target.closest?.('.info-btn')
+   if(trigger&&!trigger.contains(e.relatedTarget)){
+    const tip=document.getElementById(trigger.getAttribute('interestfor')||'')
+    if(tip&&!tip.contains(e.relatedTarget))scheduleClose(tip)
+   }
+   const tip=e.target.closest?.('.eng-tip')
+   if(tip&&!tip.contains(e.relatedTarget))scheduleClose(tip)
+  })
+  document.addEventListener('focusin',e=>{
+   const trigger=e.target.closest?.('.info-btn')
+   if(trigger)openTip(trigger,false)
+  })
+  document.addEventListener('focusout',e=>{
+   const trigger=e.target.closest?.('.info-btn')
+   if(trigger)scheduleClose(document.getElementById(trigger.getAttribute('interestfor')||''))
+  })
+ }
+}
+initEngineTips()
 try{await refresh(true)}catch{reset('');await refresh(true)}
 safe(check)()
 setInterval(safe(async()=>{if(!document.hidden&&!$('dialog[open]'))await refresh()}),1700)

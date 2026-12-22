@@ -33,20 +33,27 @@ function inside(parent, target) {
 }
 
 function protectedVersions(p, f) {
-  const keep = new Set(['original', f.choice || 'original']);
-  const chosenBase = f.versions?.[f.choice]?.qa?.grade?.base;
-  if (chosenBase) keep.add(chosenBase);
+  const keep = new Set();
+  const add = key => {
+    if (typeof key === 'string' && key) keep.add(key);
+  };
+  add('original');
+  add(f.choice || 'original');
   for (const j of p.jobs || []) {
     if (j.frame !== f.id || !['running', 'queued', 'blocked'].includes(j.status)) continue;
-    if (j.engine) keep.add(j.engine);
-    if (j.grade?.base) keep.add(j.grade.base);
-    if (j.protection?.base) keep.add(j.protection.base);
+    add(j.engine);
+    add(j.grade?.base);
+    add(j.protection?.base);
   }
-  // A graded version may depend on a local protection pass. Keep the full chain.
+  // Recursively keep every version referenced by the choice or pending jobs
+  // (grade base, protection base, and Photoshop return base).
+  const versions = f.versions || {};
   for (const key of keep) {
-    const qa = f.versions?.[key]?.qa;
-    if (qa?.protection?.base) keep.add(qa.protection.base);
-    if (qa?.grade?.base) keep.add(qa.grade.base);
+    const qa = Object.hasOwn(versions, key) ? versions[key]?.qa : null;
+    if (!qa) continue;
+    add(qa.protection?.base);
+    add(qa.grade?.base);
+    add(qa.psReturn?.base);
   }
   return keep;
 }

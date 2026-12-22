@@ -10,6 +10,8 @@ on:
       - studio/recovery.js
       - studio/process.js
       - src/raw.js
+      - src/raw-bridge.js
+      - src/raw-color.js
       - src/decode-worker.js
       - package-lock.json
 

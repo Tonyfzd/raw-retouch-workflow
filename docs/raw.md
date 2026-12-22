@@ -18,7 +18,14 @@
 
 在已安装转换器的 Windows 或 macOS 上运行 `npm run verify:dng -- "sample.NEF"`，传入一张能读取预览的非 DNG 相机 RAW。转换器只接收副本。脚本在 `work/` 的独立目录保留两张预览和转换产物，核对同帧信息、源文件与 XMP。请对照两张预览，尤其留意 `toneWarning`。
 
-Windows 和 [macOS Apple Silicon](https://github.com/Tonyfzd/raw-retouch-workflow/actions/runs/50614840771) 均使用 Adobe 转换器完成 Z 7 样片的同帧核验和 8288 × 5520 显影，原件哈希未变。两端均触发 `toneWarning`。Windows 样片的 DNG 显影比机内预览偏暗。请比较曝光和白平衡后再确认恢复。
+Windows 和 [macOS Apple Silicon](https://github.com/Tonyfzd/raw-retouch-workflow/actions/runs/50614840771) 均使用 Adobe 转换器完成 Z 7 样片的同帧核验和 8288 × 5520 显影，原件哈希未变。加入 16 位机内预览色彩/影调校准后，Windows 上 `npm run verify:dng` 复测 Z 7 样片为 `toneWarning: false`，交付前仍建议在 100% 下核对细节与白平衡。
+
+## Nikon 高效率 NEF（HE / HE*）桥接与 16 位机内色彩校准
+
+- **Nikon HE / HE\*（`NEFCompression` 13 / 14）兼容**：内置 `libraw-wasm` 1.6.0 暂不支持 Nikon Expeed 7 的高效率压缩（TicoRAW），原生解码会返回 `RAW_DECODE`。
+  - **Studio 工作台**：默认在检测到本地 `RETOUCH_LIBRAW`（原生 LibRaw 0.22+ `dcraw_emu` 可执行路径）或标准位置安装的 Adobe DNG Converter 时自动执行只读隔离桥接（复制独立副本、校验原片与 XMP SHA-256、验证 DNG 容器和同帧元数据后解码为 16 位 sRGB TIFF；可通过 `RETOUCH_AUTO_BRIDGE=0` 关闭）。未安装转换器时回退到手动 DNG 恢复流程。
+  - **命令行**：`node cli.js develop <raw-file> <new-dir> --bridge`（或设置 `RETOUCH_RAW_BRIDGE=1`）启用同款隔离桥接；`npm run bench:raw` 默认保持仅测原生 `libraw-wasm`。
+- **16 位机内色彩与影调校准（`colorProfile: 'camera'`，默认开启）**：显影时先以 `noAutoBright` 保留高光余量，再结合同一张 RAW 内的机内 JPEG 预览（防镜头畸变干扰的共享亮度单调曲线 + 平滑区域线性 3×3 白平衡与色彩精调，支持黑白 Picture Control，且对画幅不符或低相关性预览自动跳过），**全程仅作用于 16 位传感器像素**，不替换任何细节像素。若需未校准的 LibRaw 中性基线，命令行可加 `--neutral`。
 
 ## 两条独立路径
 

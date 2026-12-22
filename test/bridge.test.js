@@ -1,14 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, realpath, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { serve } from '../studio/server.js';
-import { callStudio, matchToken } from '../studio/bridge.js';
+import { callStudio, handleStudio, matchToken, operations } from '../studio/bridge.js';
 import { servers } from '../agent/clients.js';
-import { capabilities, runEngine } from '../studio/engines.js';
+import { capabilities, engines, runEngine } from '../studio/engines.js';
 import { genres, reviewQa } from '../studio/ui/genres.js';
 import { dict } from '../studio/ui/i18n.js';
 import { dng } from './fixtures/dng.js';
@@ -29,7 +30,7 @@ test('Subject thresholds distinguish a weak aircraft edge from acceptable noise;
 });
 test('Adapters report local availability and block unregistered engines',async()=>{
   const caps=capabilities(null,'');
-  assert.deepEqual(caps.filter(c=>c.available).map(c=>c.id),['local','refine','median']);
+  assert.deepEqual(caps.filter(c=>c.provider==='local'&&c.available).map(c=>c.id),['local','refine','chroma','median']);
   assert.equal(capabilities([]).find(c=>c.id==='scunet').available,false);
   assert.equal(capabilities(['ai_denoise_models_win']).find(c=>c.id==='scunet').available,true);
   await assert.rejects(runEngine('overcast','unused','unused'),/Unknown engine/);
@@ -91,6 +92,11 @@ test('Studio bridge requires opt-in, a current token and a picked frame at the e
     assert.equal(failedQa.status,'failed');
     assert.match(failedQa.error,/Studio queue/);
     assert.ok(!failedQa.error.includes(root)&&!failedQa.error.includes('secret-name'));
+    // Registered non-alphanumeric engines and Book-generated version formats pass MCP validation; arbitrary strings fail.
+    assert.equal((await call('qa',{project,frame,version:'scunet_onnx'})).status,'missing');
+    assert.equal((await call('qa',{project,frame,version:'protect-0123456789abcdef'})).status,'missing');
+    assert.equal((await call('qa',{project,frame,version:'ps-11111111-1111-4111-8111-111111111111'})).status,'missing');
+    await assert.rejects(call('qa',{project,frame,version:'arbitrary'}));
   } finally{
     await client.close();
     await new Promise(resolve=>server.close(resolve));
@@ -134,4 +140,78 @@ test('Both Studio guides match the thresholds used by the UI and MCP',async()=>{
       assert.ok(row?.includes(`| \`${key}\` | ${maxDelta} | ${minEdge}-${maxEdge}% | ${maxChromaDelta} |`),file+' '+key);
     }
   }
+});
+
+test('operations.qa strictly validates registered engines and Book version IDs while rejecting arbitrary strings',()=>{
+  const project=randomUUID();
+  const frame=1;
+  const psVersion='ps-'+randomUUID();
+  const gradeVersion='grade-0123456789abcdef';
+  const protectVersion='protect-fedcba9876543210';
+
+  assert.equal(operations.qa.parse({project,frame}).version,undefined);
+  for(const engine of engines){
+    assert.equal(operations.qa.parse({project,frame,version:engine}).version,engine);
+  }
+  for(const valid of [gradeVersion,protectVersion,psVersion,'ps-11111111-1111-4111-8111-111111111111']){
+    assert.equal(operations.qa.parse({project,frame,version:valid}).version,valid);
+  }
+
+  const invalid=[
+    '',
+    'arbitrary',
+    'unknown',
+    'overcast',
+    'foo123',
+    'LOCAL',
+    'Original',
+    'local2',
+    'scunet_bad',
+    'grade-0123456789abcde',
+    'grade-0123456789abcdef0',
+    'grade-0123456789ABCDEF',
+    'grade-0123456789abcdeg',
+    'protect-0123456789abcde',
+    'protect-0123456789abcdef0',
+    'protect-0123456789ABCDEF',
+    'protect-0123456789abcdeg',
+    'ps-',
+    'ps-not-a-uuid',
+    'ps-1234',
+    'ps-11111111-1111-4111-8111-11111111111',
+    'ps-11111111-1111-4111-8111-1111111111111',
+    'ps-11111111-1111-4111-8111-11111111111g',
+    '../local',
+    '__proto__',
+    'constructor'
+  ];
+  for(const version of invalid){
+    assert.throws(()=>operations.qa.parse({project,frame,version}),Error,`should reject ${JSON.stringify(version)}`);
+  }
+
+  // Every valid version reported by selection can be queried via handleStudio qa.
+  const sampleQa={width:240,height:160,shadow:{mean:40,noise:2,chroma:0.5,bright:0},delta:0.5,retained:96};
+  const versions={
+    original:{qa:sampleQa},
+    scunet_onnx:{qa:sampleQa},
+    [protectVersion]:{qa:sampleQa},
+    [gradeVersion]:{qa:sampleQa},
+    [psVersion]:{qa:sampleQa}
+  };
+  const p={
+    id:project,
+    name:'Validation',
+    genre:'general',
+    items:[{id:frame,name:'frame.dng',mark:'edit',stars:3,choice:gradeVersion,analysis:{score:80,flat:true},versions}],
+    jobs:[]
+  };
+  const mockBook={data:{rev:5,projects:[p],paused:false},project:id=>{if(id!==project)throw Error('missing');return p;}};
+  const sel=handleStudio(mockBook,{op:'selection',args:{project}});
+  assert.deepEqual(sel.items[0].versions,Object.keys(versions));
+  for(const version of sel.items[0].versions){
+    const res=handleStudio(mockBook,{op:'qa',args:{project,frame,version}});
+    assert.equal(res.status,'ready');
+    assert.equal(res.version,version);
+  }
+  assert.throws(()=>handleStudio(mockBook,{op:'qa',args:{project,frame,version:'arbitrary'}}));
 });
