@@ -20,7 +20,7 @@
 | **v1.1** | 本地主体保护与蒙版精调 | 已发布稳定版（本地 U²-Net 主体蒙版、多区域加减选、自适应主体锐化） |
 | **v1.2** | 题材自适应降噪、NEF 兼容与色彩还原、开源 AI 降噪与四宫格对比 | 开发验证中（自适应混合 + 4 新题材 + Nikon NEF HE/HE\* 只读桥接 + 16 位机内色彩校准 + 低算力 YCbCr 引导滤波 + 可选 DirectML GPU DRUNet/SCUNet + 2/4 宫格同步平移） |
 | **v1.3** | AI 智能调色、大师色调模仿、个人审美学习与无损构图 | 本机验证中（完整 8 分区 HSL 色相/饱和/明度 + 4 区参数曲线/胶片褪色 + 暗/亮部分离色调 + 大师参考图模仿 v2 与肤色保护/实时强度 + 6 套经典大师灵感 + 本机个人审美学习 + AI 主体/背景分区调色 + 无损裁切与自动内接拉直 + XMP 全局参数映射） |
-| **v1.4** | Lightroom、Photoshop 双向协作增强 | 规划中（Lightroom 选片星标/色标/调色参数增量回写、XMP Sidecar 安全联动、macOS Photoshop 适配与 PSD 智能对象无损回流） |
+| **v1.4** | Lightroom、Photoshop 双向协作增强 | 本机验证中（Lightroom XMP Sidecar 差异预检与隔离回写包、批量导入 LR `.xmp` 预设为审美档案、macOS Photoshop JXA/JSX 桥接、AI 主体蒙版打包进 PSD 与 SHA-256 来源追踪、MCP `studio_sidecar_plan`） |
 | **v1.5** | 批量自动精修与摄影项目管理 | 规划中（项目级自动化修图配方流水线、客户/拍摄批次标签与检索、跨项目多机位色温一致性对齐、自动批量试修与异常复核队列） |
 | **v2.0** | 独立桌面客户端、一键安装、自动更新 | 规划中（Electron/Tauri 桌面壳、免命令行一键安装包、原生文件夹与 RAW 拖拽、内置运行时与模型管理器、可验证离线/增量自动更新） |
 
@@ -69,10 +69,10 @@
   - 复用降噪实验室生成的本地 U²-Net（含手动精修）主体蒙版，在调色工作室直接切换**全图 / 仅主体 / 仅背景**调色范围，实时预览并 16 位精确羽化融合。
 - **Lightroom `.xmp` 全局参数导入与导出**：扩展支持 `Parametric*` 曲线、`ToneCurvePV2012` 褪色、`SplitToning*` 分离色调及全部 24 通道 `HueAdjustment*` / `SaturationAdjustment*` / `LuminanceAdjustment*`。裁切、拉直、黑白混合与褪色的精确值依赖 ShibaRAW 扩展字段，蒙版不随预设迁移。Windows 实机（Lightroom Classic 15.2.1 / Photoshop 27.0.0）与跨应用像素一致性已验收，macOS 实机待验。
 
-### v1.4 — Lightroom、Photoshop 双向协作增强（规划中）
-- **Lightroom 双向联动**：通过只读检查 + 显式用户确认，将 ShibaRAW 的选片旗标、0–5 星、色标及完整 `.xmp` 调色参数增量回写至 Lightroom Classic（支持 XMP Sidecar 安全写入或 `lightroom-mcp` 目录同步，绝不静默覆盖既有调整）。
-- **Photoshop 跨平台协作升级**：在现有 Windows 16 位分层 PSD 交接与回流基础上，补齐 macOS AppleScript/JSX 桥接；支持将 AI 主体蒙版、裁切参考与调色图层一并打包为可编辑 PSD 智能对象/调整图层组。
-- **调色前后与多版本快照同步**：支持从 Lightroom 既有预设批量导入为 ShibaRAW 审美档案，并在工作台与 Adobe 软件间保持 SHA-256 来源追踪。
+### v1.4 — Lightroom、Photoshop 双向协作增强（本机验证中）
+- **Lightroom 双向联动（只读预检 + 隔离回写）**：新增 `studio/sidecar.js`、`GET /sidecar-plan`、交付页「Lightroom XMP 回写包」与只读 MCP 工具 `studio_sidecar_plan`。先预检选片旗标、0–5 星、可选色标映射（要修→绿 / 跳过→红）及完整 `.xmp` 调色字段与既有同源 XMP 的差异冲突，再在显式确认后导出带 `sidecar-manifest.json` 和 SHA-256 校验的独立回写包（安全合并保留既有关键词/镜头校正等无关字段，绝不直接覆写原片文件夹）。
+- **Lightroom 预设批量导入**：调色工作室审美档案新增「批量导入 LR `.xmp`」（单次最多 50 个，严格拒绝 DTD/XXE），自动按内容 SHA-256 去重、同名更新、隔离损坏文件，并记录 `lightroom-xmp` 来源摘要。
+- **Photoshop 跨平台协作升级（Windows + macOS）**：补齐 macOS JXA/JSX 桥接（`photoshop/finish.macos.js` + `/Applications/Adobe Photoshop*.app` 自动探测与 `RETOUCH_PHOTOSHOP_APP` 覆写），Windows 与 macOS 均通过 `RETOUCH_PHOTOSHOP=1` 安全启用；送入 Photoshop 时自动将同尺寸 AI 主体蒙版转换为 16 位 `subject-mask.png` 打包为默认隐藏的可编辑蒙版图层组 `05 | Subject Mask (Ref)`（保持回流 `natural.tif` 像素零偏移），并写入 `provenance.json` 与 `psReturn` 的全链路 SHA-256 追踪。
 
 ### v1.5 — 批量自动精修与摄影项目管理（规划中）
 - **自动化批处理流水线（Workflow Presets）**：将「智能选片阈值 + 题材降噪策略 + 个人审美起调/大师配方 + 专业交付规格」组合为可复用的一键流水线，按项目批量排队执行，支持异常帧自动暂停进入人工复核队列。

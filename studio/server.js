@@ -20,6 +20,7 @@ import { installed } from '../subject/model.js';
 import { Book, supported } from './book.js';
 import { ProfileStore } from './profile.js';
 import { learnTaste } from './taste.js';
+import { planLightroomSync, exportSidecarBundle } from './sidecar.js';
 import { hasCrop } from './ui/color.js';
 import { samples } from './demo.js';
 import { inspectPatch } from './vision.js';
@@ -29,6 +30,10 @@ function openBrowser(url){
   const [bin,args]=process.platform==='win32'?['rundll32.exe',['url.dll,FileProtocolHandler',url]]:
     [process.platform==='darwin'?'open':'xdg-open',[url]];
   execFile(bin,args,{windowsHide:true},()=>{});
+}
+function revealFolder(dir){
+  if(process.platform==='win32')execFile('explorer.exe',[dir],{windowsHide:true},()=>{});
+  else if(process.platform==='darwin')execFile('open',[dir],()=>{});
 }
 
 const STUDIO_API_VERSION=2;
@@ -92,6 +97,15 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         if(path==='/ping')return send(res,{app:'raw-retouch-studio',api:STUDIO_API_VERSION});
         if(path==='/profiles')return send(res,{profiles:profiles.list()});
         if(path==='/taste')return send(res,learnTaste(book.data.projects,profiles.list(),q('genre')||p?.genre||'general'));
+        if(path==='/sidecar-plan'){
+          if(!p)throw Error('请先选择项目');
+          const plan=await planLightroomSync(p,{
+            mark:q('mark')==='all'?'all':'edit',
+            includeLabel:q('includeLabel')==='1',
+            mergeExisting:q('mergeExisting')!=='0'
+          });
+          return send(res,plan);
+        }
         if(path==='/state'){
           if(q('rev')===String(book.data.rev)&&(p?.id||'')===(q('id')||''))return send(res,{unchanged:true});
           const toggles=book.engineToggles();
@@ -179,7 +193,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
       if(req.method!=='POST'||req.headers['x-studio']!=='local'||req.headers.origin!=='http://'+host)throw Error('Invalid local action');
       if(path==='/agent'){
         if(!token||!matchToken(req.headers['x-studio-session'],token))throw Error('Studio bridge disabled or session expired');
-        return send(res,handleStudio(book,await body(req)));
+        return send(res,await handleStudio(book,await body(req)));
       }
       if(path==='/recover'){
         if(!p||!q('id'))throw Error('Select a project');
@@ -228,6 +242,23 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         const saved=profiles.save(a.profile||a);
         book.save();
         return send(res,{id:project?.id||'',profile:saved});
+      }else if(a.op==='importProfilesXmp'){
+        const summary=profiles.importXmpBatch(a.files,{genre:a.genre||project?.genre||'general'});
+        book.save();
+        return send(res,{id:project?.id||'',...summary,profiles:profiles.list()});
+      }else if(a.op==='exportSidecar'){
+        if(!p)throw Error('请先选择项目');
+        book.assertEditable(p);
+        const outDir=join(root,p.id,'sidecar-'+randomUUID());
+        const exported=await exportSidecarBundle(p,outDir,{
+          mark:a.mark==='all'?'all':'edit',
+          includeLabel:Boolean(a.includeLabel),
+          mergeExisting:a.mergeExisting!==false
+        });
+        if(!Array.isArray(p.sidecars))p.sidecars=[];
+        p.sidecars.unshift({dir:exported.dir,count:exported.count,conflictCount:exported.conflictCount,created:Date.now()});
+        book.save();
+        return send(res,{id:p.id,...exported});
       }else if(a.op==='deleteProfile'){
         profiles.remove(a.profileId);
         book.save();
@@ -307,17 +338,21 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         if(uploads.has(p))throw Error('请等待项目文件上传完成');
         const cleaned=await book.clearCache(p);
         return send(res,{id:p.id,...cleaned});
-      }else if(a.op==='reveal'&&process.platform==='win32'){
+      }else if(a.op==='reveal'&&(process.platform==='win32'||process.platform==='darwin')){
         const dir=p.batches[0]?.dir;
         if(!dir)throw Error('请先完成交付');
-        execFile('explorer.exe',[dir],{windowsHide:true},()=>{});
-      }else if(a.op==='revealPs'&&process.platform==='win32'){
+        revealFolder(dir);
+      }else if(a.op==='revealSidecar'&&(process.platform==='win32'||process.platform==='darwin')){
+        const dir=p.sidecars?.[0]?.dir;
+        if(!dir)throw Error('请先生成 Lightroom XMP 回写包');
+        revealFolder(dir);
+      }else if(a.op==='revealPs'&&(process.platform==='win32'||process.platform==='darwin')){
         const frame=p?.items.find(x=>x.id===Number(a.frame));
         const selected=frame?.versions?.[a.version];
         const base=selected?.qa?.grade ? frame.versions[selected.qa.grade.base] : selected;
         const dir=base?.qa?.psReturn ? dirname(base.file) : frame?.photoshop?.dir;
         if(!dir)throw Error('请先生成 Photoshop 分层文件');
-        execFile('explorer.exe',[dir],{windowsHide:true},()=>{});
+        revealFolder(dir);
       }else {
         if(!q('id'))throw Error('请先选择项目');
         outcome=book.action(p,a);

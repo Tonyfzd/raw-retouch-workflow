@@ -290,7 +290,7 @@ function lab(){
  <div class="spacer"></div>${['shadow','detail'].map(r=>btn('region',r==='shadow'?t('shadowReg'):t('detailReg'),region===r&&zoom&&manualPoint?.key!==key?'active':'',`data-value="${r}"`)).join('')}</div>
  <p>${isGrid?(zoom?t('quadDragHint'):t('quadHint')):a.cropped?t('cropHint'):t('labHint')}</p>
  <div class="row"><b>${a.width} × ${a.height}</b>${baseBadges.map(b=>`<span class="badge-chip">${esc(b)}</span>`).join('')}<div class="spacer"></div>
- ${state.photoshop?btn('photoshop',t('sendToPhotoshop')):''}${f.photoshop&&navigator.userAgent.includes('Windows')?btn('revealPs',t('openPsFolder')):''}${btn('tograde',t('continueGrade'))}${btn('choose',f.choice===variant&&f.mark==='edit'?t('selectedDelivery'):icon('check')+' '+t('chooseAndMark'),'primary')}</div>`:
+ ${state.photoshop?btn('photoshop',t('sendToPhotoshop')):''}${f.photoshop&&(navigator.userAgent.includes('Windows')||navigator.userAgent.includes('Mac'))?btn('revealPs',t('openPsFolder')):''}${btn('tograde',t('continueGrade'))}${btn('choose',f.choice===variant&&f.mark==='edit'?t('selectedDelivery'):icon('check')+' '+t('chooseAndMark'),'primary')}</div>`:
  `<div class="compare"><img class="proof" src="${photo(f,'view')}"></div><p>${t('labPreviewNote')}</p>`}
  </div><div class="inspector"><section class="details">
  <label class="lab-field"><small>${t('genre')}</small><select id="genre" aria-label="${t('genre')}" ${pendingGenre?'disabled':''}>${Object.keys(genres).map(k=>`<option value="${k}" ${reviewGenre()===k?'selected':''}>${t('genre_'+k)}</option>`).join('')}</select></label>
@@ -450,12 +450,14 @@ function deliver(){
   ...(wmId?{wm:wmId,wmPos:deliveryPrefs.wmPos,wmScale:String(deliveryPrefs.wmScale),wmOpacity:String(deliveryPrefs.wmOpacity)}:{})
  }).toString():''
  const preview=first?path('delivery-preview')+'&'+qs:''
+ const canReveal=navigator.userAgent.includes('Windows')||navigator.userAgent.includes('Mac')
  return `<div class="panel"><small>${t('deliverEyebrow')}</small><h2>${t('deliverReady',{ready,total:rows.length})}</h2>
  <p>${t('deliverNote')}</p>
  <div class="toolbar">${btn('export',t('exportMissing',{n:rows.length-ready}),'primary',ready===rows.length?'disabled':'')}
- ${btn('pack',t('packVerify'),'',!rows.length||ready!==rows.length?'disabled':'')}${btn('inventory',t('downloadInventory'))}${btn('verify',t('refreshVerify'))}</div></div>
+ ${btn('pack',t('packVerify'),'',!rows.length||ready!==rows.length?'disabled':'')}${btn('sidecarSync',t('sidecarSyncBtn'),'',!state.items?.length?'disabled':'')}${btn('inventory',t('downloadInventory'))}${btn('verify',t('refreshVerify'))}</div></div>
  ${deliveryPanel({rows,prefs:{...deliveryPrefs,wmId:activeWatermarkId()},lang:getLang(),btn,esc,preview,firstFrame,watermarks:state.watermarks||[]})}
- ${state.batches.map((b,i)=>`<div class="panel"><b>${t('batchSnapshot',{n:b.count,time:new Date(b.created).toLocaleString()})}</b>${b.options?`<p>${esc(b.options.sizes.map(n=>n||t('fullSize')).join(' · '))} · ${b.totalFiles} JPEG · SHA-256 ✓</p>`:''}<p>${esc(b.dir)}</p>${!i&&navigator.userAgent.includes('Windows')?btn('reveal',t('openLatestFolder')):''}</div>`).join('')}
+ ${(state.sidecars||[]).map((s,i)=>`<div class="panel"><b>${t('sidecarSnapshot',{n:s.count,time:new Date(s.created).toLocaleString()})}</b><p>${s.conflictCount?t('sidecarConflicts',{n:s.conflictCount}):t('sidecarNoConflicts')} · SHA-256 ✓</p><p>${esc(s.dir)}</p>${!i&&canReveal?btn('revealSidecar',t('openLatestFolder')):''}</div>`).join('')}
+ ${state.batches.map((b,i)=>`<div class="panel"><b>${t('batchSnapshot',{n:b.count,time:new Date(b.created).toLocaleString()})}</b>${b.options?`<p>${esc(b.options.sizes.map(n=>n||t('fullSize')).join(' · '))} · ${b.totalFiles} JPEG · SHA-256 ✓</p>`:''}<p>${esc(b.dir)}</p>${!i&&canReveal?btn('reveal',t('openLatestFolder')):''}</div>`).join('')}
  <div class="table">${rows.map(r=>`<div class="tr"><div><b>${esc(r.name)}</b><p>${titleOf(state.items[r.id-1],r.engine,E)} · ${r.ready?r.width+' × '+r.height:t('waitExport')}</p></div><em class="${r.ready?'done':'pending'}">${r.ready?t('statusReady'):t('statusMissing')}</em>
  ${btn('edit',t('changeVersion'),'',`data-value="${r.id}"`)}${r.ready?`<a href="${photo({id:r.id},'final')}" download>${t('download')}</a>`:'<span></span>'}</div>`).join('')||`<p>${t('deliverEmpty')}</p>`}</div>`
 }
@@ -697,7 +699,26 @@ async function dispatch(op,value){
   return toast(t('photoshopQueued'))
  }
  if(op==='revealPs')return action('revealPs',{frame:focus,version:variant})
- if(op==='export'||op==='pack'||op==='reveal')return action(op)
+ if(op==='sidecarSync'){
+  const plan=await api(path('sidecar-plan')+'&mark=edit&mergeExisting=1')
+  const conflictRows=(plan.items||[]).filter(x=>x.conflicts?.length).slice(0,8)
+   .map(x=>`<li><code>${esc(x.sidecarName)}</code>: ${esc(x.conflicts.map(c=>c.key).join(', '))}</li>`).join('')
+  return modal(`<small>LIGHTROOM CLASSIC · XMP SIDECAR</small><h2>${t('sidecarTitle')}</h2>
+   <p>${t('sidecarDesc')}</p>
+   <p><b>${t('sidecarSummary',{total:plan.total,graded:plan.withGrade,rated:plan.withRating,existing:plan.existingCount})}</b></p>
+   ${plan.conflictCount?`<p class="warn">${t('sidecarConflicts',{n:plan.conflictCount})}</p><ul class="dc-notes">${conflictRows}</ul>`:`<p>${t('sidecarNoConflicts')}</p>`}
+   <label class="dc-opt"><input type="checkbox" id="scIncludeLabel" name="scIncludeLabel"><span>${t('sidecarIncludeLabel')}</span></label>
+   <label class="dc-opt"><input type="checkbox" id="scMergeExisting" name="scMergeExisting" checked><span>${t('sidecarMergeExisting')}</span></label>
+   <div class="row">${btn('confirmSidecar',t('sidecarExportBtn'),'primary',plan.total?'':'disabled')}${btn('close',t('cancel'))}</div>`)
+ }
+ if(op==='confirmSidecar'){
+  const includeLabel=Boolean($('#scIncludeLabel')?.checked)
+  const mergeExisting=$('#scMergeExisting')?.checked!==false
+  const res=await action('exportSidecar',{mark:'edit',includeLabel,mergeExisting})
+  dialog.close()
+  return toast(t('sidecarExported',{n:res.count}))
+ }
+ if(op==='export'||op==='pack'||op==='reveal'||op==='revealSidecar')return action(op)
  render()
 }
 const safe=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>toast(e.message))

@@ -216,7 +216,7 @@ function gradePage(opts){
  ${d.clipping?t('clipNote'):''}${t('nonDestructiveNote')}</p>
  <div class="color-history color-files">${button('ref',t('matchRef'))}${button('download',t('exportRecipe'))}${button('xmp',t('exportXmp'))}${button('upload',t('importRecipeXmp'))}<input type="file" id="recipeInput" name="recipeInput" accept=".json,.xmp,application/json,application/xml,text/xml" hidden><input type="file" id="refInput" name="refInput" accept="image/*" hidden><span>${noteText?esc(noteText):t('recipeMeta')}</span></div>
  ${refControls}
- <div class="color-history"><small>${t('styleProfiles')}</small>${button('saveProfile',t('saveProfile'))}
+ <div class="color-history"><small>${t('styleProfiles')}</small>${button('saveProfile',t('saveProfile'))}${button('importBatchXmp',t('importBatchXmp'))}<input type="file" id="batchXmpInput" name="batchXmpInput" accept=".xmp,application/xml,text/xml" multiple hidden>
  ${(opts.state.profiles||[]).length?(opts.state.profiles||[]).map(p=>`<span class="chip">${button('applyProfile',esc(p.name),'',p.id)}${button('delProfile','×','icon',p.id)}</span>`).join(''):`<span>${t('noProfiles')}</span>`}</div>
  <div class="color-history"><small>${t('savedVersions')}</small>
  ${grades(f).length?grades(f).map(k=>button('restore',titleOf(f,k,engines)+(f.choice===k?' ✓':''),'',k)).join(''):`<span>${t('noSavedVersions')}</span>`}</div>
@@ -456,6 +456,24 @@ function mountEditor(){
      target.toast(error instanceof SyntaxError?t('recipeBadJson'):error.message)
    }
  }
+ $('#batchXmpInput').onchange=async e=>{
+   const list=[...(e.target.files||[])]
+   e.target.value=''
+   if(!list.length)return
+   try{
+     if(list.length>50)throw Error(t('batchXmpLimit'))
+     const files=[]
+     for(const file of list){
+       if(file.size>262144)throw Error(t('recipeTooLarge'))
+       files.push({filename:file.name,content:await file.text()})
+     }
+     if(editor!==target||!img.isConnected)return
+     const res=await target.action('importProfilesXmp',{files,genre:d.genre??target.state.genre??'general'})
+     target.toast(t('batchXmpDone',{imported:res.importedCount,updated:res.updatedCount,skipped:res.skippedCount,failed:res.failedCount}))
+   }catch(error){
+     target.toast(error.message)
+   }
+ }
  $('#refInput').onchange=async e=>{
    const file=e.target.files[0]
    e.target.value=''
@@ -583,6 +601,7 @@ async function toneCommand(op,value){
    return
  }
  if(op==='upload')return $('#recipeInput').click()
+ if(op==='importBatchXmp')return $('#batchXmpInput').click()
  if(op==='download'){
    const json=JSON.stringify(exportRecipe({genre:d.genre??editor.state.genre,denoiser:editor.engines[d.base]?d.base:'original',params}),null,2)
    const a=document.createElement('a')
