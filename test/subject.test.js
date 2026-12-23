@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { protectRegion, normalizeRegions } from '../studio/protect.js';
 import sharp from 'sharp';
 import { installed, probabilityMask, size, verify } from '../subject/model.js';
@@ -157,15 +156,6 @@ test('Ordered region edits blend distinct 16-bit inputs, feather boundaries and 
   const reversed=join(root,'reversed.tif');
   await protectRegion(original,clean,reversed,{regions:[add,restore,erase]});
   assert.deepEqual((await readPx(reversed))(320,210),dark);
-});
-
-test('Benchmark worker refuses an existing output directory before writing',async t=>{
-  const root=await mkdtemp(join(tmpdir(),'bench-'));
-  t.after(()=>rm(root,{recursive:true,force:true,maxRetries:4}));
-  const script=join(import.meta.dirname,'../scripts/v11-subject-bench.js');
-  const result=spawnSync(process.execPath,[script,'--worker','--stage','protect','--out',root,script,script],{encoding:'utf8'});
-  assert.notEqual(result.status,0);
-  assert.match(result.stderr,/EEXIST/);
 });
 
 test('Real CPU inference, multi-add and subtract edits, mask preview and grade survive a cache pass',

@@ -24,12 +24,12 @@ The Z 7 sample passed frame and source integrity checks on Windows and [Apple Si
 
 - **Nikon HE / HE\* (`NEFCompression` 13 / 14) compatibility**: Bundled `libraw-wasm` 1.6.0 does not decode Nikon Expeed 7 High Efficiency (TicoRAW) compression natively and returns `RAW_DECODE`.
   - **Studio**: Automatically bridges unsupported non-DNG RAWs through a user-configured native LibRaw 0.22+ `dcraw_emu` (`RETOUCH_LIBRAW`) or a local Adobe DNG Converter installation using an isolated read-only copy, source/XMP SHA-256 verification, DNG container checks, and same-frame metadata validation (set `RETOUCH_AUTO_BRIDGE=0` to disable). Without a local converter, Studio falls back to manual DNG recovery.
-  - **CLI**: Pass `--bridge` (or set `RETOUCH_RAW_BRIDGE=1`) on `node cli.js develop <raw-file> <new-dir> --bridge`. `npm run bench:raw` remains native-only by default.
+  - **CLI**: Pass `--bridge` (or set `RETOUCH_RAW_BRIDGE=1`) on `node cli.js develop <raw-file> <new-dir> --bridge`.
 - **16-bit camera color & tone calibration (`colorProfile: 'camera'`, enabled by default)**: Develops with `noAutoBright` to keep highlight headroom, then fits a distortion-robust shared monotonic 16-bit luminance curve and smooth-region linear 3×3 white-balance/color refinement against the frame's own camera JPEG preview (preserving neutral grays and Monochrome Picture Controls, and automatically skipping mismatched or low-correlation previews). All output pixels remain 16-bit sensor data. Pass `--neutral` on CLI `develop` for the uncalibrated LibRaw baseline.
 
 ## Pick a development path
 
-**Lightroom Classic** supports catalog edits, snapshots, masks, camera profiles and lens corrections. Check the [Adobe camera table](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/camera-raw-plug-supported-cameras.html) for the model and minimum version. Follow the [editing guide](editing.en.md) to preserve existing work.
+**Lightroom Classic** supports catalog edits, snapshots, masks, camera profiles and lens corrections. Check the [Adobe camera table](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/camera-raw-plug-supported-cameras.html) for the model and minimum version, work on a virtual copy with a snapshot, and export a flat upright 16-bit sRGB TIFF to continue in [Studio](studio.en.md) or the CLI.
 
 **Local LibRaw** uses [libraw-wasm](https://github.com/ybouane/LibRaw-Wasm) to render sensor data to a 16-bit sRGB TIFF. This path works independently of Lightroom and ignores catalog settings, XMP adjustments, crops and manufacturer creative looks. Check alignment before comparing across renderers.
 
@@ -83,13 +83,3 @@ The following results come from Windows tests on individual files. The eight pub
 | Ricoh GR III, DNG | Embedded | 6020 × 4024 |
 | Nikon Z f, NEF | Embedded | Direct decode failed. A separate lossless DNG conversion yielded 6064 × 4040. |
 | Synthetic uncompressed DNG | Half-size sensor decode | 240 × 160, verified through layer preparation |
-
-## Batch verification
-
-```sh
-npm run bench:raw -- --limit 100 --full first work/sample-files work/shoot
-```
-
-Supply one or more trusted RAW directories. The command samples up to 100 regular files evenly per directory in filename order, without recursion. Use `--full none` for previews only, `first` for the first successful scan per camera and extension, or `all` for every frame. Allow disk space for full-size TIFFs. Each run creates a separate `work/raw-bench-<timestamp>/` folder. Its `report.json` records camera, dimensions, timing and whether the source SHA-256 matched before and after processing. A failed scan, decode or integrity check returns a nonzero exit code.
-
-On Windows, 100 Nikon Z f NEFs and the eight public samples above yielded 108 previews and 108 matching hashes. Direct full-resolution 16-bit TIFF development succeeded for eight of nine camera and extension combinations. For the failing Z f file, we separately ran [Adobe DNG Converter](https://community.adobe.com/havfw69955/attachments/havfw69955/camera-raw/23452/1/DNG%20Converter%20Command%20Line.pdf#page=1) with `-c -d <new-empty-folder> <file.NEF>` and verified the resulting lossless DNG in a second run. The benchmark never runs the converter automatically. Keep the NEF and verify color and detail after conversion.

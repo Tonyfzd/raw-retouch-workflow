@@ -96,4 +96,4 @@ Save a color snapshot, set the black and white points and shape the midtone curv
 | `不清晰` | Soft detail | Compare the source for missed focus, doubled edges and lost texture. Sharpen only surviving detail. Check a neighboring frame when available. |
 | `色带` | Banding | Compare the 16-bit master and export. Ease curves, dehaze or single-color luminance if present in both. If confined to the export, check compression and color conversion. |
 
-Continue with [Lightroom and Photoshop](editing.en.md) or copy a [task prompt](prompts.en.md).
+Continue with the [Studio guide](studio.en.md) or copy a [task prompt](agents.en.md#prompts).

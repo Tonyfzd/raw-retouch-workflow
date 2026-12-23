@@ -46,7 +46,7 @@ description: 在本地按选单从 Lightroom Classic RAW 虚拟副本开始精�
 
 ## Z Process 可选试修
 
-用户要求使用 Z Process，或已指定该路径时，读取 docs/zprocess.md。在新目录对单张 16 位 sRGB TIFF 使用 zprocess_check 和 zprocess_tiff。缺少 MCP 时可用项目 CLI。配方只选一个，轻度降噪 guided、阴天提亮 overcast 或带模型包的 scunet。每个版本从同一显影底图开始，不对已干净的照片重复降噪。
+用户要求使用 Z Process，或已指定该路径时，读取 docs/agents.md 中的 Z Process 接入章节。在新目录对单张 16 位 sRGB TIFF 使用 zprocess_check 和 zprocess_tiff。缺少 MCP 时可用项目 CLI。配方只选一个，轻度降噪 guided、阴天提亮 overcast 或带模型包的 scunet。每个版本从同一显影底图开始，不对已干净的照片重复降噪。
 
 核实 zprocess.json 的实际方法、区域与警告。区域为 image 时说明处理了整图。把返回的 tiff 与原 TIFF 同位置对比，检查暗部、细线和亮度，特别留意人像细节。需要 Photoshop 时先用 prepare_tiff 且 ai=false，对已降噪版本 finish_photoshop 从 mix=0 开始。应用离线或超时时先查任务目录，未能复核就不声明完成。
 
@@ -56,7 +56,7 @@ description: 在本地按选单从 Lightroom Classic RAW 虚拟副本开始精�
 
 先读 docs/raw.md。按文件所在目录、实际文件名、机型和拍摄信息核对，不把所有文件当成 NEF。直接选 RAW 用 raw_contact_sheet，核对 manifest.json 的 skipped 与同名冲突。机内 JPEG 只能用作预览。遇到同场多机位，按品牌、机型、光线分组校色，每组各取一帧确认白平衡和颜色，避免跨机复制同一组绝对参数。
 
-如果用户选择本地解码或没有 Lightroom，可对已确认的原片调用 develop_raw，再将成功生成的 frame.tif 交给 prepare_tiff。此路径不读取 Lightroom 显影、裁剪或蒙版。解码失败就隔离该照片，用已支持机型的 Lightroom 或厂商软件导出 16 位 sRGB TIFF，不得回退为预览图加工。提示词见 docs/prompts.md。
+如果用户选择本地解码或没有 Lightroom，可对已确认的原片调用 develop_raw，再将成功生成的 frame.tif 交给 prepare_tiff。此路径不读取 Lightroom 显影、裁剪或蒙版。解码失败就隔离该照片，用已支持机型的 Lightroom 或厂商软件导出 16 位 sRGB TIFF，不得回退为预览图加工。提示词见 docs/agents.md。
 
 ## Lightroom Classic
 

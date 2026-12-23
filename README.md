@@ -27,7 +27,7 @@ npm run studio -- --open
 
 **v0.8 · [恢复显影失败的 RAW](docs/studio.md#恢复单张-raw)**　能预览却无法显影时，在「任务队列」找到失败的基准，点「恢复」。可以转换独立副本或手动关联同帧 DNG。对照两张图确认后，工作台继续处理该帧尚有效的任务。其他照片无需等待。
 
-[题材 Skill 与 MCP 联调](docs/studio.md#题材复核与-agent-协作) · [多品牌 RAW 压测](docs/raw.md#批量复测)
+[题材 Skill 与 MCP 联调](docs/studio.md#题材复核与-agent-协作) · [多品牌 RAW 支持与实测](docs/raw.md)
 
 **v1.2 试验版**　[降噪实验室](docs/studio.md)新增星空银河、建筑空间、鸟类与野生动物、微距生态四种题材。切换题材不会改动照片。打开降噪候选，选择轻度、均衡或强力，再生成全图或局部自适应版本。默认关闭，原片和交付选择保持不变。
 
@@ -49,11 +49,26 @@ RAW → Lightroom 虚拟副本 → 快照 → 降噪、影调与主体蒙版
 | --- | --- |
 | 查调色思路、按问题纠偏 | [14 种配方与 8 项纠偏](docs/grading.md) |
 | 不用照片先跑通流程 | [合成样图](#快速体验) |
-| 让本地 Agent 协作 | [Codex、Antigravity 和 MCP](docs/agents.md) |
-| 从 RAW 开始精修 | [操作手册](docs/editing.md) · [参数示例](agent/recipe.json) |
+| 让本地 Agent 协作 | [部署、MCP、提示词与 Z Process](docs/agents.md) |
+| 从 RAW 开始精修 | [多品牌 RAW 指南](docs/raw.md) · [参数示例](agent/recipe.json) |
 | 检查颗粒、亮度和涂抹 | [局部复核](#局部复核) |
 
 ## 快速部署到本地 Agent
+
+### 一键部署提示词（直接复制发给本地 AI Agent）
+
+在 **Antigravity、Codex、Claude Code、Cursor、VS Code / Copilot、Gemini CLI、OpenCode** 等支持终端的本地 AI Agent 中，直接粘贴下面这段提示词即可完成拉取、依赖安装、MCP 接入与自检：
+
+```text
+请帮我在本机一键部署并验证 ShibaRAW（https://github.com/Tonyfzd/raw-retouch-workflow.git）：
+1. 先检查本机 Node.js（需 >= 22.12.0）与 npm 版本；如果当前目录不是该仓库，请先克隆仓库并进入根目录（PowerShell 若拦截 npm.ps1，改用 npm.cmd）。
+2. 执行 `npm ci` 按锁文件安装依赖。
+3. 按你当前所在的客户端类型（antigravity / codex / claude / cursor / vscode / gemini / opencode），运行 `npm run setup -- <client> --install` 安装本机 MCP 配置（若目标配置文件已存在，不要覆盖，改用 `npm run setup -- <client>` 生成片段并告诉我如何安全合并）。
+4. 运行 `npm run doctor` 和 `npm test` 验证本地 stdio MCP 与核心流程，汇报真实执行结果与配置文件路径。
+5. 完成后不要读取我的私人照片，也不要对外暴露本机端口；询问我是否需要立即启动工作台（`npm run studio -- --open`），或按需安装可选本地 AI 模型（主体识别 `npm run setup:subject` / 开源 AI 降噪 `npm run setup:denoise:gpu`）。
+```
+
+### 手动命令行部署
 
 克隆后在项目根目录用 Node.js 22.12+ 和 npm 运行以下任一命令。第一次没有 node_modules 时自动按锁文件安装依赖。更新旧项目后先执行 `npm ci`。
 
@@ -65,7 +80,7 @@ npm run setup -- antigravity --install
 
 第一条生成所有客户端的配置和提示词，不写客户端目录。后两条分别在当前项目安装一个客户端的配置，不覆盖已有文件。可选 Claude Code、Cursor、VS Code、Gemini CLI、OpenCode，另提供 Claude Desktop 和通用 stdio 片段。
 
-**[部署指南](docs/deploy.md)　·　[通用与各 Agent 提示词](docs/prompts.md)　·　[多品牌 RAW 支持及实测](docs/raw.md)**
+**[部署、MCP 与提示词](docs/agents.md)　·　[多品牌 RAW 支持及实测](docs/raw.md)　·　[开发路线图](docs/roadmap.md)**
 
 ## 直接处理多品牌 RAW
 
@@ -120,7 +135,7 @@ node cli.js cull "E:/Session/previews" work/sheet-01
 
 ### 2. Lightroom 显影
 
-在 Lightroom Classic 中按选单核对源文件，先建虚拟副本并保存快照。用 [手册](docs/editing.md) 控制暗部亮度和锐化。需要分层处理时导出单层 **16 位 RGB TIFF，嵌入 sRGB，方向已旋正**。保留同裁剪的旧版供比较。本地 LibRaw 分支不读取 Lightroom 调整。
+在 Lightroom Classic 中按选单核对源文件，先建虚拟副本并保存快照（参考 [工作台指南](docs/studio.md) 与 [参数示例](agent/recipe.json) 控制暗部亮度和锐化）。需要分层处理时导出单层 **16 位 RGB TIFF，嵌入 sRGB，方向已旋正**。保留同裁剪的旧版供比较。本地 LibRaw 分支不读取 Lightroom 调整。
 
 ### 3. 准备图层与精修
 
@@ -159,7 +174,7 @@ node cli.js zprocess work/export/frame.tif work/zp-01 guided
 
 可选 `guided` 轻度降噪、`scunet` AI 降噪或 `overcast` 阴天提亮。查看 `work/zp-01/zprocess.json` 中的文件名、实际处理区域和警告。使用过降噪后，Photoshop 的 Mix 从 0 开始。
 
-[接入指南、MCP 参数和可复制提示词](docs/zprocess.md) · [三套工作站配方](workflows/zprocess) · [上游本机接口](https://github.com/ryugen1221/z-process-community/blob/main/API.md)
+[接入指南、MCP 参数和可复制提示词](docs/agents.md#z-process-接入) · [三套工作站配方](workflows/zprocess) · [上游本机接口](https://github.com/ryugen1221/z-process-community/blob/main/API.md)
 
 ## 边界
 
