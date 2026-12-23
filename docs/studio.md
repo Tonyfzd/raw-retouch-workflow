@@ -26,8 +26,6 @@
 
 模型位于 `work/models/u2netp.onnx`。离线部署可从已完成安装的同平台副本复制该文件和 `subject/node_modules/`。每次推理前校验 SHA-256。安装器拒绝覆盖校验失败的文件，先移走异常文件再重装。
 
-安装模型后，可运行 `npm run bench:subject -- sample.NEF` 测试本机性能。将示例文件名换成实际路径。显影与降噪、主体保护与锐化分两个进程运行，各自记录峰值内存（MiB）。该命令自动清理验证通过的样片中间文件，含文件名的报告保存在本机 `work/v11-bench-*/report.json`。
-
 ## 局部保护与 Photoshop 回流
 
 1. 在「降噪实验室」打开一个已生成的降噪版本。Z Process 回执显示整图处理时，请放大检查主体。引擎报告的保护状态仍需目视确认。
@@ -61,9 +59,9 @@ npm run studio -- --open
 
 - 基准来自 LibRaw 的全尺寸显影或用户导入的照片。LibRaw 不继承 Lightroom 调整。需要保留已有显影时导入单层、已旋正的 16 位 sRGB TIFF。源 JPEG 转成 16 位工作文件不会恢复丢失的信息。
 - 本地内置四个跨平台零下载引擎：「局部平滑」（边缘保护平滑）、「边缘精修」（纯 Node 16 位合成，对应 Photoshop 分层混合与蒙版高反差锐化）、「色度引导（YCbCr）」（源自 He et al. Guided Image Filtering，专攻高 ISO 暗部红绿彩斑同时保留细线边缘，适合所有低算力/纯 CPU 设备）与「中值滤波」（3 × 3 邻域）。
-- 可选开源 AI ONNX 引擎：「DRUNet AI（开源）」（MIT · `cszn/KAIR`，按噪声强度 `σ` 自适应控制，默认自动估算、可用 `RETOUCH_DRUNET_SIGMA` 覆写）与「SCUNet AI（本地）」（MIT/Apache-2.0 · `SCUNet-PSNR`，无需 Z Process 即可独立本地运行）。运行 `npm run setup:denoise:gpu` 可安装预编译原生加速运行时（Windows DirectML GPU / macOS CoreML / Linux 多线程 CPU）并校验下载 DRUNet（加 `-- scunet` 或 `-- all` 可安装 SCUNet），24.4 MP 全尺寸 16 位处理约 7–8 秒（DirectML 实测）。若仅安装单线程 WASM 运行时，对超过 200 万像素的大图会自动拦截以防卡死，建议低算力设备直接使用内置「色度引导（YCbCr）」（24.4 MP 约 5.5 秒），或改接外部 [Z Process](zprocess.md) 的 Guided / SCUNet。waifu2x 需启动前配置 [RETOUCH_MODEL](agents.md)。侧栏刷新按钮用于检查本机连接。
+- 可选开源 AI ONNX 引擎：「DRUNet AI（开源）」（MIT · `cszn/KAIR`，按噪声强度 `σ` 自适应控制，默认自动估算、可用 `RETOUCH_DRUNET_SIGMA` 覆写）与「SCUNet AI（本地）」（MIT/Apache-2.0 · `SCUNet-PSNR`，无需 Z Process 即可独立本地运行）。运行 `npm run setup:denoise:gpu` 可安装预编译原生加速运行时（Windows DirectML GPU / macOS CoreML / Linux 多线程 CPU）并校验下载 DRUNet（加 `-- scunet` 或 `-- all` 可安装 SCUNet），24.4 MP 全尺寸 16 位处理约 7–8 秒（DirectML 实测）。若仅安装单线程 WASM 运行时，对超过 200 万像素的大图会自动拦截以防卡死，建议低算力设备直接使用内置「色度引导（YCbCr）」（24.4 MP 约 5.5 秒），或改接外部 [Z Process](agents.md#z-process-接入) 的 Guided / SCUNet。waifu2x 需启动前配置 [RETOUCH_MODEL](agents.md)。侧栏刷新按钮用于检查本机连接。
 - 拖动分隔线，选择全图或 100%、200%、400%；点击右上角「多图并排」可切换 2 宫格或 2×2 四宫格同屏对比（各窗格可自由挑选版本，盲选模式下自动隐藏名称与下拉框）。在放大视图中按住拖动任意窗格即可同步平移全部版本并刷新高清局部与画质指标；全图按 Shift 单击任意画面可改变放大中心，并自动调用本机 `/qa` 实时重算该处 100 × 100 自定义样区的画质指标（可点「恢复自动」切回默认暗部/细节统计）。底部尺寸旁会标注基准的 16 位机内色彩校准及 DNG/LibRaw 桥接状态。盲选隐藏候选名称，可切换显示。点击「选用并标记要修」才会改变交付选择。
-- 指标使用 100 × 100 像素样区。暗部统计平均亮度、[亮峰](editing.md)、基于拉普拉斯响应中位数的亮噪估值与色差通道（Cb/Cr）彩噪估值。边缘强度比对比细节区域的强梯度。使用通用标准时，亮度变化超过 3 级、边缘强度比低于 80% 或高于 120%、或暗部彩噪明显升高时提示复核。纹理会混入噪声统计。警告是目视复核线索，不能直接证明有涂抹或白边。
+- 指标使用 100 × 100 像素样区。暗部统计平均亮度、亮峰（相邻 8 点中为局部极大且高出约 3 像素环带均值 ≥5 级，≥12 级计强峰）、基于拉普拉斯响应中位数的亮噪估值与色差通道（Cb/Cr）彩噪估值。边缘强度比对比细节区域的强梯度。使用通用标准时，亮度变化超过 3 级、边缘强度比低于 80% 或高于 120%、或暗部彩噪明显升高时提示复核。纹理会混入噪声统计。警告是目视复核线索，不能直接证明有涂抹或白边。
 
 ## 调色工作室
 
@@ -119,7 +117,7 @@ npm run studio -- --open
 
 清理闲置版本前，请等本项目的队列处理结束。清理期间暂时无法更改选片或提交本项目的新任务。清理会删除未使用的中间文件，请先确认需要保留的版本已选中或另行归档。
 
-Windows 上可在启动工作台前设置 `$env:RETOUCH_PHOTOSHOP = "1"`，然后从降噪实验室将选定的 16 位版本送入 Photoshop。默认关闭。关闭后重启，已排队的 Photoshop 任务也不会启动应用。需要继续时，请重新启用并手动重试。工作台不修改 Lightroom 目录，回流请参阅[Adobe 工作流](editing.md)。仅供可信本机用户使用，不要通过代理共享端口。
+Windows 上可在启动工作台前设置 `$env:RETOUCH_PHOTOSHOP = "1"`，然后从降噪实验室将选定的 16 位版本送入 Photoshop。默认关闭。关闭后重启，已排队的 Photoshop 任务也不会启动应用。需要继续时，请重新启用并手动重试。工作台不修改 Lightroom 目录，需要回流时仅手动导入目标 PSD 或 16 位 sRGB TIFF 并核对目录数量与路径。仅供可信本机用户使用，不要通过代理共享端口。
 
 ## 题材复核与 Agent 协作
 

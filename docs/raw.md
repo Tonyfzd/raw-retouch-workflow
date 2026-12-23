@@ -24,12 +24,12 @@ Windows 和 [macOS Apple Silicon](https://github.com/Tonyfzd/raw-retouch-workflo
 
 - **Nikon HE / HE\*（`NEFCompression` 13 / 14）兼容**：内置 `libraw-wasm` 1.6.0 暂不支持 Nikon Expeed 7 的高效率压缩（TicoRAW），原生解码会返回 `RAW_DECODE`。
   - **Studio 工作台**：默认在检测到本地 `RETOUCH_LIBRAW`（原生 LibRaw 0.22+ `dcraw_emu` 可执行路径）或标准位置安装的 Adobe DNG Converter 时自动执行只读隔离桥接（复制独立副本、校验原片与 XMP SHA-256、验证 DNG 容器和同帧元数据后解码为 16 位 sRGB TIFF；可通过 `RETOUCH_AUTO_BRIDGE=0` 关闭）。未安装转换器时回退到手动 DNG 恢复流程。
-  - **命令行**：`node cli.js develop <raw-file> <new-dir> --bridge`（或设置 `RETOUCH_RAW_BRIDGE=1`）启用同款隔离桥接；`npm run bench:raw` 默认保持仅测原生 `libraw-wasm`。
+  - **命令行**：`node cli.js develop <raw-file> <new-dir> --bridge`（或设置 `RETOUCH_RAW_BRIDGE=1`）启用同款隔离桥接。
 - **16 位机内色彩与影调校准（`colorProfile: 'camera'`，默认开启）**：显影时先以 `noAutoBright` 保留高光余量，再结合同一张 RAW 内的机内 JPEG 预览（防镜头畸变干扰的共享亮度单调曲线 + 平滑区域线性 3×3 白平衡与色彩精调，支持黑白 Picture Control，且对画幅不符或低相关性预览自动跳过），**全程仅作用于 16 位传感器像素**，不替换任何细节像素。若需未校准的 LibRaw 中性基线，命令行可加 `--neutral`。
 
 ## 两条独立路径
 
-- **Lightroom Classic** 适合需要相机配置文件、镜头校正、蒙版、AI 降噪或沿用旧显影的照片。先按机型和版本核对 [Adobe 支持表](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/camera-raw-plug-supported-cameras.html)，然后按[显影手册](editing.md)从虚拟副本开始。
+- **Lightroom Classic** 适合需要相机配置文件、镜头校正、蒙版、AI 降噪或沿用旧显影的照片。先按机型和版本核对 [Adobe 支持表](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/camera-raw-plug-supported-cameras.html)，在虚拟副本创建快照后导出单层、已旋正的 16 位 sRGB TIFF 交由 [Studio](studio.md) 或命令行接续。
 - **本地 LibRaw** 使用随 npm 依赖安装的 [libraw-wasm](https://github.com/ybouane/LibRaw-Wasm)，从传感器数据生成带 sRGB 配置的 16 位 TIFF。不需要 Adobe 账号，也不会应用 Lightroom 目录调整、XMP、裁剪或厂商创意风格。最终颜色和可见像素范围可能不同，不能直接假设与 Lightroom 版对齐。
 
 ## 可识别的 21 种文件后缀
@@ -80,13 +80,3 @@ node cli.js prepare work/photos/dev01/frame.tif work/photos/job01
 | 合成未压缩 DNG | 半尺寸解码 | 240 × 160，已接续 prepare |
 
 用 `npm test` 可离线复测合成 DNG 和失败隔离。测试不依赖个人照片。
-
-## 批量复测
-
-```sh
-npm run bench:raw -- --limit 100 --full first work/sample-files work/shoot
-```
-
-换成一个或多个可信的 RAW 目录。每个目录按文件名排序后均匀抽取最多 100 个普通文件，不递归。用 `--full none` 只测选片，`first` 对每种相机和后缀组合试解第一张成功扫描的照片，`all` 逐张显影。全尺寸 TIFF 会占用大量磁盘空间。输出保存在独立的 `work/raw-bench-<时间戳>/` 中，`report.json` 记录机型、尺寸、耗时和处理前后 SHA-256 是否一致。扫描失败、显影失败或文件校验不一致都返回非零退出码。
-
-Windows 实测 100 张 Nikon Z f NEF 和上述 8 张公开样片，108 张均可预览，108 张校验一致。9 个组合中 8 个能直接输出全尺寸 16 位 TIFF。Z f 这张 NEF 可另用 [Adobe DNG Converter](https://community.adobe.com/havfw69955/attachments/havfw69955/camera-raw/23452/1/DNG%20Converter%20Command%20Line.pdf#page=1) 的 `-c -d <独立空目录> <文件.NEF>` 转无损 DNG，再单独复测该目录。脚本不会自动调用转换器。请保留 NEF 并核对转换后的颜色与细节。

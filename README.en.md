@@ -6,7 +6,7 @@
 
 Cull a shoot, develop a selected RAW file, and compare the finished photo with the original edit. The workflow runs locally. You can use the command line, connect an AI assistant over MCP, or hand off a 16-bit TIFF from Lightroom Classic to Photoshop.
 
-**Try the demo with no camera files, Adobe apps, or GPU.** Studio supports English and Simplified Chinese. Built-in grading guidance is in Chinese. This guide includes [English prompts](docs/prompts.en.md) you can paste into your assistant.
+**Try the demo with no camera files, Adobe apps, or GPU.** Studio supports English and Simplified Chinese. Built-in grading guidance is in Chinese. This guide includes [English prompts](docs/agents.en.md#prompts) you can paste into your assistant.
 
 ## ShibaRAW desktop workspace
 
@@ -29,7 +29,7 @@ Open the [studio guide](docs/studio.en.md) for the controls. Try the synthetic s
 
 **v0.8 · [Recover a RAW frame](docs/studio.en.md#recover-one-raw-frame)** — If a RAW previews successfully but pixel decoding fails, open **Job Queue → Recover**. Convert a separate copy or supply a matching DNG. Compare both views before resuming valid tasks for that frame. Other photos can continue.
 
-[Subject skills and MCP setup](docs/studio.en.md#subject-review-and-mcp) · [Multi-camera RAW benchmark](docs/raw.en.md#batch-verification)
+[Subject skills and MCP setup](docs/studio.en.md#subject-review-and-mcp) · [Multi-camera RAW support](docs/raw.en.md)
 
 **v1.2 preview** · The [Denoise Lab](docs/studio.en.md) adds Stars & Milky Way, Architecture, Birds & wildlife and Macro & insects. Open a denoised candidate, choose Light, Balanced or Strong and apply it to the full frame or a mask. Adaptive processing defaults to off. Changing genres preserves images and delivery choices.
 
@@ -80,7 +80,7 @@ The first command scans RAW files and writes a manifest of previews and skipped 
 
 ### 2. Develop one selected frame
 
-For Lightroom edits, create a virtual copy and a snapshot. Export a flattened, correctly oriented **16-bit RGB TIFF with an embedded sRGB profile**. See [Lightroom and Photoshop](docs/editing.en.md).
+For Lightroom edits, create a virtual copy and a snapshot. Export a flattened, correctly oriented **16-bit RGB TIFF with an embedded sRGB profile**. See the [Studio guide](docs/studio.en.md).
 
 For a local conversion without Adobe software, try a supported RAW file with LibRaw.
 
@@ -99,7 +99,7 @@ The optional script requires desktop Photoshop with COM and JSX support. Run it 
 .\photoshop\finish.ps1 -Job work/layers-01 -Mix 58 -Edges 29
 ```
 
-The script creates `natural.psd` and `natural.jpg` in the job folder. Use `-Lift` if the midtones need more light. For optional GPU denoising, see [layer preparation](docs/editing.en.md#prepare-layers).
+The script creates `natural.psd` and `natural.jpg` in the job folder. Use `-Lift` if the midtones need more light. For optional GPU denoising, configure `RETOUCH_MODEL` or open [Studio](docs/studio.en.md#denoise-lab).
 
 ### 4. Check the result
 
@@ -113,10 +113,9 @@ Open `work/review-01/index.html`. Check the full image, a flat shadow and a fine
 
 ## Use an AI assistant
 
-Run `npm run setup` to generate local configuration snippets. For a project installation, choose your client in the [setup guide](docs/deploy.en.md).
+Run `npm run setup` to generate local configuration snippets. For a project installation, prompts, and MCP tool arguments, see the [Agent & MCP guide](docs/agents.en.md).
 
-- [MCP tools and example arguments](docs/agents.en.md)
-- [English prompts for eight clients](docs/prompts.en.md)
+- [Client setup, MCP tools & English prompts](docs/agents.en.md)
 - [Fourteen grading recipes and eight troubleshooting checks](docs/grading.en.md)
 
 ## Optional Z Process integration
@@ -130,7 +129,7 @@ node cli.js zprocess work/export/frame.tif work/zp-01 guided
 
 Choose `guided` for gentle smoothing, `scunet` for AI denoising or `overcast` for a modest lift in flat light. Check the filename, actual processing region and warnings in `work/zp-01/zprocess.json`. After denoising, start with Mix at 0 in Photoshop.
 
-[Setup, MCP arguments and prompt](docs/zprocess.en.md) · [Three recipes](workflows/zprocess) · [Upstream local API](https://github.com/ryugen1221/z-process-community/blob/main/API.md)
+[Setup, MCP arguments and prompt](docs/agents.en.md#z-process-integration) · [Three recipes](workflows/zprocess) · [Upstream local API](https://github.com/ryugen1221/z-process-community/blob/main/API.md)
 
 ## Local files and privacy
 
