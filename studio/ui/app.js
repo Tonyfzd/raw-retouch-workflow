@@ -61,6 +61,10 @@ let serial=0,toastTimer
 function toast(msg){clearTimeout(toastTimer);$('#toast').textContent=msg;$('#toast').classList.add('show');toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),4300)}
 function modal(body){dialog.innerHTML=btn('close',icon('cross'),'close')+body;if(!dialog.open)dialog.showModal()}
 dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close()})
+dialog.addEventListener('change',safe(e=>{
+ if(e.target.id==='wfSelect')return dispatch('workflowModal',e.target.value)
+ if(e.target.id==='conAnchor')return dispatch('consistencyModal',e.target.value)
+}))
 // Embedded browsers can silently dismiss native prompt/confirm dialogs.
 function ask(message,initial=null,limit=80){
  return new Promise(resolve=>{
@@ -219,7 +223,7 @@ function sheet(){
  return `<div class="workspace"><div class="library">
  <div class="toolbar"><input id="search" placeholder="${t('searchPlaceholder')}" value="${esc(search)}">
  <select id="sort">${['name','score','stars','group'].map(k=>`<option value="${k}" ${sort===k?'selected':''}>${t('sort_'+k)}</option>`).join('')}</select>
- <div class="spacer"></div>${btn('undoCull',t('undoCull'),'',cullUndo.length?'':'disabled')}${btn('import',t('importSel'))}${btn('save',t('exportSel'))}</div>
+ <div class="spacer"></div>${btn('workflowModal',t('workflowBtn'))}${btn('consistencyModal',t('consistencyBtn'))}${btn('undoCull',t('undoCull'),'',cullUndo.length?'':'disabled')}${btn('import',t('importSel'))}${btn('save',t('exportSel'))}</div>
  <div class="filters">${Object.entries(filters).map(([k,v])=>btn('filter',v+' <span>'+all.filter(f=>k==='all'||k===f.mark||k===f.suggest||k==='pairs'&&f.similar>1||k==='star'&&f.stars>0||k==='group'&&f.group===currentGroup).length+'</span>',k===filter?'active':'',`data-value="${k}"`)).join('')}</div>
  <div class="grid">${data.slice(page*pageSize,(page+1)*pageSize).map(f=>{
  const a=f.analysis
@@ -555,7 +559,105 @@ async function dispatch(op,value){
  }
  if(op==='lang'){setLang(getLang()==='zh'?'en':'zh');return render()}
  if(op==='new')return newProject()
- if(op==='projects')return modal(`<h2>${t('manageProjects')}</h2><p>${t('deleteProjectNote')}</p>${state.projects.map(p=>`<div class="proj-row">${btn('switch',esc(p.name)+' · '+p.count,p.id===id?'active':'',`data-value="${p.id}"`)}${btn('renameProject',t('rename'),'',`data-value="${p.id}"`)}${btn('deleteProject',t('delete'),'danger',`data-value="${p.id}"`)}</div>`).join('')}${btn('new',t('newProjectBtn'),'primary wide')}`)
+ if(op==='projects'){
+  const cat=await api('/projects')
+  const s=cat.summary
+  const rows=cat.projects.map(p=>{
+   const badges=[p.meta?.client,p.meta?.shootDate,...(p.meta?.tags||[])].filter(Boolean).slice(0,5)
+   return `<div class="proj-row" data-proj-hay="${esc([p.name,p.meta?.client,...(p.meta?.tags||[]),...(p.cameras||[])].join(' ').toLowerCase())}" data-proj-status="${esc(p.meta?.status||'active')}">
+    <div style="flex:1;min-width:0">${btn('switch',esc(p.name)+' · '+p.count,p.id===id?'active':'',`data-value="${p.id}"`)}
+     <div style="font-size:12px;opacity:.78;margin-top:3px">${esc(t('projStatus_'+(p.meta?.status||'active')))} · ${t('projStats',{picks:p.picks,ready:p.ready,size:fmtBytes(p.cacheBytes)})}${badges.length?' · '+badges.map(b=>`<code>${esc(b)}</code>`).join(' '):''}</div>
+    </div>
+    ${btn('editProjectMeta',t('projMetaBtn'),'',`data-value="${p.id}"`)}${btn('archiveProject',t('projArchiveBtn'),'',`data-value="${p.id}"`)}${btn('renameProject',t('rename'),'',`data-value="${p.id}"`)}${btn('deleteProject',t('delete'),'danger',`data-value="${p.id}"`)}
+   </div>`
+  }).join('')
+  modal(`<small>PHOTOGRAPHY PROJECTS</small><h2>${t('manageProjects')}</h2>
+   <p>${t('projSummary',{n:s.totalProjects,photos:s.totalPhotos,picks:s.totalPicks,size:fmtBytes(s.totalBytes),reclaim:fmtBytes(s.totalReclaimableBytes)})}</p>
+   <div class="row" style="margin-bottom:8px"><input id="projSearch" name="projSearch" placeholder="${t('projSearchPlaceholder')}" style="flex:1"><select id="projStatusFilter" name="projStatusFilter" aria-label="${t('projStatusLabel')}"><option value="all">${t('projStatus_all')}</option><option value="active">${t('projStatus_active')}</option><option value="delivered">${t('projStatus_delivered')}</option><option value="archived">${t('projStatus_archived')}</option></select></div>
+   <div id="projList">${rows}</div>
+   <p>${t('deleteProjectNote')}</p>${btn('new',t('newProjectBtn'),'primary wide')}`)
+  const filterProj=()=>{
+   const q=($('#projSearch')?.value||'').trim().toLowerCase()
+   const st=$('#projStatusFilter')?.value||'all'
+   for(const el of dialog.querySelectorAll('#projList .proj-row')){
+    const ok=(st==='all'||el.dataset.projStatus===st)&&(!q||el.dataset.projHay.includes(q))
+    el.hidden=!ok
+   }
+  }
+  $('#projSearch').oninput=filterProj
+  $('#projStatusFilter').onchange=filterProj
+  return
+ }
+ if(op==='editProjectMeta'){
+  const target=state.projects.find(x=>x.id===value);if(!target)return
+  const m=target.meta||{client:'',shootDate:'',tags:[],status:'active',notes:''}
+  return modal(`<small>PROJECT METADATA</small><h2>${esc(target.name)}</h2>
+   <label class="dc-field"><span>${t('projClient')}</span><input id="pmClient" name="pmClient" maxlength="60" value="${esc(m.client||'')}"></label>
+   <label class="dc-field"><span>${t('projDate')}</span><input id="pmDate" name="pmDate" type="date" value="${esc(m.shootDate||'')}"></label>
+   <label class="dc-field"><span>${t('projTags')}</span><input id="pmTags" name="pmTags" maxlength="200" placeholder="${t('projTagsHint')}" value="${esc((m.tags||[]).join(', '))}"></label>
+   <label class="dc-field"><span>${t('projStatusLabel')}</span><select id="pmStatus" name="pmStatus">${['active','delivered','archived'].map(k=>`<option value="${k}" ${m.status===k?'selected':''}>${t('projStatus_'+k)}</option>`).join('')}</select></label>
+   <label class="dc-field"><span>${t('projNotes')}</span><input id="pmNotes" name="pmNotes" maxlength="240" value="${esc(m.notes||'')}"></label>
+   <div class="row" style="margin-top:10px">${btn('saveProjectMeta',t('confirmAction'),'primary',`data-value="${target.id}"`)}${btn('close',t('cancel'))}</div>`)
+ }
+ if(op==='saveProjectMeta'){
+  await api('/action?id='+value,{op:'updateProjectMeta',target:value,meta:{
+   client:$('#pmClient')?.value||'',
+   shootDate:$('#pmDate')?.value||'',
+   tags:$('#pmTags')?.value||'',
+   status:$('#pmStatus')?.value||'active',
+   notes:$('#pmNotes')?.value||''
+  }})
+  dialog.close();toast(t('projMetaSaved'));return refresh(true)
+ }
+ if(op==='archiveProject'){
+  const target=state.projects.find(x=>x.id===value);if(!target)return
+  const reclaim=await ask(t('projArchiveConfirm',{name:target.name}))
+  if(!reclaim)return
+  const res=await api('/action?id='+value,{op:'archiveProject',target:value,reclaimCache:false})
+  dialog.close();toast(t('projArchived',{picks:res.manifest?.totals?.picks||0}));return refresh(true)
+ }
+ if(op==='workflowModal'){
+  const wfs=state.workflows||[]
+  if(!wfs.length)return toast(t('reqFailed'))
+  const wfId=value||wfs[0].id
+  const plan=await api(path('workflow-plan')+'&workflowId='+encodeURIComponent(wfId))
+  const opts=wfs.map(w=>`<option value="${esc(w.id)}" ${w.id===wfId?'selected':''}>${esc(getLang()==='en'&&w.nameEn?w.nameEn:w.name)}</option>`).join('')
+  return modal(`<small>AUTOMATED WORKFLOW PIPELINE</small><h2>${t('workflowTitle')}</h2>
+   <p>${t('workflowDesc')}</p>
+   <label class="dc-field"><span>${t('workflowPresetLabel')}</span><select id="wfSelect" name="wfSelect">${opts}</select></label>
+   <p><b>${t('workflowSummary',{promote:plan.willPromoteCount,picks:plan.targetPickCount,engines:plan.denoiseEngines.join(', ')||'—',anomalies:plan.anomalyCount})}</b></p>
+   ${plan.anomalyCount?`<p class="warn">${t('workflowAnomalyWarn',{n:plan.anomalyCount})}</p>`:''}
+   <div class="row" style="margin-top:10px">${btn('runWorkflowConfirm',t('workflowRunBtn'),'primary',`data-value="${esc(wfId)}"`)}${btn('close',t('cancel'))}</div>`)
+ }
+ if(op==='runWorkflowConfirm'){
+  const wfId=$('#wfSelect')?.value||value
+  const res=await action('runWorkflow',{workflowId:wfId})
+  if(res.cullUndoRows?.length){cullUndo.push(res.cullUndoRows);if(cullUndo.length>40)cullUndo.shift()}
+  dialog.close()
+  return toast(t('workflowRan',{picks:res.targetPicks,denoise:res.queuedDenoise,grade:res.queuedGrade,anomalies:res.anomalyCount}))
+ }
+ if(op==='consistencyModal'){
+  const picks=(state.items||[]).filter(x=>x.analysis&&x.mark==='edit')
+  const mark=picks.length>=2?'edit':'all'
+  const anchorParam=value?`&anchor=${encodeURIComponent(value)}`:''
+  const plan=await api(path('consistency-plan')+`&mark=${mark}&strength=0.85${anchorParam}`)
+  const anchorOpts=plan.items.map(x=>`<option value="${x.frame}" ${x.isAnchor?'selected':''}>#${x.frame} ${esc(x.name)} (${esc(x.camera)})</option>`).join('')
+  const camSummary=plan.cameras.map(c=>`<li><b>${esc(c.camera)}</b> (${c.count}) · Y=${c.avgP50} · WB=${c.avgWarmth>=0?'+':''}${c.avgWarmth}</li>`).join('')
+  const previewRows=plan.items.filter(x=>!x.isAnchor).slice(0,8).map(x=>`<li>#${x.frame} ${esc(x.name)}: ${x.skipped?t('consistencyNoChange'):`EV ${(x.params.exposure/100>=0?'+':'')+(x.params.exposure/100).toFixed(2)} · Temp ${x.params.temperature>=0?'+':''}${x.params.temperature} · Tint ${x.params.tint>=0?'+':''}${x.params.tint}`}</li>`).join('')
+  return modal(`<small>MULTI-CAMERA CONSISTENCY</small><h2>${t('consistencyTitle')}</h2>
+   <p>${t('consistencyDesc')}</p>
+   <label class="dc-field"><span>${t('consistencyAnchor')}</span><select id="conAnchor" name="conAnchor">${anchorOpts}</select></label>
+   <ul class="dc-notes">${camSummary}</ul>
+   <p><b>${t('consistencySummary',{aligned:plan.alignedCount,cams:plan.cameraCount})}</b></p>
+   <ul class="dc-notes">${previewRows}</ul>
+   <div class="row" style="margin-top:10px">${btn('applyConsistencyConfirm',t('consistencyApplyBtn'),'primary',plan.alignedCount?`data-value="${mark}"`:'disabled')}${btn('close',t('cancel'))}</div>`)
+ }
+ if(op==='applyConsistencyConfirm'){
+  const anchorFrame=Number($('#conAnchor')?.value)||undefined
+  const res=await action('applyConsistency',{anchorFrame,mark:value||'edit',strength:0.85,mergeExisting:true})
+  dialog.close()
+  return toast(t('consistencyApplied',{n:res.queued}))
+ }
  if(op==='switch'){dialog.close();reset(value);return refresh(true)}
  if(op==='renameProject'){
   const target=state.projects.find(x=>x.id===value);if(!target)return

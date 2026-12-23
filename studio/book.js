@@ -15,6 +15,30 @@ import { group } from './vision.js';
 import { engines, processFrame, reviewVersion, hash, guard } from './process.js';
 import { normalizeRegions, normalizeAdaptive } from './protect.js';
 import { installed } from '../subject/model.js';
+import { detectAnomalies } from './workflow.js';
+
+const cleanMetaText = (v, max) => (typeof v === 'string' ? v.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, max) : '');
+const PROJECT_STATUSES = ['active', 'delivered', 'archived'];
+
+export function normalizeProjectMeta(raw = {}) {
+  const m = raw && typeof raw === 'object' ? raw : {};
+  const client = cleanMetaText(m.client, 60);
+  const shootDate = typeof m.shootDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(m.shootDate.trim()) ? m.shootDate.trim() : '';
+  const rawTags = Array.isArray(m.tags) ? m.tags : (typeof m.tags === 'string' ? m.tags.split(/[,，\n]/) : []);
+  const seen = new Set();
+  const tags = [];
+  for (const t of rawTags) {
+    const s = cleanMetaText(t, 24);
+    const key = s.toLowerCase();
+    if (!s || seen.has(key)) continue;
+    seen.add(key);
+    tags.push(s);
+    if (tags.length >= 12) break;
+  }
+  const status = PROJECT_STATUSES.includes(m.status) ? m.status : 'active';
+  const notes = cleanMetaText(m.notes, 240);
+  return { client, shootDate, tags, status, notes };
+}
 
 export const supported=name=>isRaw(name)||/\.(jpg|jpeg|png|tiff?|webp)$/i.test(name);
 const pending=j=>['running','queued','blocked'].includes(j.status);
@@ -84,12 +108,142 @@ export class Book {
     writeFileSync(temp,JSON.stringify(this.data),{flush:true});
     renameSync(temp,this.path);
   }
-  create(name){
-    const p={id:randomUUID(),name:name.trim().slice(0,80)||'未命名项目',items:[],jobs:[],created:Date.now(),batches:[]};
+  create(name,meta){
+    const p={id:randomUUID(),name:name.trim().slice(0,80)||'未命名项目',items:[],jobs:[],created:Date.now(),batches:[],meta:normalizeProjectMeta(meta)};
     mkdirSync(join(this.root,p.id));
     this.data.projects.unshift(p);
     this.save();
     return p;
+  }
+  updateProjectMeta(p,patch){
+    this.assertEditable(p);
+    p.meta=normalizeProjectMeta({...normalizeProjectMeta(p.meta),...(patch&&typeof patch==='object'?patch:{})});
+    this.save();
+    return p.meta;
+  }
+  projectCatalog(query={}){
+    const q=cleanMetaText(query.q,80).toLowerCase();
+    const tag=cleanMetaText(query.tag,24).toLowerCase();
+    const client=cleanMetaText(query.client,60).toLowerCase();
+    const status=PROJECT_STATUSES.includes(query.status)?query.status:'all';
+    const camera=cleanMetaText(query.camera,60).toLowerCase();
+    const genre=typeof query.genre==='string'&&Object.hasOwn(genres,query.genre)?query.genre:'all';
+    const minStars=Math.max(0,Math.min(5,Number(query.minStars)||0));
+
+    const allTags=new Set(), allClients=new Set(), allCameras=new Set();
+    let totalPhotos=0, totalPicks=0, totalBytes=0, totalReclaimableBytes=0;
+    const rows=[];
+
+    for(const p of this.data.projects){
+      const meta=normalizeProjectMeta(p.meta);
+      const cams=[...new Set((p.items||[]).map(f=>f.camera).filter(Boolean))];
+      for(const t of meta.tags)allTags.add(t);
+      if(meta.client)allClients.add(meta.client);
+      for(const c of cams)allCameras.add(c);
+      const inv=this.inventory(p);
+      const ready=inv.filter(r=>r.ready).length;
+      const stats=this.cacheStats(p);
+      totalPhotos+=p.items.length;
+      totalPicks+=inv.length;
+      totalBytes+=stats.totalBytes;
+      totalReclaimableBytes+=stats.reclaimableBytes;
+
+      const maxStars=(p.items||[]).reduce((m,f)=>Math.max(m,f.stars||0),0);
+      const failedJobs=(p.jobs||[]).filter(j=>j.status==='failed').length;
+      const row={
+        id:p.id,
+        name:p.name,
+        genre:p.genre??'general',
+        created:p.created,
+        meta,
+        count:p.items.length,
+        picks:inv.length,
+        ready,
+        rated:(p.items||[]).filter(f=>(f.stars||0)>0).length,
+        maxStars,
+        batchesCount:(p.batches||[]).length,
+        sidecarsCount:(p.sidecars||[]).length,
+        archivesCount:(p.archives||[]).length,
+        failedJobs,
+        cameras:cams,
+        cacheBytes:stats.totalBytes,
+        reclaimableBytes:stats.reclaimableBytes,
+        archiveReady:inv.length>0&&ready===inv.length&&failedJobs===0
+      };
+
+      if(status!=='all'&&meta.status!==status)continue;
+      if(genre!=='all'&&row.genre!==genre)continue;
+      if(tag&&!meta.tags.some(t=>t.toLowerCase()===tag))continue;
+      if(client&&meta.client.toLowerCase()!==client)continue;
+      if(camera&&!cams.some(c=>c.toLowerCase().includes(camera)))continue;
+      if(minStars>0&&maxStars<minStars)continue;
+      if(q){
+        const hay=[p.name,meta.client,meta.notes,...meta.tags,...cams].join(' ').toLowerCase();
+        if(!hay.includes(q))continue;
+      }
+      rows.push(row);
+    }
+
+    return {
+      projects:rows,
+      summary:{
+        totalProjects:this.data.projects.length,
+        matchedProjects:rows.length,
+        totalPhotos,
+        totalPicks,
+        totalBytes,
+        totalReclaimableBytes,
+        allTags:[...allTags].sort(),
+        allClients:[...allClients].sort(),
+        allCameras:[...allCameras].sort()
+      }
+    };
+  }
+  async archiveProject(p,outDir,{reclaimCache=false}={}){
+    this.assertEditable(p);
+    if(this.recovering?.p===p||p.jobs.some(j=>j.status==='running'||j.status==='queued')){
+      throw Error('项目有任务进行中，请等队列完成后再归档');
+    }
+    let cleaned=null;
+    if(reclaimCache){
+      cleaned=await this.clearCache(p);
+    }
+    const meta=normalizeProjectMeta({...normalizeProjectMeta(p.meta),status:'archived'});
+    const inv=this.inventory(p);
+    const stats=this.cacheStats(p);
+    const cams=[...new Set((p.items||[]).map(f=>f.camera).filter(Boolean))];
+    await mkdir(outDir);
+    const manifest={
+      format:'ShibaRAW-project-archive',
+      version:1,
+      archivedAt:new Date().toISOString(),
+      projectId:p.id,
+      projectName:p.name,
+      genre:p.genre??'general',
+      meta,
+      cameras:cams,
+      totals:{
+        frames:p.items.length,
+        picks:inv.length,
+        ready:inv.filter(r=>r.ready).length,
+        batches:(p.batches||[]).length,
+        sidecars:(p.sidecars||[]).length,
+        cacheBytes:stats.totalBytes,
+        reclaimableBytes:stats.reclaimableBytes,
+        ...(cleaned&&{reclaimedVersions:cleaned.removedVersions,freedBytes:cleaned.freedBytes})
+      },
+      picks:inv.map(({id,name,engine,ready,sha256,sourceSha256,width,height})=>({
+        frame:id,name,engine,ready,...(sha256&&{sha256}),...(sourceSha256&&{sourceSha256}),...(width&&{width,height})
+      }))
+    };
+    const manifestPath=join(outDir,'archive-manifest.json');
+    await writeFile(manifestPath,JSON.stringify(manifest,null,2)+'\n',{encoding:'utf8',flag:'wx'});
+    const manifestSha256=await hash(manifestPath);
+    p.meta=meta;
+    if(!Array.isArray(p.archives))p.archives=[];
+    p.archives.unshift({dir:outDir,created:Date.now(),manifestSha256,picks:inv.length,freedBytes:cleaned?.freedBytes||0});
+    this.save();
+    return {dir:outDir,manifestSha256,manifest,cleaned};
   }
   project(id){return get(this.data.projects,id);}
   engineToggles(){
@@ -497,7 +651,10 @@ export class Book {
     }
   }
   view(p){
-    const projects=this.data.projects.map(({id,name,items})=>({id,name,count:items.length}));
+    const projects=this.data.projects.map(x=>{
+      const meta=normalizeProjectMeta(x.meta);
+      return {id:x.id,name:x.name,count:x.items.length,genre:x.genre??'general',meta};
+    });
     const {paused,rev}=this.data;
     if(!p)return {projects,paused,rev};
     const items=p.items.map(f=>{
@@ -515,6 +672,6 @@ export class Book {
       if(frame&&eligible(frame,j)&&bases.get(frame.id)===j.id)j.canRecover=true;
       return j;
     });
-    return {projects,paused,rev,items,jobs,id:p.id,genre:p.genre??'general',name:p.name,batches:p.batches,sidecars:p.sidecars??[],inventory:this.inventory(p),cache:this.cacheStats(p)};
+    return {projects,paused,rev,items,jobs,id:p.id,genre:p.genre??'general',name:p.name,meta:normalizeProjectMeta(p.meta),batches:p.batches,sidecars:p.sidecars??[],archives:p.archives??[],lastWorkflow:p.lastWorkflow??null,anomalies:detectAnomalies(p),inventory:this.inventory(p),cache:this.cacheStats(p)};
   }
 }
