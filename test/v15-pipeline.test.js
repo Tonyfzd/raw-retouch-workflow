@@ -231,3 +231,13 @@ test('Project catalog supports client/tag/status/camera/star filtering and verif
   await book.clearCache(p1);
   assert.equal(existsSync(manifestPath), true);
 });
+
+test('Studio UI prevents safe() TDZ startup crash and preserves detail preview & project row layout', async () => {
+  const appJs = await readFile(new URL('../studio/ui/app.js', import.meta.url), 'utf8');
+  const styleCss = await readFile(new URL('../studio/ui/style.css', import.meta.url), 'utf8');
+  const safeDecl = appJs.indexOf('const safe=');
+  const dialogChange = appJs.indexOf("dialog.addEventListener('change',safe(");
+  assert.ok(safeDecl > 0 && dialogChange > safeDecl, 'dialog change listener must be registered after const safe initialization');
+  assert.equal(appJs.includes('class="proj-actions"'), true, 'project action buttons must be grouped in .proj-actions');
+  assert.equal(styleCss.includes('.preview img{'), false, '.preview img must not be position:absolute or .stage collapses to 0x0');
+});

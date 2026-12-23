@@ -59,12 +59,8 @@ async function refreshQa(f,v,pt){
 const chosen=new Set(['local','median']), pageSize=36, orders=new Map()
 let serial=0,toastTimer
 function toast(msg){clearTimeout(toastTimer);$('#toast').textContent=msg;$('#toast').classList.add('show');toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),4300)}
-function modal(body){dialog.innerHTML=btn('close',icon('cross'),'close')+body;if(!dialog.open)dialog.showModal()}
+function modal(body){dialog.innerHTML=btn('close',icon('cross'),'close',`aria-label="${esc(t('cancel'))}"`)+body;if(!dialog.open)dialog.showModal()}
 dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close()})
-dialog.addEventListener('change',safe(e=>{
- if(e.target.id==='wfSelect')return dispatch('workflowModal',e.target.value)
- if(e.target.id==='conAnchor')return dispatch('consistencyModal',e.target.value)
-}))
 // Embedded browsers can silently dismiss native prompt/confirm dialogs.
 function ask(message,initial=null,limit=80){
  return new Promise(resolve=>{
@@ -159,7 +155,7 @@ function status(){
   ['Z Process',!!active,'zprocess',false,false],
   ['waifu2x',wfOn,'waifu2x',true,false]
  ]
- $('#connect').innerHTML=`<div class="row"><small>${t('localEngines')}</small><div class="spacer"></div>${btn('health',icon('refresh'),'icon')}</div>`+
+ $('#connect').innerHTML=`<div class="row"><small>${t('localEngines')}</small><div class="spacer"></div>${btn('health',icon('refresh'),'icon',`aria-label="${esc(t('localEngines'))}"`)}</div>`+
  rows.map(([k,on,key,sw,busyFlag])=>`<div class="conn-row"><i class="${on?'on':''}"></i><span class="conn-name">${k}</span>${infoTip('eng-tip-side-'+key,k,'engDesc_'+key,'engBest_'+key)}${sw
    ?`<button type="button" class="conn-switch${on?' on':''}" role="switch" aria-checked="${on}" aria-label="${esc(t('toggleConn',{name:k}))}" title="${esc(t(on?'connOnTip':'connOffTip',{name:k}))}" data-do="connSwitch" data-value="${key}" ${busyFlag?'disabled':''}></button>`
    :`<span class="conn-state">${on?t('ready'):key==='zprocess'?t('disconnected'):t('disabled')}</span>`}</div>`).join('')
@@ -200,8 +196,8 @@ function detail(f){
  const metric=(k,v,n)=>`<div class="metric"><span>${k}</span><b>${v}</b></div><div class="track"><div style="width:${n}%"></div></div>`
  return `<section class="details">
  <div class="row"><small>${t('photoDetail')} &nbsp;/&nbsp; ${String(f.id).padStart(3,'0')}</small><div class="spacer"></div>
- ${a.hotspots?.length?btn('hotspots',showFocus?t('hideHotspots'):t('showHotspots'),showFocus?'active':''):''}${btn('expand',icon('eye'),'icon')}</div>
- <button class="preview" data-do="expand"><span class="stage" style="aspect-ratio:${f.width}/${f.height}"><img src="${photo(f,'view')}">${hotspotOverlay(f)}</span></button>
+ ${a.hotspots?.length?btn('hotspots',showFocus?t('hideHotspots'):t('showHotspots'),showFocus?'active':''):''}${btn('expand',icon('eye'),'icon',`aria-label="${esc(t('previewSuffix'))}"`)}</div>
+ <button class="preview" data-do="expand" aria-label="${esc(f.name)} ${esc(t('previewSuffix'))}"><span class="stage" style="aspect-ratio:${f.width}/${f.height}"><img src="${photo(f,'view')}" alt="${esc(f.name)}">${hotspotOverlay(f)}</span></button>
  <h3 title="${esc(f.name)}">${esc(f.name)}</h3><span>${esc(f.camera)} ${['sensor','embedded'].includes(f.kind)?t('rawPreview')+(f.rawCompression?.label?esc(f.rawCompression.label)+' · ':''):''}${f.kind==='jpeg'?'JPEG '+esc(f.jpegQuality||'')+' · ':''}${f.width} × ${f.height}</span>
  ${exifText?`<div class="exif-bar">${esc(exifText)}</div>`:''}
  ${hints.map(h=>`<p class="warn">${esc(h)}</p>`).join('')}
@@ -565,10 +561,10 @@ async function dispatch(op,value){
   const rows=cat.projects.map(p=>{
    const badges=[p.meta?.client,p.meta?.shootDate,...(p.meta?.tags||[])].filter(Boolean).slice(0,5)
    return `<div class="proj-row" data-proj-hay="${esc([p.name,p.meta?.client,...(p.meta?.tags||[]),...(p.cameras||[])].join(' ').toLowerCase())}" data-proj-status="${esc(p.meta?.status||'active')}">
-    <div style="flex:1;min-width:0">${btn('switch',esc(p.name)+' · '+p.count,p.id===id?'active':'',`data-value="${p.id}"`)}
-     <div style="font-size:12px;opacity:.78;margin-top:3px">${esc(t('projStatus_'+(p.meta?.status||'active')))} · ${t('projStats',{picks:p.picks,ready:p.ready,size:fmtBytes(p.cacheBytes)})}${badges.length?' · '+badges.map(b=>`<code>${esc(b)}</code>`).join(' '):''}</div>
+    <div class="proj-info">${btn('switch',esc(p.name)+' · '+p.count,p.id===id?'active':'',`data-value="${p.id}"`)}
+     <div class="proj-meta">${esc(t('projStatus_'+(p.meta?.status||'active')))} · ${t('projStats',{picks:p.picks,ready:p.ready,size:fmtBytes(p.cacheBytes)})}${badges.length?' · '+badges.map(b=>`<code>${esc(b)}</code>`).join(' '):''}</div>
     </div>
-    ${btn('editProjectMeta',t('projMetaBtn'),'',`data-value="${p.id}"`)}${btn('archiveProject',t('projArchiveBtn'),'',`data-value="${p.id}"`)}${btn('renameProject',t('rename'),'',`data-value="${p.id}"`)}${btn('deleteProject',t('delete'),'danger',`data-value="${p.id}"`)}
+    <div class="proj-actions">${btn('editProjectMeta',t('projMetaBtn'),'',`data-value="${p.id}"`)}${btn('archiveProject',t('projArchiveBtn'),'',`data-value="${p.id}"`)}${btn('renameProject',t('rename'),'',`data-value="${p.id}"`)}${btn('deleteProject',t('delete'),'danger',`data-value="${p.id}"`)}</div>
    </div>`
   }).join('')
   modal(`<small>PHOTOGRAPHY PROJECTS</small><h2>${t('manageProjects')}</h2>
@@ -824,6 +820,10 @@ async function dispatch(op,value){
  render()
 }
 const safe=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>toast(e.message))
+dialog.addEventListener('change',safe(e=>{
+ if(e.target.id==='wfSelect')return dispatch('workflowModal',e.target.value)
+ if(e.target.id==='conAnchor')return dispatch('consistencyModal',e.target.value)
+}))
 document.addEventListener('click',safe(e=>{
  const croppedProof=e.shiftKey&&e.target.closest('#proof')&&get()?.versions[variant]?.cropped
  if((croppedProof||e.target.id==='pickArea'||e.target.id==='split'&&e.shiftKey)&&!zoom){
