@@ -49,7 +49,7 @@ export function photoshopEnabled(platform = process.platform, env = process.env)
 export function photoshopFinishArgs(
   dir,
   { mix, edges, lift, returnTiff = true, hasMask = false },
-  platform = process.platform,
+  platform = 'win32',
   appPath = ''
 ) {
   if (platform === 'darwin') {
