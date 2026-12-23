@@ -113,7 +113,20 @@ Open `work/review-01/index.html`. Check the full image, a flat shadow and a fine
 
 ## Use an AI assistant
 
-Run `npm run setup` to generate local configuration snippets. For a project installation, prompts, and MCP tool arguments, see the [Agent & MCP guide](docs/agents.en.md).
+### One-click deployment prompt (paste into your local AI agent)
+
+Paste the prompt below into **Antigravity, Codex, Claude Code, Cursor, VS Code / Copilot, Gemini CLI, or OpenCode** to clone, install dependencies, configure local MCP, and run verification automatically:
+
+```text
+Please deploy and verify ShibaRAW (https://github.com/Tonyfzd/raw-retouch-workflow.git) locally for me:
+1. Check Node.js (>= 22.12.0 required) and npm first. If the current directory is not this repository, clone it and enter the repository root (on Windows PowerShell, use `npm.cmd` if `npm.ps1` is blocked).
+2. Run `npm ci` to install locked dependencies.
+3. Match your current client (`antigravity`, `codex`, `claude`, `cursor`, `vscode`, `gemini`, or `opencode`) and run `npm run setup -- <client> --install` to configure the local MCP server. If a config file already exists, do not overwrite it—run `npm run setup -- <client>` and show me how to merge the snippet safely.
+4. Run `npm run doctor` and `npm test` to verify the local stdio MCP server and core pipeline, then report the actual results and installed config paths.
+5. Do not access my private photos or expose local ports externally. Ask me whether to launch ShibaRAW Studio (`npm run studio -- --open`) or optionally install local AI models (`npm run setup:subject` for AI subject masks, `npm run setup:denoise:gpu` for open-source ONNX denoising).
+```
+
+Run `npm run setup` to generate local configuration snippets manually. For project installation, prompts, and MCP tool arguments, see the [Agent & MCP guide](docs/agents.en.md).
 
 - [Client setup, MCP tools & English prompts](docs/agents.en.md)
 - [Fourteen grading recipes and eight troubleshooting checks](docs/grading.en.md)

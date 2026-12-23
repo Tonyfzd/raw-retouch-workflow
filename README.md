@@ -55,6 +55,21 @@ RAW → Lightroom 虚拟副本 → 快照 → 降噪、影调与主体蒙版
 
 ## 快速部署到本地 Agent
 
+### 一键部署提示词（直接复制发给本地 AI Agent）
+
+在 **Antigravity、Codex、Claude Code、Cursor、VS Code / Copilot、Gemini CLI、OpenCode** 等支持终端的本地 AI Agent 中，直接粘贴下面这段提示词即可完成拉取、依赖安装、MCP 接入与自检：
+
+```text
+请帮我在本机一键部署并验证 ShibaRAW（https://github.com/Tonyfzd/raw-retouch-workflow.git）：
+1. 先检查本机 Node.js（需 >= 22.12.0）与 npm 版本；如果当前目录不是该仓库，请先克隆仓库并进入根目录（PowerShell 若拦截 npm.ps1，改用 npm.cmd）。
+2. 执行 `npm ci` 按锁文件安装依赖。
+3. 按你当前所在的客户端类型（antigravity / codex / claude / cursor / vscode / gemini / opencode），运行 `npm run setup -- <client> --install` 安装本机 MCP 配置（若目标配置文件已存在，不要覆盖，改用 `npm run setup -- <client>` 生成片段并告诉我如何安全合并）。
+4. 运行 `npm run doctor` 和 `npm test` 验证本地 stdio MCP 与核心流程，汇报真实执行结果与配置文件路径。
+5. 完成后不要读取我的私人照片，也不要对外暴露本机端口；询问我是否需要立即启动工作台（`npm run studio -- --open`），或按需安装可选本地 AI 模型（主体识别 `npm run setup:subject` / 开源 AI 降噪 `npm run setup:denoise:gpu`）。
+```
+
+### 手动命令行部署
+
 克隆后在项目根目录用 Node.js 22.12+ 和 npm 运行以下任一命令。第一次没有 node_modules 时自动按锁文件安装依赖。更新旧项目后先执行 `npm ci`。
 
 ```sh
