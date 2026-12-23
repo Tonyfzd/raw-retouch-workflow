@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { readFile, writeFile, unlink, rename } from 'node:fs/promises';
 import { reviewQa } from './ui/genres.js';
 import { engines, localTrials } from './engines.js';
+import { planLightroomSync } from './sidecar.js';
 
 const page={offset:z.number().int().min(0).default(0),limit:z.number().int().min(1).max(100).default(30)};
 const project=z.uuid(), frame=z.number().int().positive();
@@ -13,7 +14,14 @@ export const operations={
   projects:z.strictObject(page),
   selection:z.strictObject({project,...page,mark:z.enum(['edit','hold','skip','all']).default('edit')}),
   qa:z.strictObject({project,frame,version:z.string().regex(qaVersion).optional()}),
-  trial:z.strictObject({project,frame,engine:z.enum(localTrials),expectedRevision:z.number().int().nonnegative()})
+  trial:z.strictObject({project,frame,engine:z.enum(localTrials),expectedRevision:z.number().int().nonnegative()}),
+  sidecar_plan:z.strictObject({
+    project,
+    ...page,
+    mark:z.enum(['edit','all']).default('edit'),
+    includeLabel:z.boolean().default(false),
+    mergeExisting:z.boolean().default(true)
+  })
 };
 const filename='agent-session.json';
 const session=z.strictObject({port:z.number().int().min(1).max(65535),token:z.uuid()});
@@ -56,6 +64,22 @@ export function handleStudio(book,{op,args}){
       frame:f.id,name:f.name,mark:f.mark,stars:f.stars,score:f.analysis?.score??null,
       choice:f.choice,recovery:f.recovery?.method,versions:Object.keys(f.versions)
     }))};
+  }
+  if(op==='sidecar_plan'){
+    return planLightroomSync(p,{mark:a.mark,includeLabel:a.includeLabel,mergeExisting:a.mergeExisting}).then(plan=>({
+      revision,
+      projectId:plan.projectId,
+      genre:plan.genre,
+      mark:plan.mark,
+      includeLabel:plan.includeLabel,
+      mergeExisting:plan.mergeExisting,
+      total:plan.total,
+      withGrade:plan.withGrade,
+      withRating:plan.withRating,
+      existingCount:plan.existingCount,
+      conflictCount:plan.conflictCount,
+      items:slice(plan.items)
+    }));
   }
   const f=p.items.find(i=>i.id===a.frame);
   if(!f)throw Error('Frame not found');

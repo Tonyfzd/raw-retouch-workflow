@@ -396,11 +396,34 @@ export class Book {
         if(!srcFile)throw Error('找不到 16 位源版本');
         const base=version.qa?.grade?.base??j.engine;
         const before=await hash(srcFile);
-        const psOut=await handoffPhotoshop(srcFile,dir,{isDenoised:base!=='original'},this.psRunner);
+        const maskVersionKey=!version.qa?.cropped
+          ?(version.qa?.grade?.mask?.version
+            ||(version.qa?.subject?j.engine:Object.keys(f.versions).findLast(k=>f.versions[k]?.qa?.subject&&f.versions[k]?.file)))
+          :null;
+        const maskFile=maskVersionKey&&f.versions[maskVersionKey]?.file
+          ?join(dirname(f.versions[maskVersionKey].file),'subject.png'):undefined;
+        const psOut=await handoffPhotoshop(srcFile,dir,{
+          isDenoised:base!=='original',
+          maskFile,
+          provenance:{
+            version:j.engine,
+            base,
+            sourceSha256:before,
+            cropped:Boolean(version.qa?.cropped),
+            grade:version.qa?.grade?.params
+          }
+        },this.psRunner);
         let returned;
         if(psOut.tiff){
           const source=version.qa;
-          const details={psReturn:{base:j.engine},denoise:source.denoise};
+          const details={
+            psReturn:{
+              base:j.engine,
+              sourceSha256:before,
+              ...(psOut.hasSubjectMask&&{hasSubjectMask:true,maskSha256:psOut.provenance?.maskSha256})
+            },
+            denoise:source.denoise
+          };
           const candidate=await reviewVersion(f,dir,psOut.tiff,details,
             (source.warnings??[]).filter(w=>w.includes('Subject protection')));
           await guard(f);
@@ -492,6 +515,6 @@ export class Book {
       if(frame&&eligible(frame,j)&&bases.get(frame.id)===j.id)j.canRecover=true;
       return j;
     });
-    return {projects,paused,rev,items,jobs,id:p.id,genre:p.genre??'general',name:p.name,batches:p.batches,inventory:this.inventory(p),cache:this.cacheStats(p)};
+    return {projects,paused,rev,items,jobs,id:p.id,genre:p.genre??'general',name:p.name,batches:p.batches,sidecars:p.sidecars??[],inventory:this.inventory(p),cache:this.cacheStats(p)};
   }
 }

@@ -82,6 +82,7 @@ function reclaimableFolders(projDir, p) {
     }
   }
   for (const batch of p.batches || []) reserve(batch.dir);
+  for (const sc of p.sidecars || []) reserve(sc.dir);
   for (const folder of folders) {
     if (reserved.has(folder) || !existsSync(folder) || !lstatSync(folder).isDirectory()) folders.delete(folder);
   }
@@ -155,7 +156,7 @@ export function projectCacheStats(root, p) {
       deliveriesBytes += dirSize(f.photoshop.dir);
     }
   }
-  for (const b of p.batches || []) {
+  for (const b of [...(p.batches || []), ...(p.sidecars || [])]) {
     if (b?.dir && inside(projDir, b.dir) && !seenDirs.has(resolve(b.dir))) {
       seenDirs.add(resolve(b.dir));
       deliveriesBytes += dirSize(b.dir);

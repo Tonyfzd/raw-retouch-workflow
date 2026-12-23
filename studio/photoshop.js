@@ -1,7 +1,10 @@
-import { lstat, mkdir } from 'node:fs/promises';
+import { lstat, mkdir, readdir, writeFile } from 'node:fs/promises';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import sharp from 'sharp';
 import { checkTiff, prepare } from '../src/prepare.js';
 
@@ -9,11 +12,64 @@ const execFileAsync = promisify(execFile);
 const PS_TIMEOUT = 300_000;
 const OUTPUT_FILES = ['natural.psd', 'natural.jpg', 'natural.tif'];
 
-export function photoshopEnabled() {
-  return process.platform === 'win32' && process.env.RETOUCH_PHOTOSHOP === '1';
+const sha256File = async file => createHash('sha256').update(await readFile(file)).digest('hex');
+
+export function findMacPhotoshop(appsDir = '/Applications', env = process.env) {
+  const custom = typeof env?.RETOUCH_PHOTOSHOP_APP === 'string' ? env.RETOUCH_PHOTOSHOP_APP.trim() : '';
+  if (custom) {
+    if (!custom.endsWith('.app') || !existsSync(custom)) return '';
+    try {
+      return statSync(custom).isDirectory() ? custom : '';
+    } catch { return ''; }
+  }
+  if (!existsSync(appsDir)) return '';
+  try {
+    const folders = readdirSync(appsDir, { withFileTypes: true })
+      .filter(e => e.isDirectory() && /^Adobe Photoshop/i.test(e.name))
+      .map(e => e.name)
+      .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+    for (const folder of folders) {
+      const sub = join(appsDir, folder);
+      if (folder.endsWith('.app')) return sub;
+      const apps = readdirSync(sub, { withFileTypes: true })
+        .filter(e => e.isDirectory() && /^Adobe Photoshop.*\.app$/i.test(e.name))
+        .map(e => e.name)
+        .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+      if (apps.length) return join(sub, apps[0]);
+    }
+  } catch { /* Non-macOS or unreadable Applications directory. */ }
+  return '';
 }
 
-export function photoshopFinishArgs(dir, { mix, edges, lift, returnTiff = true }) {
+export function photoshopEnabled(platform = process.platform, env = process.env) {
+  if (env?.RETOUCH_PHOTOSHOP !== '1') return false;
+  return platform === 'win32' || platform === 'darwin';
+}
+
+export function photoshopFinishArgs(
+  dir,
+  { mix, edges, lift, returnTiff = true, hasMask = false },
+  platform = process.platform,
+  appPath = ''
+) {
+  if (platform === 'darwin') {
+    const bridge = join(import.meta.dirname, '..', 'photoshop', 'finish.macos.js');
+    const jsx = join(import.meta.dirname, '..', 'photoshop', 'finish.jsx');
+    const app = appPath || findMacPhotoshop();
+    if (!app) throw Error('未检测到本机 Adobe Photoshop.app，可通过 RETOUCH_PHOTOSHOP_APP 指定路径');
+    return [
+      '-l', 'JavaScript',
+      bridge,
+      dir,
+      String(mix),
+      String(edges),
+      lift ? '1' : '0',
+      returnTiff ? '1' : '0',
+      hasMask ? '1' : '0',
+      app,
+      jsx
+    ];
+  }
   const script = join(import.meta.dirname, '..', 'photoshop', 'finish.ps1');
   return [
     '-NoProfile',
@@ -28,14 +84,26 @@ export function photoshopFinishArgs(dir, { mix, edges, lift, returnTiff = true }
     String(edges),
     ...(lift ? ['-Lift'] : []),
     ...(returnTiff ? ['-ReturnTiff'] : []),
+    ...(hasMask ? ['-HasMask'] : []),
   ];
 }
 
-export async function runPhotoshopFinish(dir, { mix, edges, lift, returnTiff = true }) {
+export async function runPhotoshopFinish(dir, { mix, edges, lift, returnTiff = true, hasMask = false }) {
+  if (process.platform === 'darwin') {
+    await execFileAsync(
+      '/usr/bin/osascript',
+      photoshopFinishArgs(dir, { mix, edges, lift, returnTiff, hasMask }, 'darwin'),
+      { timeout: PS_TIMEOUT }
+    );
+    return;
+  }
+  if (process.platform !== 'win32') {
+    throw Error('Photoshop 自动化仅支持 Windows 与 macOS');
+  }
   const ps = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   await execFileAsync(
     ps,
-    photoshopFinishArgs(dir, { mix, edges, lift, returnTiff }),
+    photoshopFinishArgs(dir, { mix, edges, lift, returnTiff, hasMask }, 'win32'),
     { windowsHide: true, timeout: PS_TIMEOUT }
   );
 }
@@ -48,6 +116,27 @@ async function exists(file) {
     if (err?.code === 'ENOENT') return false;
     throw err;
   }
+}
+
+export async function prepareSubjectMaskPng(maskFile, expected, outPath) {
+  if (!maskFile || !(await exists(maskFile))) return null;
+  const meta = await sharp(maskFile, { failOn: 'error' }).metadata();
+  if (meta.width !== expected.width || meta.height !== expected.height) return null;
+  const alpha8 = await sharp(maskFile, { failOn: 'error' }).greyscale().raw().toBuffer();
+  const n = expected.width * expected.height;
+  const matte = new Uint16Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    matte[4 * i] = 65535;
+    matte[4 * i + 1] = 65535;
+    matte[4 * i + 2] = 65535;
+    matte[4 * i + 3] = alpha8[i] * 257;
+  }
+  await sharp(matte, { raw: { width: expected.width, height: expected.height, channels: 4 } })
+    .toColourspace('rgb16')
+    .withIccProfile('srgb')
+    .png({ compressionLevel: 4 })
+    .toFile(outPath);
+  return { file: outPath, sha256: await sha256File(outPath) };
 }
 
 export async function validateReturnTiff(tiffPath, expected) {
@@ -85,7 +174,7 @@ export async function validateReturnTiff(tiffPath, expected) {
 export async function handoffPhotoshop(
   srcFile,
   dir,
-  { isDenoised = false, mix, edges = 29, lift = false, requireTiff } = {},
+  { isDenoised = false, mix, edges = 29, lift = false, requireTiff, maskFile, provenance } = {},
   runner = runPhotoshopFinish
 ) {
   const finalMix = Number.isInteger(mix) ? Math.min(100, Math.max(0, mix)) : (isDenoised ? 0 : 58);
@@ -97,6 +186,7 @@ export async function handoffPhotoshop(
     if (await exists(join(dir, name))) throw Error(`Photoshop output already exists: ${name}`);
   }
 
+  const sourceSha256 = provenance?.sourceSha256 || await sha256File(srcFile);
   let tiffInput = srcFile;
   if (!/\.tiff?$/i.test(extname(srcFile))) {
     tiffInput = join(dir, 'input-16.tif');
@@ -109,8 +199,10 @@ export async function handoffPhotoshop(
   }
   await prepare(tiffInput, dir);
   const expected = await checkTiff(join(dir, 'source.tif'));
+  const subjectMask = await prepareSubjectMaskPng(maskFile, expected, join(dir, 'subject-mask.png'));
+  const hasMask = Boolean(subjectMask);
 
-  await runner(dir, { mix: finalMix, edges: finalEdges, lift: Boolean(lift), returnTiff: true });
+  await runner(dir, { mix: finalMix, edges: finalEdges, lift: Boolean(lift), returnTiff: true, hasMask });
 
   const psd = join(dir, 'natural.psd');
   const jpeg = join(dir, 'natural.jpg');
@@ -121,9 +213,37 @@ export async function handoffPhotoshop(
 
   const tiff = resolve(dir, 'natural.tif');
   const hasTiff = await exists(tiff);
+  let tiffSha256;
   if (hasTiff || mustReturnTiff) {
     await validateReturnTiff(tiff, expected);
-    return { dir, psd, jpeg, mix: finalMix, edges: finalEdges, tiff };
+    tiffSha256 = await sha256File(tiff);
   }
-  return { dir, psd, jpeg, mix: finalMix, edges: finalEdges };
+
+  const record = {
+    schema: 1,
+    created: new Date().toISOString(),
+    platform: process.platform,
+    mix: finalMix,
+    edges: finalEdges,
+    lift: Boolean(lift),
+    width: expected.width,
+    height: expected.height,
+    sourceSha256,
+    hasSubjectMask: hasMask,
+    ...(subjectMask && { maskSha256: subjectMask.sha256 }),
+    psdSha256: await sha256File(psd),
+    jpegSha256: await sha256File(jpeg),
+    ...(tiffSha256 && { tiffSha256 }),
+    ...(provenance?.version && { version: provenance.version }),
+    ...(provenance?.base && { base: provenance.base }),
+    ...(provenance?.cropped && { cropped: true }),
+    ...(provenance?.grade && { grade: provenance.grade })
+  };
+  await writeFile(join(dir, 'provenance.json'), JSON.stringify(record, null, 2) + '\n', 'utf8');
+
+  const extras = (hasMask || provenance) ? { hasSubjectMask: hasMask, provenance: record } : {};
+  if (tiffSha256) {
+    return { dir, psd, jpeg, mix: finalMix, edges: finalEdges, tiff, ...extras };
+  }
+  return { dir, psd, jpeg, mix: finalMix, edges: finalEdges, ...extras };
 }

@@ -40,6 +40,8 @@
     try {
         app.displayDialogs = DialogModes.NO;
         var files = [File(dir+'source.tif'), File(dir+'smooth.png'), File(dir+'edges.png')];
+        var subjectFile = o.hasMask ? File(dir+'subject-mask.png') : null;
+        if (subjectFile) files.push(subjectFile);
         var psd = File(dir+'natural.psd'), jpg = File(dir+'natural.jpg');
         var tif = o.returnTiff ? File(dir+'natural.tif') : null;
         if (psd.exists || jpg.exists || (tif && tif.exists)) throw Error('Output exists');
@@ -76,6 +78,20 @@
             app.activeDocument = doc;
             doc.layers[0].name = '04 | Midtones (merged)';
             doc.layers[0].blendMode = BlendMode.LUMINOSITY;
+        }
+        if (subjectFile) {
+            var refGroup = doc.layerSets.add();
+            refGroup.name = '05 | Subject Mask (Ref)';
+            var subjectRef = base.duplicate(refGroup, ElementPlacement.INSIDE);
+            subjectRef.name = 'Subject Masked Copy';
+            var smask = insert(subjectFile);
+            selectTransparency();
+            smask.remove();
+            doc.activeLayer = refGroup;
+            addMask();
+            doc.selection.deselect();
+            doc.activeChannels = [doc.channels[0],doc.channels[1],doc.channels[2]];
+            refGroup.visible = false;
         }
         var layered = new PhotoshopSaveOptions();
         layered.layers = true;

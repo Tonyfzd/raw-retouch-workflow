@@ -510,7 +510,21 @@ export const dict = {
     cacheCleared: '已清理 {n} 个闲置版本，释放 {size}',
     sendToPhotoshop: '送入 Photoshop 生成 PSD',
     openPsFolder: '打开 PSD 文件夹',
-    photoshopQueued: '已加入 Photoshop 分层队列，请在任务队列查看进度'
+    photoshopQueued: '已加入 Photoshop 分层队列，请在任务队列查看进度',
+    importBatchXmp: '批量导入 LR .xmp',
+    batchXmpLimit: '单次最多批量导入 50 个 .xmp 预设',
+    batchXmpDone: '已导入 {imported} 个、更新 {updated} 个、跳过重复 {skipped} 个（失败 {failed} 个）',
+    sidecarSyncBtn: 'Lightroom XMP 回写包',
+    sidecarTitle: 'Lightroom XMP Sidecar 增量回写预览',
+    sidecarDesc: '将选片旗标、0–5 星与调色参数写入独立验证目录（附 sidecar-manifest.json 与 SHA-256），绝不直接覆写原片文件夹。',
+    sidecarSummary: '待同步 {total} 张要修照片 · 含调色 {graded} 张 · 含星级 {rated} 张 · 已有同源 XMP {existing} 张',
+    sidecarConflicts: '检测到 {n} 项既有 Lightroom 字段差异（合并前请人工复核）',
+    sidecarNoConflicts: '未检测到与既有 Lightroom XMP 的字段冲突',
+    sidecarIncludeLabel: '按选片状态映射色标（要修→绿 / 跳过→红）',
+    sidecarMergeExisting: '保留既有同源 XMP 中的其他元数据与关键词（安全合并）',
+    sidecarExportBtn: '生成隔离 XMP 回写包',
+    sidecarExported: '已生成 {n} 份校验通过的 Lightroom XMP Sidecar',
+    sidecarSnapshot: 'Lightroom XMP 回写包 · {n} 份 · {time}'
   },
   en: {
     genre_general:'General', genre_airshow:'Airshow', genre_portrait:'Group portraits', genre_overcast:'Overcast',
@@ -1009,7 +1023,21 @@ export const dict = {
     cacheCleared: 'Removed {n} unused version(s), freed {size}',
     sendToPhotoshop: 'Send to Photoshop (PSD)',
     openPsFolder: 'Open PSD Folder',
-    photoshopQueued: 'Queued Photoshop layered export — follow progress in Job Queue'
+    photoshopQueued: 'Queued Photoshop layered export — follow progress in Job Queue',
+    importBatchXmp: 'Batch Import .xmp',
+    batchXmpLimit: 'Up to 50 .xmp presets per batch import',
+    batchXmpDone: 'Imported {imported}, updated {updated}, skipped {skipped} duplicates ({failed} failed)',
+    sidecarSyncBtn: 'Lightroom XMP Sync',
+    sidecarTitle: 'Lightroom XMP Sidecar Dry-Run Preview',
+    sidecarDesc: 'Writes verified .xmp sidecars (flags, 0–5 stars, color settings + sidecar-manifest.json with SHA-256) into an isolated folder. Original photo folders are never modified.',
+    sidecarSummary: '{total} pick(s) · {graded} graded · {rated} rated · {existing} existing adjacent XMP',
+    sidecarConflicts: '{n} field difference(s) vs existing Lightroom XMP — review before applying',
+    sidecarNoConflicts: 'No field conflicts with existing Lightroom XMP files',
+    sidecarIncludeLabel: 'Map selection marks to color labels (Pick → Green / Skip → Red)',
+    sidecarMergeExisting: 'Preserve unrelated metadata & keywords from existing adjacent XMP',
+    sidecarExportBtn: 'Export Isolated XMP Bundle',
+    sidecarExported: 'Exported {n} verified Lightroom XMP sidecar(s)',
+    sidecarSnapshot: 'Lightroom XMP Sync Bundle · {n} files · {time}'
   }
 };
 

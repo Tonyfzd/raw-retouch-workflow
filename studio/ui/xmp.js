@@ -6,6 +6,7 @@ import { settings, limits } from './color.js';
 const studioNamespace='urn:shibaraw:grade:1';
 const framing=['straighten','cropAspect','cropZoom','cropX','cropY'];
 const fadeCode=v=>Math.max(1,Math.min(64,Math.round(v*0.0028*255)));
+export const COLOR_LABELS = ['Red', 'Yellow', 'Green', 'Blue', 'Purple'];
 
 import { genres } from './genres.js';
 export const GENRES = [...Object.keys(genres), 'sunset', 'film', 'mono'];
@@ -45,11 +46,186 @@ function deterministicUuid(seedText) {
 
 const signed = n => (n > 0 ? '+' : '') + n;
 
+function buildCrsEntries(s) {
+  const crs = [];
+  if (s.exposure) crs.push(['crs:Exposure2012', (s.exposure > 0 ? '+' : '') + (s.exposure / 100).toFixed(2)]);
+  if (s.contrast) crs.push(['crs:Contrast2012', signed(s.contrast)]);
+  if (s.highlights) crs.push(['crs:Highlights2012', signed(s.highlights)]);
+  if (s.shadows) crs.push(['crs:Shadows2012', signed(s.shadows)]);
+  if (s.whites) crs.push(['crs:Whites2012', signed(s.whites)]);
+  if (s.blacks) crs.push(['crs:Blacks2012', signed(s.blacks)]);
+  if (s.curveShadows) crs.push(['crs:ParametricShadows', signed(s.curveShadows)]);
+  if (s.curveDarks) crs.push(['crs:ParametricDarks', signed(s.curveDarks)]);
+  if (s.curveLights) crs.push(['crs:ParametricLights', signed(s.curveLights)]);
+  if (s.curveHighlights) crs.push(['crs:ParametricHighlights', signed(s.curveHighlights)]);
+  if (s.temperature) crs.push(['crs:IncrementalTemperature', signed(s.temperature)]);
+  if (s.tint) crs.push(['crs:IncrementalTint', signed(s.tint)]);
+  if (s.vibrance) crs.push(['crs:Vibrance', signed(s.vibrance)]);
+  if (s.saturation) crs.push(['crs:Saturation', signed(s.saturation)]);
+  if (s.shadowSat || s.shadowHue) {
+    crs.push(['crs:SplitToningShadowHue', String(s.shadowHue)]);
+    crs.push(['crs:SplitToningShadowSaturation', String(s.shadowSat)]);
+  }
+  if (s.highlightSat || s.highlightHue) {
+    crs.push(['crs:SplitToningHighlightHue', String(s.highlightHue)]);
+    crs.push(['crs:SplitToningHighlightSaturation', String(s.highlightSat)]);
+  }
+  if (s.colorBalance) crs.push(['crs:SplitToningBalance', signed(s.colorBalance)]);
+  if (s.mono >= 50) crs.push(['crs:ConvertToGrayscale', 'True']);
+  for (const [key, crsColor] of BAND_MAP) {
+    const hueKey = 'hue' + cap(key);
+    const lumKey = 'lum' + cap(key);
+    if (s[hueKey]) crs.push(['crs:HueAdjustment' + crsColor, signed(s[hueKey])]);
+    if (s[key]) crs.push(['crs:SaturationAdjustment' + crsColor, signed(s[key])]);
+    if (s[lumKey]) crs.push(['crs:LuminanceAdjustment' + crsColor, signed(s[lumKey])]);
+  }
+  if (s.mono > 0 && s.mono < 50) crs.push(['crs:ConvertToGrayscale', 'False']);
+
+  const shiba = [];
+  for (const k of framing) if (s[k]) shiba.push(['shiba:' + k, String(s[k])]);
+  if (s.mono > 0 && s.mono < 100) shiba.push(['shiba:mono', String(s.mono)]);
+  if (s.fade) shiba.push(['shiba:fade', String(s.fade)]);
+  return { crs, shiba, fadeLift: s.fade > 0 ? fadeCode(s.fade) : 0 };
+}
+
+function buildSidecarEntries(inputParams, meta = {}) {
+  const hasParams = inputParams && typeof inputParams === 'object' && Object.values(settings(inputParams)).some(Boolean);
+  const s = hasParams ? settings(inputParams) : null;
+  const { crs, shiba, fadeLift } = s ? buildCrsEntries(s) : { crs: [], shiba: [], fadeLift: 0 };
+  const attrs = [];
+  if (Number.isInteger(meta.rating) && meta.rating >= 0 && meta.rating <= 5 && (meta.rating > 0 || meta.includeZeroRating)) {
+    attrs.push(['xmp:Rating', String(meta.rating)]);
+  }
+  if (typeof meta.label === 'string' && COLOR_LABELS.includes(meta.label)) {
+    attrs.push(['xmp:Label', meta.label]);
+  }
+  if (crs.length || fadeLift) {
+    attrs.push(['crs:ProcessVersion', '15.4'], ['crs:HasSettings', 'True'], ...crs);
+  }
+  const extraShiba = [...shiba];
+  if (['edit', 'hold', 'skip'].includes(meta.mark)) extraShiba.push(['shiba:mark', meta.mark]);
+  if (typeof meta.version === 'string' && /^[a-z0-9_-]{1,64}$/i.test(meta.version)) {
+    extraShiba.push(['shiba:version', meta.version]);
+  }
+  if (typeof meta.sourceSha256 === 'string' && /^[0-9a-f]{64}$/i.test(meta.sourceSha256)) {
+    extraShiba.push(['shiba:sourceSha256', meta.sourceSha256.toLowerCase()]);
+  }
+  attrs.push(...extraShiba);
+  return { attrs, hasCrs: Boolean(crs.length || fadeLift), hasShiba: extraShiba.length > 0, fadeLift };
+}
+
+export function toSidecarXmp(inputParams, meta = {}) {
+  const { attrs, hasCrs, hasShiba, fadeLift } = buildSidecarEntries(inputParams, meta);
+  const ns = [
+    '    xmlns:xmp="http://ns.adobe.com/xap/1.0/"',
+    ...(hasCrs ? ['    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"'] : []),
+    ...(hasShiba ? [`    xmlns:shiba="${studioNamespace}"`] : [])
+  ];
+  const attrLines = attrs.map(([k, v]) => `    ${k}="${xmlEsc(v)}"`);
+  const body = [];
+  if (fadeLift > 0) {
+    body.push(
+      '   <crs:ToneCurvePV2012>',
+      '    <rdf:Seq>',
+      `     <rdf:li>0, ${fadeLift}</rdf:li>`,
+      '     <rdf:li>255, 255</rdf:li>',
+      '    </rdf:Seq>',
+      '   </crs:ToneCurvePV2012>'
+    );
+  }
+  return [
+    '<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="ShibaRAW">',
+    ' <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">',
+    '  <rdf:Description rdf:about=""',
+    ...ns,
+    ...attrLines,
+    body.length ? '  >' : '  />',
+    ...body,
+    ...(body.length ? ['  </rdf:Description>'] : []),
+    ' </rdf:RDF>',
+    '</x:xmpmeta>',
+    ''
+  ].join('\n');
+}
+
+export function mergeSidecarXmp(existingXml, inputParams, meta = {}) {
+  if (typeof existingXml !== 'string' || !existingXml.trim() || existingXml.length > 262144)
+    throw Error('现有 XMP Sidecar 无效或过大');
+  if (/<!DOCTYPE|<!ENTITY/i.test(existingXml)) throw Error('不允许包含 DTD/实体声明的 XMP');
+  const openMatch = /<rdf:Description\b([\s\S]*?)(\/?)>/i.exec(existingXml);
+  if (!openMatch) throw Error('现有 XMP 缺少 rdf:Description 节点');
+
+  const { attrs, hasCrs, hasShiba, fadeLift } = buildSidecarEntries(inputParams, meta);
+  let tagBody = openMatch[1];
+  const selfClosing = openMatch[2] === '/';
+  const conflicts = [];
+  const appliedKeys = [];
+
+  const ensureNs = (prefix, uri) => {
+    if (!new RegExp(`\\bxmlns:${prefix}\\s*=`, 'i').test(tagBody)) {
+      tagBody += `\n    xmlns:${prefix}="${uri}"`;
+    }
+  };
+  ensureNs('xmp', 'http://ns.adobe.com/xap/1.0/');
+  if (hasCrs) ensureNs('crs', 'http://ns.adobe.com/camera-raw-settings/1.0/');
+  if (hasShiba) ensureNs('shiba', studioNamespace);
+
+  for (const [key, value] of attrs) {
+    const escaped = xmlEsc(value);
+    const attrRe = new RegExp(`(\\s${key.replace(':', '\\:')}\\s*=\\s*)(["'])([\\s\\S]*?)\\2`);
+    const existing = attrRe.exec(tagBody);
+    if (existing) {
+      const prev = xmlUnesc(existing[3]).trim();
+      if (prev !== value) {
+        if (!key.startsWith('shiba:') && key !== 'crs:ProcessVersion' && key !== 'crs:HasSettings') {
+          conflicts.push({ key, existing: prev, incoming: value });
+        }
+        tagBody = tagBody.slice(0, existing.index) + `${existing[1]}"${escaped}"` + tagBody.slice(existing.index + existing[0].length);
+      }
+    } else {
+      tagBody += `\n    ${key}="${escaped}"`;
+    }
+    appliedKeys.push(key);
+  }
+
+  let out = existingXml.slice(0, openMatch.index) +
+    `<rdf:Description${tagBody}${selfClosing && !fadeLift ? '/>' : '>'}` +
+    existingXml.slice(openMatch.index + openMatch[0].length);
+
+  if (fadeLift > 0) {
+    const newCurve = [
+      '   <crs:ToneCurvePV2012>',
+      '    <rdf:Seq>',
+      `     <rdf:li>0, ${fadeLift}</rdf:li>`,
+      '     <rdf:li>255, 255</rdf:li>',
+      '    </rdf:Seq>',
+      '   </crs:ToneCurvePV2012>'
+    ].join('\n');
+    const curveRe = /<crs:ToneCurvePV2012>[\s\S]*?<\/crs:ToneCurvePV2012>/i;
+    const prevCurve = curveRe.exec(out);
+    if (prevCurve) {
+      const prevLift = /<rdf:li[^>]*>\s*0\s*,\s*(\d+)\s*<\/rdf:li>/i.exec(prevCurve[0])?.[1] ?? 'custom';
+      if (String(prevLift) !== String(fadeLift)) {
+        conflicts.push({ key: 'crs:ToneCurvePV2012', existing: `0, ${prevLift}`, incoming: `0, ${fadeLift}` });
+      }
+      out = out.slice(0, prevCurve.index) + newCurve + out.slice(prevCurve.index + prevCurve[0].length);
+    } else if (selfClosing) {
+      const insertAt = openMatch.index + `<rdf:Description${tagBody}>`.length;
+      out = out.slice(0, insertAt) + '\n' + newCurve + '\n  </rdf:Description>' + out.slice(insertAt);
+    } else {
+      out = out.replace(/<\/rdf:Description>/i, newCurve + '\n  </rdf:Description>');
+    }
+    appliedKeys.push('crs:ToneCurvePV2012');
+  }
+  return { xml: out, conflicts, appliedKeys };
+}
+
 export function toXmp(inputParams, meta = {}) {
   const s = settings(inputParams);
   const name = cleanText(meta.name || 'ShibaRAW Look', 80) || 'ShibaRAW Look';
   const group = cleanText(meta.group || 'ShibaRAW', 60) || 'ShibaRAW';
   const uuid = deterministicUuid(name + '|' + JSON.stringify(s));
+  const { crs, shiba, fadeLift } = buildCrsEntries(s);
   const attrs = [
     '   crs:PresetType="Normal"',
     '   crs:Cluster=""',
@@ -64,55 +240,19 @@ export function toXmp(inputParams, meta = {}) {
     '   crs:SupportsOutputReferred="True"',
     '   crs:RequiresRGBTables="False"',
     '   crs:ProcessVersion="15.4"',
-    '   crs:HasSettings="True"'
+    '   crs:HasSettings="True"',
+    ...crs.map(([k, v]) => `   ${k}="${v}"`)
   ];
-  if (s.exposure) attrs.push(`   crs:Exposure2012="${(s.exposure > 0 ? '+' : '') + (s.exposure / 100).toFixed(2)}"`);
-  if (s.contrast) attrs.push(`   crs:Contrast2012="${signed(s.contrast)}"`);
-  if (s.highlights) attrs.push(`   crs:Highlights2012="${signed(s.highlights)}"`);
-  if (s.shadows) attrs.push(`   crs:Shadows2012="${signed(s.shadows)}"`);
-  if (s.whites) attrs.push(`   crs:Whites2012="${signed(s.whites)}"`);
-  if (s.blacks) attrs.push(`   crs:Blacks2012="${signed(s.blacks)}"`);
-  if (s.curveShadows) attrs.push(`   crs:ParametricShadows="${signed(s.curveShadows)}"`);
-  if (s.curveDarks) attrs.push(`   crs:ParametricDarks="${signed(s.curveDarks)}"`);
-  if (s.curveLights) attrs.push(`   crs:ParametricLights="${signed(s.curveLights)}"`);
-  if (s.curveHighlights) attrs.push(`   crs:ParametricHighlights="${signed(s.curveHighlights)}"`);
-  if (s.temperature) attrs.push(`   crs:IncrementalTemperature="${signed(s.temperature)}"`);
-  if (s.tint) attrs.push(`   crs:IncrementalTint="${signed(s.tint)}"`);
-  if (s.vibrance) attrs.push(`   crs:Vibrance="${signed(s.vibrance)}"`);
-  if (s.saturation) attrs.push(`   crs:Saturation="${signed(s.saturation)}"`);
-  if (s.shadowSat || s.shadowHue) {
-    attrs.push(`   crs:SplitToningShadowHue="${s.shadowHue}"`);
-    attrs.push(`   crs:SplitToningShadowSaturation="${s.shadowSat}"`);
-  }
-  if (s.highlightSat || s.highlightHue) {
-    attrs.push(`   crs:SplitToningHighlightHue="${s.highlightHue}"`);
-    attrs.push(`   crs:SplitToningHighlightSaturation="${s.highlightSat}"`);
-  }
-  if (s.colorBalance) attrs.push(`   crs:SplitToningBalance="${signed(s.colorBalance)}"`);
-  if (s.mono >= 50) attrs.push('   crs:ConvertToGrayscale="True"');
-  for (const [key, crsColor] of BAND_MAP) {
-    const hueKey = 'hue' + cap(key);
-    const lumKey = 'lum' + cap(key);
-    if (s[hueKey]) attrs.push(`   crs:HueAdjustment${crsColor}="${signed(s[hueKey])}"`);
-    if (s[key]) attrs.push(`   crs:SaturationAdjustment${crsColor}="${signed(s[key])}"`);
-    if (s[lumKey]) attrs.push(`   crs:LuminanceAdjustment${crsColor}="${signed(s[lumKey])}"`);
-  }
-
-  if (s.mono > 0 && s.mono < 50) attrs.push('   crs:ConvertToGrayscale="False"');
-  const extraKeys=framing.filter(k=>s[k]);
-  if(s.mono>0&&s.mono<100)extraKeys.push('mono');
-  if(s.fade)extraKeys.push('fade');
-  if(extraKeys.length){
+  if (shiba.length) {
     attrs.push(`   xmlns:shiba="${studioNamespace}"`);
-    for(const k of extraKeys)attrs.push(`   shiba:${k}="${s[k]}"`);
+    for (const [k, v] of shiba) attrs.push(`   ${k}="${v}"`);
   }
   const extras = [];
-  if (s.fade > 0) {
-    const liftPx = fadeCode(s.fade);
+  if (fadeLift > 0) {
     extras.push(
       '   <crs:ToneCurvePV2012>',
       '    <rdf:Seq>',
-      `     <rdf:li>0, ${liftPx}</rdf:li>`,
+      `     <rdf:li>0, ${fadeLift}</rdf:li>`,
       '     <rdf:li>255, 255</rdf:li>',
       '    </rdf:Seq>',
       '   </crs:ToneCurvePV2012>'
