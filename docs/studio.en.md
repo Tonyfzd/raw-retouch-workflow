@@ -2,6 +2,21 @@
 
 [简体中文](studio.md) · **English** · [Home](../README.en.md)
 
+## Editing FINE JPEGs
+
+Import a full-size JPG or JPEG into a new project without a matching RAW. The detail panel shows JPEG and, when a supported Nikon camera tag is present, FINE, NORMAL or BASIC. Missing tags do not limit editing. Embedded RAW previews are for culling only.
+
+Grade the base directly to retain the camera look. For grainy shadows, generate a local candidate in Denoise Lab and try Light adaptive denoising with sharpening off. Compare at 100% before selecting a delivery version. Studio applies EXIF orientation at full resolution and works on separate 16-bit sRGB copies until JPEG export. A higher working bit depth cannot recover clipped highlights or lost texture.
+
+## Genre-aware adaptive denoising (v1.2 preview)
+
+1. Choose a genre in the Denoise Lab, then render and open a denoised candidate. Switching genres changes review guidance without rewriting existing images or delivery choices.
+2. Adaptive denoise starts off. Light keeps more baseline grain, Balanced favors lines and Strong relies more on the denoised candidate. Strong may lose subtle detail. Start with sharpening off.
+3. With no strokes, choose **Adaptive full frame** for a star field or building. Alternatively, use manual regions or the optional AI subject mask. Areas outside the mask keep the denoised image. White indicates where blending is allowed. The actual blend varies by pixel. Each candidate records its genre and level.
+4. At 100%, check faint stars, window grids, feather strands or wing veins. Stars with neighboring bright pixels get extra weight. A single exposure cannot reliably distinguish a single-pixel star from a hot pixel. Check adjacent frames.
+
+The CPU blends existing pixels using local edges, ridges and isolated peaks in a 3 × 3 neighborhood. Full-frame and manual modes require no model. The four new genre thresholds are experimental and need checking against your own photos.
+
 ## AI subject protection and adaptive sharpening
 
 1. Run `npm ci` in the project root. For automatic detection, run `npm run setup:subject` and restart Studio. Setup downloads a pinned ONNX Runtime Web release and the [compact U²-Net weights from rembg](https://github.com/danielgatis/rembg/releases/tag/v0.0.0). Inference runs locally on the CPU. No photo upload or API key is required.
@@ -45,16 +60,16 @@ Click a frame, use Space to enlarge it and the arrow keys to navigate. P marks *
 
 Try a single frame with **Compare This Frame** or generate versions for the Pick selection. Every engine starts from the same 16-bit base. Existing versions are reused. RAW development uses full sensor data through LibRaw. To preserve Lightroom edits, supply a flat upright 16-bit sRGB TIFF. Converting JPEG to a 16-bit working file cannot recover lost data.
 
-Built-in cross-platform engines include **Local Smooth** (edge-aware local smoothing), **Edge Refine** (16-bit Node/Sharp composite matching the Photoshop mix + masked high-pass stack), and **Median 3×3**. Optional engines include [Z Process](zprocess.en.md) Guided and SCUNet and [waifu2x](agents.en.md) configured through `RETOUCH_MODEL`. Refresh engine status in the sidebar after launching the workstation.
+Built-in zero-download cross-platform engines include **Local Smooth** (edge-aware local smoothing), **Edge Refine** (16-bit Node/Sharp composite matching the Photoshop mix + masked high-pass stack), **Chroma Guided (YCbCr)** (He et al. guided filtering targeting high-ISO color blotches while preserving fine luminance edges — fast on any CPU/low-compute machine), and **Median 3×3**. Optional open-source ONNX AI engines include **DRUNet AI (OSS)** (MIT `cszn/KAIR`, noise-level adaptive `σ`, overrideable via `RETOUCH_DRUNET_SIGMA`) and **SCUNet AI (Local)** (`SCUNet-PSNR`, standalone without Z Process). Run `npm run setup:denoise:gpu` (or append `-- scunet` / `-- all`) to install the prebuilt native runtime (DirectML GPU on Windows, CoreML on macOS, multi-threaded CPU on Linux) and SHA-256-verified weights. Without the native runtime, single-threaded WASM automatically blocks frames above 2 MP so low-compute hosts do not stall; use **Chroma Guided (YCbCr)** or optional [Z Process](zprocess.en.md) Guided / SCUNet instead. [waifu2x](agents.en.md) is configured through `RETOUCH_MODEL`. Refresh engine status in the sidebar after launching the workstation.
 
-Drag the divider, switch between Fit and 100%, 200% or 400%, or Shift-click the Fit view to set the zoom center and recompute live 100 × 100 custom patch QA metrics via `/qa` (click **Auto Patch** to restore automatic regions). **Blind Mode** hides candidate labels. **Use & Mark Pick** selects the version for delivery.
+Drag the divider, switch between Fit and 100%, 200% or 400%, or toggle **Quad Grid** in the toolbar to compare 2–4 versions side by side (each pane can pick any generated candidate; Blind Mode hides names and pickers). When zoomed, drag inside any pane to pan all views together and refresh full-res crops and live QA; Shift-click any Fit view to set the zoom center and recompute live 100 × 100 custom patch QA metrics via `/qa` (click **Auto Patch** to restore automatic regions). Baseline badges beside the frame dimensions show 16-bit camera color calibration and DNG/LibRaw bridge status. **Blind Mode** hides candidate labels. **Use & Mark Pick** selects the version for delivery.
 
 Measurements use 100 × 100 patches. Readouts include mean brightness, [bright peaks](editing.en.md), luminance noise (median absolute Laplacian), and chroma noise (Cb/Cr Laplacian). The edge retention ratio compares strong gradients. Under General, inspect brightness shifts above 3 levels, edge ratios outside 80–120%, or rising chroma noise. Texture can affect estimates; check actual pixels before judging smoothing or halos.
 
 ## 调色工作室 · Color editor
 
 1. Choose a frame and open **调色工作室**, or select a variant in the denoise lab and click **继续调色**. The **底图** menu switches between the baseline and available denoised images.
-2. Pick one of ten thumbnails based on the [grading guide](grading.en.md). Each look replaces the current global settings. Undo restores the previous settings. Local masking and Photoshop instructions in the guide remain separate.
+2. Pick one of fourteen thumbnails based on the [grading guide](grading.en.md). Each look replaces the current global settings. Undo restores the previous settings. Local masking and Photoshop instructions in the guide remain separate.
 3. **光线** controls exposure in 0.01 EV steps, contrast, highlights, shadows, whites and blacks. **自动明暗** estimates exposure, highlights and shadows from the base preview. **色彩** controls warmth, tint, vibrance, saturation and monochrome blending. **分色饱和度** adjusts red, orange, yellow, green, cyan, blue, purple and magenta. Click a numeric value to reset that control.
 4. Drag the **前后对比** divider. RGB histograms and clipping percentages use the graded preview. **曝光警告** shows pixels with a clipped high channel in red and pure black pixels in blue. Overlays stay out of exports.
 5. **生成全尺寸版本** queues a separate 16-bit sRGB TIFF. For RAW files, the first run develops the full sensor data through LibRaw. The result may differ from an embedded preview. Color adjustments operate on developed RGB. Clipped channels cannot be recovered. Import an existing rendered TIFF to preserve Lightroom edits.
@@ -66,7 +81,7 @@ The browser keeps drafts per frame and up to 40 edits of undo history during a s
 
 ## Recover one RAW frame
 
-1. Open **Job Queue → Recover** when a non-DNG file previews successfully but full pixel decoding fails (`RAW_DECODE`). Retry older jobs once to obtain a failure code. For an unreadable file, a timeout, changed input or insufficient storage, check the source and disk first or use Lightroom.
+1. Open **Job Queue → Recover** when a non-DNG file previews successfully but full pixel decoding fails (`RAW_DECODE`, such as Nikon `NEF HE` / `NEF HE*` when no converter is installed). When a default-location Adobe DNG Converter or user-configured native LibRaw 0.22+ (`RETOUCH_LIBRAW`) is present, Studio automatically bridges unsupported non-DNG RAWs through an isolated read-only copy with full SHA-256 and same-frame verification (disable with `RETOUCH_AUTO_BRIDGE=0`) and calibrates 16-bit tone and color against the frame's camera preview. Retry older jobs once to obtain a failure code. For an unreadable file, a timeout, changed input or insufficient storage, check the source and disk first or use Lightroom.
 2. Convert a separate copy using an existing [Adobe DNG Converter](https://community.adobe.com/havfw69955/attachments/havfw69955/camera-raw/23452/1/DNG%20Converter%20Command%20Line.pdf#page=1) installation with `-c`, or select a full-size lossless DNG of the same frame (512 MiB maximum). Studio detects the default Windows and macOS locations. Automatic conversion was tested on Windows. Manual linking is available on other platforms. Studio does not install software, convert in bulk or apply sidecar edits.
 3. Studio checks the DNG container, camera, capture second, aspect ratio and RAW dimensions (2% tolerance), plus exposure and focal length when available on both files. Missing camera or time blocks linking. These checks cannot establish the compression history of a supplied file. **Burst frames may share a timestamp.** Verify markings, people and movement against the camera preview. The right image previews the full decode. Large brightness or color shifts trigger a warning. Check shadows and detail at 100% before delivery.
 4. Confirm the frame. Studio verifies SHA-256 for the input, adjacent matching XMP files, candidate DNG, TIFF and preview before resuming valid dependent jobs. Cancelled, skipped or stale requests stay inactive. A paused queue needs a manual resume. Close the dialog to review later or discard the association. Allow disk space for recovery files, including failed or discarded attempts retained inside the local project.
@@ -108,6 +123,10 @@ The denoise lab remembers a subject per project. It updates guidance for existin
 | [Overcast](../.agents/skills/shibaraw-overcast/SKILL.md) | `overcast` | 4 | 82-115% | 1.2 | `local` |
 | [High-contrast landscape](../.agents/skills/shibaraw-landscape/SKILL.md) | `landscape` | 3 | 90-118% | 1.2 | `refine` |
 | [Night neon](../.agents/skills/shibaraw-night/SKILL.md) | `night` | 2 | 78-112% | 0.8 | `local` |
+| [Stars & Milky Way](../.agents/skills/shibaraw-astro/SKILL.md) | `astro` | 2 | 92-110% | 0.7 | `local` |
+| [Architecture](../.agents/skills/shibaraw-architecture/SKILL.md) | `architecture` | 3 | 92-108% | 1 | `local` |
+| [Birds & wildlife](../.agents/skills/shibaraw-wildlife/SKILL.md) | `wildlife` | 3 | 93-112% | 0.9 | `local` |
+| [Macro & insects](../.agents/skills/shibaraw-macro/SKILL.md) | `macro` | 2 | 94-109% | 0.8 | `local` |
 
 Open the repository in a client that recognizes project skills or point the agent to one of the linked instructions. Select the subject in Studio. No color preset is applied automatically.
 

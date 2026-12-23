@@ -66,6 +66,24 @@ async function fixture(t) {
   return {p,f:p.items[0],act,book,url,before,file};
 }
 
+test('Adaptive jobs freeze the genre, distinguish levels and keep the original selection',async t=>{
+  const {p,f,act,book,file,before}=await fixture(t);
+  const opts={mode:'frame',base:'local',adaptive:{genre:'astro',level:'balanced'}};
+  const key=await act('protect',opts);
+  const count=p.jobs.length;
+  book.action(p,{op:'protect',frame:1,...opts});
+  assert.equal(p.jobs.length,count);
+  opts.adaptive.genre='architecture';
+  const second=await act('protect',opts);
+  const third=await act('protect',{...opts,adaptive:{...opts.adaptive,level:'light'}});
+  assert.equal(new Set([key,second,third]).size,3);
+  assert.equal(f.versions[key].qa.protection.adaptive.genre,'astro');
+  assert.equal(f.versions[second].qa.protection.adaptive.genre,'architecture');
+  assert.equal(f.versions[third].qa.protection.adaptive.level,'light');
+  assert.equal(f.choice,'local');
+  assert.equal(await hash(file),before);
+});
+
 test('Manual adaptive sharpening remains available offline, validates options and keeps the original choice',async t=>{
   const {p,f,act,book,file,before}=await fixture(t);
   const args={base:'local',center:[.5,.5],radius:.2};
@@ -185,6 +203,7 @@ test('Real CPU inference, multi-add and subtract edits, mask preview and grade s
     // Multi-region AI refinement: add two missed corners AND erase a center patch
     const refined=await act('protect',{
       ...opts,
+      adaptive:{genre:'wildlife',level:'balanced'},
       regions:[
         {center:[.1,.1],radius:.1,op:'add'},
         {center:[.9,.1],radius:.1,op:'add'},
@@ -192,6 +211,7 @@ test('Real CPU inference, multi-add and subtract edits, mask preview and grade s
       ]
     });
     const third=await mask(refined);
+    assert.equal(f.versions[refined].qa.protection.adaptive.genre,'wildlife');
     assert.equal(third[42*640+64],255);
     assert.equal(third[42*640+576],255);
     assert.equal(third[230*640+300],0);

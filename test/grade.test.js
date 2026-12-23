@@ -8,7 +8,8 @@ import { run } from '../cli.js';
 test('every grade has a unique alias, practical instructions and matching handbook',async () => {
   const manual = await readFile(new URL('../docs/grading.md',import.meta.url),'utf8');
   const keys = index.looks.flatMap(x => [x.name,x.id]);
-  assert.equal(new Set(keys).size,20);
+  assert.equal(index.looks.length,14);
+  assert.equal(new Set(keys).size,keys.length);
   assert.equal(new Set(index.issues).size,8);
   for (const {name,id} of index.looks) {
     const plan = grade(name,index.issues);
@@ -40,8 +41,8 @@ test('offline guide embeds the same library and initializes its menu',async () =
     replaceChildren(){this.children=[]},setAttribute(){},select(){}});
   new Script(script).runInNewContext({document:{createElement:node,
     querySelector:s=>elements[s]??=node()}});
-  assert.equal(elements['#looks'].children.length,10);
-  elements['#looks'].children[1].onclick();
+  assert.equal(elements['#looks'].children.length,index.looks.length);
+  elements['#looks'].children[index.looks.findIndex(x=>x.id==='airshow')].onclick();
   elements['#issues'].children[0].onclick();
   assert.match(elements['#prompt'].value,/航展背光.*白点/);
   assert.equal(elements['#fixes'].children.length,1);

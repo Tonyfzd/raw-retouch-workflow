@@ -13,7 +13,7 @@ import { photoshopEnabled, handoffPhotoshop } from './photoshop.js';
 import { eligible, stageDng, verifyDng } from './recovery.js';
 import { group } from './vision.js';
 import { engines, processFrame, reviewVersion, hash, guard } from './process.js';
-import { normalizeRegions } from './protect.js';
+import { normalizeRegions, normalizeAdaptive } from './protect.js';
 import { installed } from '../subject/model.js';
 
 export const supported=name=>isRaw(name)||/\.(jpg|jpeg|png|tiff?|webp)$/i.test(name);
@@ -88,6 +88,16 @@ export class Book {
     return p;
   }
   project(id){return get(this.data.projects,id);}
+  engineToggles(){
+    const c=this.data.connectors||{};
+    return {scunet_onnx:c.scunet_onnx!==false,waifu2x:c.waifu2x!==false};
+  }
+  setEngineToggle(engine,enabled){
+    if(!['scunet_onnx','waifu2x'].includes(engine)||typeof enabled!=='boolean')throw Error('无效的引擎开关');
+    this.data.connectors={...this.engineToggles(),[engine]:enabled};
+    this.save();
+    return this.engineToggles();
+  }
   assertEditable(p){
     if(this.cleaning.has(p))throw Error('正在清理该项目缓存，请稍后重试 / Cache cleanup in progress');
   }
@@ -210,10 +220,12 @@ export class Book {
       if(!engines.includes(a.base)||a.base==='original'||!f.versions[a.base]||!f.versions.original)
         throw Error('请先选择一张降噪版本 / Select a denoised version');
       const auto=a.mode==='subject';
-      if(a.mode!==undefined&&!auto)throw Error('Invalid protection mode');
+      const adaptive=normalizeAdaptive(a);
       if(a.strength!==undefined&&![0,1,2].includes(a.strength))throw Error('Invalid sharpening level');
       const protection={base:a.base};
-      const normalized=normalizeRegions({center:a.center,radius:a.radius,regions:a.regions},{auto});
+      if(adaptive)protection.adaptive=adaptive;
+      if(a.mode==='frame')protection.mode='frame';
+      const normalized=a.mode==='frame'?[]:normalizeRegions({center:a.center,radius:a.radius,regions:a.regions},{auto});
       // Keep the existing version key when Studio reopens a legacy single circle.
       if(normalized.length>1||normalized[0]?.op==='subtract'){
         protection.regions=normalized;
@@ -374,9 +386,12 @@ export class Book {
         f.photoshop={...psOut,version:j.engine,returned,time:Date.now()};
       }
       else {
-        const result=await this.run(f,j,dir);
+        const result=await this.run(f,j,dir,this.engineToggles());
         if(j.type==='scan'){Object.assign(f,result);group(p.items);}
-        if(j.type==='version')f.versions[j.engine]=result;
+        if(j.type==='version'){
+          if(result.recovery){f.recovery=result.recovery;delete result.recovery;}
+          f.versions[j.engine]=result;
+        }
         if(baseline(j))resumeFrame(p,f);
         if(j.type==='export')f.delivery={...result,time:statSync(result.file).mtimeMs};
       }

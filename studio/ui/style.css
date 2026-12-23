@@ -31,8 +31,15 @@ nav button{width:100%;justify-content:flex-start;border:0;gap:13px;margin-bottom
 nav strong{margin-left:auto;color:var(--warn)}
 button.active,.filters button.active,nav button.active{background:#303b2b;color:var(--accent);border-color:transparent}
 #connect{padding:12px 8px;border-top:1px solid var(--edge)}
-#connect p{display:flex;align-items:center;gap:8px;margin:10px 0;color:#d2d7db;font-size:12px}
-#connect span{margin-left:auto;color:#92989c;font-size:11px}
+#connect .conn-row,#connect p{display:flex;align-items:center;gap:5px;margin:10px 0;color:#d2d7db;font-size:12px;white-space:nowrap}
+#connect .conn-name{overflow:hidden;text-overflow:ellipsis;min-width:0}
+#connect .conn-state,#connect p>span{margin-left:auto;color:#92989c;font-size:11px;white-space:nowrap;flex-shrink:0}
+.conn-switch{margin-left:auto;position:relative;width:30px;height:17px;padding:0;border-radius:999px;border:1px solid #454c52;background:#272c30;flex-shrink:0;transition:background .16s,border-color .16s}
+.conn-switch:hover{background:#32383d;border-color:#5a636b}
+.conn-switch:after{content:'';position:absolute;top:2px;left:2px;width:11px;height:11px;border-radius:50%;background:#9ba3aa;transition:transform .16s,background .16s}
+.conn-switch.on{background:color-mix(in srgb,var(--accent) 28%,#1c2716);border-color:var(--accent)}
+.conn-switch.on:hover{background:color-mix(in srgb,var(--accent) 38%,#1c2716)}
+.conn-switch.on:after{transform:translateX(13px);background:var(--accent)}
 i{width:6px;height:6px;border-radius:100%;background:#626a6e}
 i.on{background:var(--accent);box-shadow:0 0 8px #b4fa7252}
 .foot{font-size:11.5px;line-height:1.55;letter-spacing:.1px;padding:13px 8px 0;border-top:1px solid var(--edge)}
@@ -173,6 +180,7 @@ button.danger{color:#f0a8a8;border-color:#5a3737}button.danger:hover{background:
 .look{flex-direction:column;gap:3px;overflow:hidden;font-size:12px;padding:3px 3px 5px;background:#1c1f22}
 .look canvas{width:100%;height:clamp(42px,6.2vh,90px);object-fit:cover;border-radius:4px}
 .look.active{border-color:var(--accent)}
+.look span{max-width:100%;overflow-wrap:anywhere}
 .color-history{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
 .chip{display:inline-flex;align-items:center;gap:2px}
 .chip .icon{padding:4px 6px;font-size:13px}
@@ -228,3 +236,40 @@ em.blocked{color:#efbe81}
 .dc-empty{padding:20px;text-align:center;font-size:12px;color:var(--dim)}
 .dc-cap{font-size:11px;color:var(--dim);text-align:right}
 @media (max-width:960px){.dc-wrap{grid-template-columns:1fr}.dc-stage{min-height:200px}.dc-cap{text-align:left}}
+
+/* Synchronized 2/4-pane Lab comparison & RAW baseline badges */
+.quad-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:8px 0}
+.quad-pane{display:flex;flex-direction:column;background:#0b0c0e;border:1px solid var(--edge);border-radius:10px;overflow:hidden;min-width:0}
+.quad-pane.active{border-color:var(--accent);box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 45%,transparent)}
+.quad-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;background:color-mix(in srgb,var(--panel) 88%,#000);border-bottom:1px solid var(--edge);font-size:12px}
+.quad-title{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.quad-pick{min-width:0;max-width:65%;height:26px;padding:0 6px;border:1px solid var(--edge);border-radius:6px;background:var(--panel);color:var(--fg);font-size:11.5px}
+.quad-qa{font-size:11px;color:var(--dim);white-space:nowrap;font-variant-numeric:tabular-nums}
+.quad-qa.warn{color:#efbe81}
+.quad-stage{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;height:clamp(190px,31vh,350px);background:#07080a;user-select:none}
+.quad-grid[data-count="2"] .quad-stage{height:clamp(260px,48vh,520px)}
+.quad-stage.pannable{cursor:grab;touch-action:none}
+.quad-stage.pannable:active{cursor:grabbing}
+.quad-stage .quad-img{display:block;max-width:100%;max-height:100%;object-fit:contain;will-change:transform}
+.quad-stage.pannable .quad-img{max-width:none;max-height:none;object-fit:none}
+.badge-chip{display:inline-flex;align-items:center;padding:2px 8px;border:1px solid var(--edge);border-radius:999px;font-size:11px;color:var(--dim);background:color-mix(in srgb,var(--panel) 80%,#000)}
+@media (max-width:760px){.quad-grid{grid-template-columns:1fr}.quad-stage{height:240px}}
+
+/* Engine info toggletip (ⓘ) with native Popover API + CSS Anchor Positioning */
+.eng-row{display:flex;align-items:center;gap:6px;margin:10px 0;font-size:13px}
+.eng-row label{margin:0;gap:8px;min-width:0}
+.eng-state{font-size:12px;color:var(--dim);white-space:nowrap}
+.info-btn{width:17px;height:17px;padding:0;border-radius:50%;border:1px solid color-mix(in srgb,var(--dim) 55%,transparent);background:transparent;color:var(--dim);font:700 10.5px/1 Georgia,"Times New Roman",serif;font-style:italic;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;transition:border-color .15s,color .15s,background .15s}
+.info-btn:is(:hover,:focus-visible,:interest-source,.interest-source,[aria-expanded="true"]){border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+#connect .info-btn{width:15px;height:15px;font-size:9.5px}
+.eng-tip{width:min(264px,calc(100vw - 16px));padding:10px 12px;border:1px solid #485057;border-radius:9px;background:#202428;color:var(--fg);box-shadow:0 10px 28px #000a;font-size:12px;line-height:1.5;text-align:left;inset:auto;margin:0}
+.eng-tip b{display:block;font-size:12.5px;color:var(--accent);margin-bottom:4px;font-weight:600}
+.eng-tip .eng-tip-desc{display:block;margin:0 0 5px;font-size:12px;line-height:1.5;color:#e3e7ea}
+.eng-tip small{display:block;font-size:11px;line-height:1.45;letter-spacing:0;font-weight:500;color:var(--dim)}
+@supports (position-area: block-start){
+ .eng-tip{position-area:block-start span-inline-start;position-try-fallbacks:flip-block,flip-inline,flip-block flip-inline;margin:6px 0}
+ #connect .eng-tip{position-area:inline-end span-block-end;position-try-fallbacks:flip-block,flip-inline;margin:0 0 0 8px}
+}
+@supports not (position-area: block-start){
+ .eng-tip{position:fixed;inset:auto;margin:0}
+}

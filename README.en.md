@@ -10,6 +10,8 @@ Cull a shoot, develop a selected RAW file, and compare the finished photo with t
 
 ## ShibaRAW desktop workspace
 
+[Edit FINE JPEGs](docs/studio.en.md#editing-fine-jpegs) · Cull, grade, apply genre-aware denoising and export separate photos without matching RAW files.
+
 **v1.1.0** · [AI subject protection and adaptive sharpening](docs/studio.en.md#ai-subject-protection-and-adaptive-sharpening) now supports mask previews, up to 24 ordered add or erase strokes, undo and further edits. After `npm ci`, optionally run `npm run setup:subject` and restart Studio. Manual protection and sharpening work without a model. Sharpening defaults to off. Protected areas also retain baseline noise, so inspect edges at 100% before delivery.
 
 **v1.0.0** · In the [denoise lab](docs/studio.en.md#local-protection-and-photoshop-returns), choose a detail to preserve and create a feathered version. On Windows, bring a 16-bit Photoshop TIFF back into Studio for grading. Both actions keep the current delivery choice. [RAW measurements](docs/raw.en.md#high-resolution-raw-measurements) cover 46, 61 and 102 MP files.
@@ -29,9 +31,9 @@ Open the [studio guide](docs/studio.en.md) for the controls. Try the synthetic s
 
 [Subject skills and MCP setup](docs/studio.en.md#subject-review-and-mcp) · [Multi-camera RAW benchmark](docs/raw.en.md#batch-verification)
 
-Choose Airshow, Group portraits, Overcast, High-contrast landscape or Night neon in the denoise lab. This changes review prompts only. Your pixels and delivery choices stay intact.
+**v1.2 preview** · The [Denoise Lab](docs/studio.en.md) adds Stars & Milky Way, Architecture, Birds & wildlife and Macro & insects. Open a denoised candidate, choose Light, Balanced or Strong and apply it to the full frame or a mask. Adaptive processing defaults to off. Changing genres preserves images and delivery choices.
 
-The [color editor](docs/studio.en.md#调色工作室--color-editor) offers ten starting looks, automatic light adjustments and eight color bands. Start from a baseline or denoised image, save a local recipe, generate a separate 16-bit sRGB TIFF and choose a version for JPEG delivery.
+The [color editor](docs/studio.en.md#调色工作室--color-editor) offers fourteen starting looks, automatic light adjustments and eight color bands. Start from a baseline or denoised image, save a local recipe, generate a separate 16-bit sRGB TIFF and choose a version for JPEG delivery.
 
 ## Quick start
 
@@ -115,7 +117,7 @@ Run `npm run setup` to generate local configuration snippets. For a project inst
 
 - [MCP tools and example arguments](docs/agents.en.md)
 - [English prompts for eight clients](docs/prompts.en.md)
-- [Ten grading recipes and eight troubleshooting checks](docs/grading.en.md)
+- [Fourteen grading recipes and eight troubleshooting checks](docs/grading.en.md)
 
 ## Optional Z Process integration
 

@@ -1,0 +1,4 @@
+interface:
+  display_name: "ShibaRAW · Birds & wildlife"
+  short_description: "Review birds & wildlife photos with ShibaRAW"
+  default_prompt: "Use $shibaraw-wildlife to assess my selected photos before editing."

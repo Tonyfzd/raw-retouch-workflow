@@ -3,9 +3,24 @@ import { open } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { detectSubject } from '../subject/model.js';
 import { edgeLift } from './edge-lift.js';
+import { detailWeight } from './adaptive.js';
+import { genres } from './ui/genres.js';
 import { checkTiff } from '../src/prepare.js';
 
 export const MAX_REGIONS = 24;
+
+// Capture the recipe in the queued job. Changing project preferences later
+// must not silently change a render or reuse a different candidate.
+export function normalizeAdaptive({adaptive,mode,center,radius,regions}) {
+  if (mode !== undefined && mode !== 'frame' && mode !== 'subject') throw Error('Invalid protection mode');
+  if (mode === 'frame' && (adaptive === undefined || center !== undefined || radius !== undefined || regions !== undefined))
+    throw Error('Full-frame processing requires adaptive settings and no mask');
+  if (adaptive === undefined) return;
+  if (!adaptive || typeof adaptive.genre !== 'string' || !Object.hasOwn(genres, adaptive.genre) ||
+      !['light','balanced','strong'].includes(adaptive.level))
+    throw Error('Invalid adaptive settings');
+  return {genre:adaptive.genre,level:adaptive.level};
+}
 
 export function validateRegion(center, radius, op = 'add') {
   if (!Array.isArray(center) || center.length !== 2 ||
@@ -156,9 +171,12 @@ function activeBounds(width, height, aiBytes, strokes) {
 
 // Compute tight bounding box for the baseline patch and sample the 320x320 AI
 // mask on the fly so 45-100 MP frames avoid allocating a full-res mask buffer.
-export async function protectRegion(original, clean, file, { center, radius, regions, mode, strength = 0 }) {
+export async function protectRegion(original, clean, file, options) {
+  const {center,radius,regions,mode,strength=0}=options;
+  const adaptive=normalizeAdaptive(options);
+  const full=mode==='frame';
   const auto = mode === 'subject';
-  const normalized = normalizeRegions({ center, radius, regions }, { auto });
+  const normalized = full ? [] : normalizeRegions({ center, radius, regions }, { auto });
   if (![0, 1, 2].includes(strength)) throw Error('Invalid sharpening level');
   const { width, height } = await checkTiff(original);
   const m = await sharp(clean).metadata();
@@ -175,7 +193,7 @@ export async function protectRegion(original, clean, file, { center, radius, reg
   }
 
   const strokes = compileStrokes(normalized, width, height);
-  const { left, top, w, h } = activeBounds(width, height, aiBytes, strokes);
+  const { left, top, w, h } = full ? {left:0,top:0,w:width,h:height} : activeBounds(width, height, aiBytes, strokes);
 
   const read = async pipe => {
     const buf = await pipe.toColourspace('rgb16').raw({ depth: 'ushort' }).toBuffer();
@@ -191,14 +209,21 @@ export async function protectRegion(original, clean, file, { center, radius, reg
       const v = py * invH;
       for (let x = 0; x < w; x++) {
         const px = left + x + 0.5;
-        let alpha = aiBytes ? sampleAiMask(aiBytes, px * invW, v) : 0;
+        let alpha = full ? 1 : aiBytes ? sampleAiMask(aiBytes, px * invW, v) : 0;
         if (strokes.length) alpha = applyStrokes(alpha, px, py, strokes);
         if (alpha <= 0) continue;
         if (alpha > 1) alpha = 1;
         const pixel = y * w + x;
         let i = ((top + y) * width + left + x) * 3;
         let j = pixel * 3;
-        const lift = strength && alpha > 0.5 && x > 0 && x + 1 < w && y > 0 && y + 1 < h ?
+        const interior = x > 0 && x + 1 < w && y > 0 && y + 1 < h;
+        if (adaptive) {
+          const weight=interior ? detailWeight(patch,j,w*3,adaptive.genre) : 0;
+          // Light leaves more grain, strong relies more on the denoised input.
+          alpha *= adaptive.level==='light' ? .30+.70*weight :
+                   adaptive.level==='strong' ? .85*weight*weight : weight;
+        }
+        const lift = strength && alpha > 0.5 && interior ?
           edgeLift(patch, j, w * 3, strength) * (2 * alpha - 1) : 0;
         for (let c = 0; c < 3; c++, i++, j++)
           data[i] = Math.round(patch[j] + (1 - alpha) * (data[i] - patch[j]) + alpha * lift);

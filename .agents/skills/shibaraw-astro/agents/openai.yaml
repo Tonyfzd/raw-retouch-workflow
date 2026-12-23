@@ -1,0 +1,4 @@
+interface:
+  display_name: "ShibaRAW · Stars & Milky Way"
+  short_description: "Review stars & milky way photos with ShibaRAW"
+  default_prompt: "Use $shibaraw-astro to assess my selected photos before editing."

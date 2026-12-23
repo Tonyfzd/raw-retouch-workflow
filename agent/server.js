@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { recipes } from '../src/zprocess.js';
 import { run } from '../cli.js';
 import { grade, index } from '../src/grade.js';
+import { resolveDefaultWaifu2x } from '../studio/engines.js';
 
 const {version} = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
 const app = new McpServer({name:'raw-retouch', version});
@@ -15,7 +16,7 @@ const rootPath = process.env.RETOUCH_ROOT || join(import.meta.dirname,'..','work
 if (!isAbsolute(rootPath)) throw Error('RETOUCH_ROOT must be absolute');
 await mkdir(rootPath, {recursive:true});
 const root = await realpath(rootPath);
-const model = process.env.RETOUCH_MODEL;
+const model = process.env.RETOUCH_MODEL === undefined ? resolveDefaultWaifu2x() : process.env.RETOUCH_MODEL;
 const reservedWinName = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 const output = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/)
   .refine(name => !reservedWinName.test(name), 'Reserved Windows name');

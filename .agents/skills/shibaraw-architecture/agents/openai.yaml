@@ -1,0 +1,4 @@
+interface:
+  display_name: "ShibaRAW · Architecture"
+  short_description: "Review architecture photos with ShibaRAW"
+  default_prompt: "Use $shibaraw-architecture to assess my selected photos before editing."

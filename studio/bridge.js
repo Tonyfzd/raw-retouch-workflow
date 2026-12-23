@@ -3,14 +3,16 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
 import { readFile, writeFile, unlink, rename } from 'node:fs/promises';
 import { reviewQa } from './ui/genres.js';
-import { localTrials } from './engines.js';
+import { engines, localTrials } from './engines.js';
 
 const page={offset:z.number().int().min(0).default(0),limit:z.number().int().min(1).max(100).default(30)};
 const project=z.uuid(), frame=z.number().int().positive();
+const escapeRegex=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+const qaVersion=new RegExp(`^(?:${engines.map(escapeRegex).join('|')}|(?:grade|protect)-[0-9a-f]{16}|ps-[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})$`);
 export const operations={
   projects:z.strictObject(page),
   selection:z.strictObject({project,...page,mark:z.enum(['edit','hold','skip','all']).default('edit')}),
-  qa:z.strictObject({project,frame,version:z.string().regex(/^(?:[a-z0-9]+|grade-[0-9a-f]{16})$/).optional()}),
+  qa:z.strictObject({project,frame,version:z.string().regex(qaVersion).optional()}),
   trial:z.strictObject({project,frame,engine:z.enum(localTrials),expectedRevision:z.number().int().nonnegative()})
 };
 const filename='agent-session.json';

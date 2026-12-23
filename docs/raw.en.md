@@ -18,7 +18,14 @@ The decoder transfers owned pixel buffers and releases the WASM heap before TIFF
 
 With the converter installed on Windows or macOS, run `npm run verify:dng -- "sample.NEF"` on a non-DNG camera RAW with a readable preview. Only a copy reaches the converter. The script verifies frame identity, RAW and XMP integrity, and keeps the conversion and two previews in a unique directory under `work/`. Compare the previews, especially when `toneWarning` is true.
 
-The Z 7 sample passed frame and source integrity checks on Windows and [Apple Silicon macOS](https://github.com/Tonyfzd/raw-retouch-workflow/actions/runs/50614840771). Adobe conversion and development produced 8288 × 5520 pixels on both platforms. Both reported `toneWarning`. The developed image looked darker than the embedded preview on Windows. Compare exposure and white balance before approving recovery.
+The Z 7 sample passed frame and source integrity checks on Windows and [Apple Silicon macOS](https://github.com/Tonyfzd/raw-retouch-workflow/actions/runs/50614840771). Adobe conversion and development produced 8288 × 5520 pixels on both platforms. With 16-bit camera-preview tone and color calibration enabled, Windows `npm run verify:dng` now reports `toneWarning: false` on the Z 7 sample; still inspect exposure, white balance and 100% detail before delivery.
+
+## Nikon High Efficiency NEF (HE / HE*) bridge and 16-bit camera color match
+
+- **Nikon HE / HE\* (`NEFCompression` 13 / 14) compatibility**: Bundled `libraw-wasm` 1.6.0 does not decode Nikon Expeed 7 High Efficiency (TicoRAW) compression natively and returns `RAW_DECODE`.
+  - **Studio**: Automatically bridges unsupported non-DNG RAWs through a user-configured native LibRaw 0.22+ `dcraw_emu` (`RETOUCH_LIBRAW`) or a local Adobe DNG Converter installation using an isolated read-only copy, source/XMP SHA-256 verification, DNG container checks, and same-frame metadata validation (set `RETOUCH_AUTO_BRIDGE=0` to disable). Without a local converter, Studio falls back to manual DNG recovery.
+  - **CLI**: Pass `--bridge` (or set `RETOUCH_RAW_BRIDGE=1`) on `node cli.js develop <raw-file> <new-dir> --bridge`. `npm run bench:raw` remains native-only by default.
+- **16-bit camera color & tone calibration (`colorProfile: 'camera'`, enabled by default)**: Develops with `noAutoBright` to keep highlight headroom, then fits a distortion-robust shared monotonic 16-bit luminance curve and smooth-region linear 3×3 white-balance/color refinement against the frame's own camera JPEG preview (preserving neutral grays and Monochrome Picture Controls, and automatically skipping mismatched or low-correlation previews). All output pixels remain 16-bit sensor data. Pass `--neutral` on CLI `develop` for the uncalibrated LibRaw baseline.
 
 ## Pick a development path
 

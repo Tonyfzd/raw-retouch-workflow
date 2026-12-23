@@ -1,0 +1,4 @@
+interface:
+  display_name: "ShibaRAW · Macro & insects"
+  short_description: "Review macro & insects photos with ShibaRAW"
+  default_prompt: "Use $shibaraw-macro to assess my selected photos before editing."

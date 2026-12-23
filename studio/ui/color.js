@@ -7,6 +7,10 @@ export const presets={
   landscape:['风景层次',{contrast:16,shadows:14,highlights:-18,vibrance:20,green:-6,blue:6}],
   sunset:['日落暖调',{temperature:18,tint:6,highlights:-22,contrast:10,orange:10,blue:-10}],
   night:['夜景霓虹',{temperature:-9,tint:6,contrast:10,shadows:8,highlights:-25,vibrance:20,red:-8}],
+  astro:['星空银河',{contrast:7,highlights:-18,shadows:4,blacks:-3,vibrance:6}],
+  architecture:['建筑空间',{contrast:9,highlights:-24,shadows:12,whites:3,vibrance:4}],
+  wildlife:['鸟类与野生动物',{highlights:-20,shadows:9,contrast:5,vibrance:8,green:-4}],
+  macro:['微距生态',{highlights:-25,shadows:6,contrast:3,vibrance:5,red:-3}],
   'high-key':['清透高调',{exposure:30,contrast:-7,shadows:18,whites:8,saturation:-10}],
   film:['柔和胶片',{temperature:9,contrast:-5,blacks:18,highlights:-18,green:-16,blue:-14,saturation:-8}],
   mono:['黑白光影',{mono:100,contrast:21,highlights:-14,blacks:-10}]

@@ -1,19 +1,21 @@
 import http from 'node:http';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { readdir, realpath, readFile, statfs } from 'node:fs/promises';
-import { basename, dirname, extname, join, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import sharp from 'sharp';
 import { startBridge, clearBridge, matchToken, handleStudio } from './bridge.js';
 import { renderJpeg } from './frame.js';
 import { WATERMARK_POSITIONS } from './delivery.js';
 import { BRAND_IDS, cleanLabel } from './ui/brands.js';
 import { canConvert } from './recovery.js';
-import { capabilities } from './engines.js';
+import { capabilities, resolveDefaultWaifu2x } from './engines.js';
+import { DENOISE_MODELS, isModelInstalled } from '../denoise/models.js';
+import { detectSystemProxy } from '../scripts/setup-denoise.js';
 import { installed } from '../subject/model.js';
 import { Book, supported } from './book.js';
 import { ProfileStore } from './profile.js';
@@ -27,6 +29,7 @@ function openBrowser(url){
   execFile(bin,args,{windowsHide:true},()=>{});
 }
 
+const STUDIO_API_VERSION=2;
 const ui=join(import.meta.dirname,'ui');
 async function body(req){
   let text='';
@@ -51,7 +54,23 @@ const send=(res,value)=>{res.setHeader('Content-Type','application/json; charset
 export async function serve(root,{port=4317,source,open=false,agent=false}={}){
   if(source)source=await realpath(source);
   let book,profiles,host,token;
+  const scunetInstall={active:false,received:0,total:DENOISE_MODELS.scunet_onnx.size,error:'',child:null};
   const uploads = new Map();
+  const engineState = () => {
+    const toggles = book.engineToggles();
+    const waifuInstalled = !!process.env.RETOUCH_MODEL && isAbsolute(process.env.RETOUCH_MODEL);
+    return {
+      scunet_onnx: {
+        installed: isModelInstalled('scunet_onnx'),
+        enabled: toggles.scunet_onnx,
+        installing: scunetInstall.active,
+        received: scunetInstall.received,
+        total: scunetInstall.total,
+        error: scunetInstall.error
+      },
+      waifu2x: { installed: waifuInstalled, enabled: toggles.waifu2x }
+    };
+  };
   const server=http.createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
@@ -62,17 +81,19 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         req.headers['sec-fetch-site']==='cross-site')throw Error('Local requests only');
       const url=new URL(req.url,'http://'+host), path=url.pathname;
       const q=key=>url.searchParams.get(key);
-      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/delivery.js','/brands.js','/xmp.js'].includes(path)){
-        res.setHeader('Content-Type',({'/':'text/html','/app.js':'text/javascript','/color.js':'text/javascript','/editor.js':'text/javascript','/i18n.js':'text/javascript','/reference.js':'text/javascript','/genres.js':'text/javascript','/recovery.js':'text/javascript','/delivery.js':'text/javascript','/brands.js':'text/javascript','/xmp.js':'text/javascript','/style.css':'text/css'})[path]+'; charset=utf-8');
+      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/delivery.js','/brands.js','/xmp.js','/quad.js'].includes(path)){
+        res.setHeader('Content-Type',(path==='/'?'text/html':path.endsWith('.css')?'text/css':'text/javascript')+'; charset=utf-8');
         return res.end(await readFile(join(ui,path==='/'?'index.htm':path.slice(1))));
       }
       const p=q('id')?book.project(q('id')):book.data.projects[0];
       if(req.method==='GET'){
-        if(path==='/ping')return send(res,{app:'raw-retouch-studio'});
+        if(path==='/ping')return send(res,{app:'raw-retouch-studio',api:STUDIO_API_VERSION});
         if(path==='/profiles')return send(res,{profiles:profiles.list()});
         if(path==='/state'){
-          if(q('rev')===String(book.data.rev)&&p?.id===q('id'))return send(res,{unchanged:true});
-          return send(res,{...book.view(p),subject:installed(),converter:canConvert(),photoshop:book.photoshopAllowed,profiles:profiles.list(),watermarks:book.watermarks.list(),engines:capabilities(null),source:source&&basename(source),waifu:!!process.env.RETOUCH_MODEL});
+          if(q('rev')===String(book.data.rev)&&(p?.id||'')===(q('id')||''))return send(res,{unchanged:true});
+          const toggles=book.engineToggles();
+          const es=engineState();
+          return send(res,{...book.view(p),subject:installed(),converter:canConvert(),photoshop:book.photoshopAllowed,profiles:profiles.list(),watermarks:book.watermarks.list(),engines:capabilities(null,undefined,toggles),engineState:es,source:source&&basename(source),waifu:es.waifu2x.installed&&es.waifu2x.enabled});
         }
         if(path==='/cache'){
           if(!p)throw Error('请先选择项目');
@@ -81,7 +102,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         if(path==='/health'){
           const disk=await statfs(root);
           const active=await checkZProcess('guided').then(r=>r.active).catch(()=>null);
-          return send(res,{active,engines:capabilities(active),free:Math.floor(disk.bavail*disk.bsize/2**30)});
+          return send(res,{active,engines:capabilities(active,undefined,book.engineToggles()),engineState:engineState(),free:Math.floor(disk.bavail*disk.bsize/2**30)});
         }
         if(path==='/selection'||path==='/inventory'){
           res.setHeader('Content-Disposition','attachment; filename="'+path.slice(1)+'.json"');
@@ -211,6 +232,66 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         book.watermarks.remove(a.watermarkId);
         book.save();
         return send(res,{id:project?.id||''});
+      }else if(a.op==='toggleEngine'){
+        const eng=a.engine, enabled=a.enabled;
+        if(!['scunet_onnx','waifu2x'].includes(eng)||typeof enabled!=='boolean')throw Error('无效的引擎开关');
+        const es=engineState();
+        if(enabled&&!es[eng].installed){
+          throw Error(eng==='scunet_onnx'?'请先下载并校验 SCUNet-PSNR 模型':'请先配置本地 RETOUCH_MODEL 后再开启 waifu2x');
+        }
+        book.setEngineToggle(eng,enabled);
+        return send(res,{id:project?.id||'',engineState:engineState()});
+      }else if(a.op==='setupScunet'){
+        if(isModelInstalled('scunet_onnx')){
+          scunetInstall.error='';
+          book.setEngineToggle('scunet_onnx',true);
+          return send(res,{id:project?.id||'',installed:true,started:false,engineState:engineState()});
+        }
+        if(!scunetInstall.active){
+          scunetInstall.active=true;
+          scunetInstall.received=0;
+          scunetInstall.total=DENOISE_MODELS.scunet_onnx.size;
+          scunetInstall.error='';
+          const script=resolve(import.meta.dirname,'../scripts/setup-denoise.js');
+          const proxy=detectSystemProxy();
+          const env={...process.env,SHIBA_PROXY_REEXEC:'1'};
+          if(proxy){env.HTTPS_PROXY=env.HTTPS_PROXY||proxy;env.HTTP_PROXY=env.HTTP_PROXY||proxy;}
+          const args=proxy?['--use-env-proxy',script,'scunet']:[script,'scunet'];
+          const child=spawn(process.execPath,args,{windowsHide:true,env,stdio:['ignore','pipe','pipe']});
+          scunetInstall.child=child;
+          let outBuf='',errBuf='';
+          const timer=setTimeout(()=>{try{child.kill();}catch{}},600_000);
+          child.stdout.setEncoding('utf8');
+          child.stdout.on('data',chunk=>{
+            outBuf+=chunk;
+            const lines=outBuf.split(/\r?\n/);
+            outBuf=lines.pop()||'';
+            for(const line of lines){
+              const m=line.match(/^PROGRESS\s+(\d+)\s+(\d+)$/);
+              if(m){scunetInstall.received=Number(m[1]);scunetInstall.total=Number(m[2]);}
+            }
+          });
+          child.stderr.setEncoding('utf8');
+          child.stderr.on('data',chunk=>{if(errBuf.length<4000)errBuf+=chunk;});
+          const finish=(ok,reason)=>{
+            clearTimeout(timer);
+            if(scunetInstall.child===child)scunetInstall.child=null;
+            scunetInstall.active=false;
+            if(ok&&isModelInstalled('scunet_onnx')){
+              scunetInstall.received=scunetInstall.total;
+              scunetInstall.error='';
+              book.setEngineToggle('scunet_onnx',true);
+            }else{
+              const detail=String(reason||'').trim().split(/\r?\n/).find(l=>l.trim()&&!/^\s*at\s/.test(l))||'';
+              scunetInstall.error=detail
+                ?`下载或校验 SCUNet 模型失败：${detail.slice(0,160)}`
+                :'下载或校验 SCUNet 模型失败，请检查网络或在终端运行 npm run setup:denoise:gpu -- scunet';
+            }
+          };
+          child.once('error',err=>finish(false,err.message));
+          child.once('close',code=>finish(code===0,errBuf||(code===null?'下载超时或已中止':`exit ${code}`)));
+        }
+        return send(res,{id:project?.id||'',installed:false,started:true,engineState:engineState()});
       }else if(a.op==='deleteProject'){
         if(!a.target)throw Error('请先选择项目');
         if(uploads.has(book.project(a.target)))throw Error('请等待项目文件上传完成');
@@ -244,6 +325,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
       res.statusCode=400;send(res,{error:e.message});
     }
   });
+  server.once('close',()=>{if(scunetInstall.child){try{scunetInstall.child.kill();}catch{}}});
   await new Promise((ok,fail)=>server.once('error',fail).listen(port,'127.0.0.1',ok));
   try{
     book=new Book(root);
@@ -259,6 +341,10 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
 }
 
 if(process.argv[1]===fileURLToPath(import.meta.url)){
+  if(process.env.RETOUCH_MODEL===undefined){
+    const bundledWaifu=resolveDefaultWaifu2x();
+    if(bundledWaifu)process.env.RETOUCH_MODEL=bundledWaifu;
+  }
   const {values}=parseArgs({options:{source:{type:'string'},open:{type:'boolean'},agent:{type:'boolean'}}});
   const root=resolve(import.meta.dirname,'../work/studio');
   serve(root,values).then(({server,url})=>{
@@ -270,7 +356,12 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
         const url='http://127.0.0.1:4317';
         const info=await fetch(url+'/ping',{redirect:'error',signal:AbortSignal.timeout(2000)})
           .then(res=>res.json()).catch(()=>null);
-        if(info?.app==='raw-retouch-studio')return openBrowser(url);
+        if(info?.app==='raw-retouch-studio'&&info.api===STUDIO_API_VERSION)return openBrowser(url);
+        if(info?.app==='raw-retouch-studio'){
+          console.error('端口 4317 正在运行旧版 ShibaRAW 后台进程，请先结束旧进程后再重新启动工作台');
+          process.exitCode=1;
+          return;
+        }
       }
       console.error(e.code==='EADDRINUSE'?'端口 4317 已被占用，请检查已运行的工作台':e.message);process.exitCode=1;});
 }

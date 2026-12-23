@@ -2,7 +2,8 @@
 // Shared by browser Color Studio and Node.js CLI/tests (no DOM or fs calls).
 import { settings } from './color.js';
 
-export const GENRES = ['general', 'airshow', 'portrait', 'overcast', 'landscape', 'sunset', 'night', 'film', 'mono'];
+import { genres } from './genres.js';
+export const GENRES = [...Object.keys(genres), 'sunset', 'film', 'mono'];
 export const DENOISERS = ['original', 'local', 'refine', 'median', 'guided', 'scunet', 'waifu2x'];
 
 const BAND_MAP = [
