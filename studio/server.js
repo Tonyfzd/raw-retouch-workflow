@@ -21,6 +21,8 @@ import { Book, supported } from './book.js';
 import { ProfileStore } from './profile.js';
 import { learnTaste } from './taste.js';
 import { planLightroomSync, exportSidecarBundle } from './sidecar.js';
+import { WorkflowStore, planWorkflow, executeWorkflow } from './workflow.js';
+import { planConsistencyAlignment, applyConsistencyAlignment } from './consistency.js';
 import { hasCrop } from './ui/color.js';
 import { samples } from './demo.js';
 import { inspectPatch } from './vision.js';
@@ -60,7 +62,7 @@ const send=(res,value)=>{res.setHeader('Content-Type','application/json; charset
 
 export async function serve(root,{port=4317,source,open=false,agent=false}={}){
   if(source)source=await realpath(source);
-  let book,profiles,host,token;
+  let book,profiles,workflows,host,token;
   const scunetInstall={active:false,received:0,total:DENOISE_MODELS.scunet_onnx.size,error:'',child:null};
   const uploads = new Map();
   const engineState = () => {
@@ -96,6 +98,32 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
       if(req.method==='GET'){
         if(path==='/ping')return send(res,{app:'raw-retouch-studio',api:STUDIO_API_VERSION});
         if(path==='/profiles')return send(res,{profiles:profiles.list()});
+        if(path==='/workflows')return send(res,{workflows:workflows.list()});
+        if(path==='/projects'){
+          return send(res,book.projectCatalog({
+            q:q('q')||'',
+            tag:q('tag')||'',
+            client:q('client')||'',
+            status:q('status')||'all',
+            camera:q('camera')||'',
+            genre:q('genre')||'all',
+            minStars:q('minStars')||0
+          }));
+        }
+        if(path==='/workflow-plan'){
+          if(!p)throw Error('请先选择项目');
+          const wf=workflows.get(q('workflowId'));
+          return send(res,planWorkflow(book,p,wf,profiles.list()));
+        }
+        if(path==='/consistency-plan'){
+          if(!p)throw Error('请先选择项目');
+          const plan=await planConsistencyAlignment(p,{
+            anchorFrame:q('anchor')?Number(q('anchor')):undefined,
+            strength:q('strength')?Number(q('strength')):0.85,
+            mark:q('mark')==='all'?'all':'edit'
+          });
+          return send(res,plan);
+        }
         if(path==='/taste')return send(res,learnTaste(book.data.projects,profiles.list(),q('genre')||p?.genre||'general'));
         if(path==='/sidecar-plan'){
           if(!p)throw Error('请先选择项目');
@@ -110,7 +138,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
           if(q('rev')===String(book.data.rev)&&(p?.id||'')===(q('id')||''))return send(res,{unchanged:true});
           const toggles=book.engineToggles();
           const es=engineState();
-          return send(res,{...book.view(p),subject:installed(),converter:canConvert(),photoshop:book.photoshopAllowed,profiles:profiles.list(),watermarks:book.watermarks.list(),engines:capabilities(null,undefined,toggles),engineState:es,source:source&&basename(source),waifu:es.waifu2x.installed&&es.waifu2x.enabled});
+          return send(res,{...book.view(p),subject:installed(),converter:canConvert(),photoshop:book.photoshopAllowed,profiles:profiles.list(),workflows:workflows.list(),watermarks:book.watermarks.list(),engines:capabilities(null,undefined,toggles),engineState:es,source:source&&basename(source),waifu:es.waifu2x.installed&&es.waifu2x.enabled});
         }
         if(path==='/cache'){
           if(!p)throw Error('请先选择项目');
@@ -259,6 +287,46 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         p.sidecars.unshift({dir:exported.dir,count:exported.count,conflictCount:exported.conflictCount,created:Date.now()});
         book.save();
         return send(res,{id:p.id,...exported});
+      }else if(a.op==='saveWorkflow'){
+        const saved=workflows.save(a.workflow||a);
+        book.save();
+        return send(res,{id:project?.id||'',workflow:saved,workflows:workflows.list()});
+      }else if(a.op==='deleteWorkflow'){
+        workflows.remove(a.workflowId);
+        book.save();
+        return send(res,{id:project?.id||'',workflows:workflows.list()});
+      }else if(a.op==='runWorkflow'){
+        if(!p)throw Error('请先选择项目');
+        const wf=a.workflowId?workflows.get(a.workflowId):workflows.save(a.workflow);
+        const runResult=executeWorkflow(book,p,wf,profiles.list());
+        void book.drain();
+        return send(res,{id:p.id,...runResult});
+      }else if(a.op==='applyConsistency'){
+        if(!p)throw Error('请先选择项目');
+        const plan=await planConsistencyAlignment(p,{
+          anchorFrame:a.anchorFrame,
+          targetFrames:a.targetFrames,
+          strength:a.strength,
+          mark:a.mark==='all'?'all':'edit'
+        });
+        const applied=applyConsistencyAlignment(book,p,plan,{mergeExisting:a.mergeExisting!==false});
+        void book.drain();
+        return send(res,{id:p.id,...applied,plan});
+      }else if(a.op==='updateProjectMeta'){
+        const target=a.target?book.project(a.target):p;
+        if(!target)throw Error('请先选择项目');
+        const meta=book.updateProjectMeta(target,a.meta||a);
+        return send(res,{id:target.id,meta});
+      }else if(a.op==='archiveProject'){
+        const target=a.target?book.project(a.target):p;
+        if(!target)throw Error('请先选择项目');
+        if(uploads.has(target))throw Error('请等待项目文件上传完成');
+        const archived=await book.archiveProject(target,join(root,target.id,'archive-'+randomUUID()),{reclaimCache:Boolean(a.reclaimCache)});
+        return send(res,{id:target.id,...archived});
+      }else if(a.op==='revealArchive'&&(process.platform==='win32'||process.platform==='darwin')){
+        const dir=p?.archives?.[0]?.dir;
+        if(!dir)throw Error('请先归档项目');
+        revealFolder(dir);
       }else if(a.op==='deleteProfile'){
         profiles.remove(a.profileId);
         book.save();
@@ -369,6 +437,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
   try{
     book=new Book(root);
     profiles=new ProfileStore(root);
+    workflows=new WorkflowStore(root);
     if(agent)token=await startBridge(server,root);
     else await clearBridge(root);
     host='127.0.0.1:'+server.address().port;
