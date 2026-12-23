@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, copyFil
 import { copyFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { dirname, join, parse, resolve } from 'node:path';
 import { genres } from './ui/genres.js';
-import { settings } from './ui/color.js';
+import { settings, hasTone, hasCrop } from './ui/color.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { isRaw } from '../src/raw.js';
@@ -68,6 +68,10 @@ export class Book {
     this.backupPath=join(root,'studio.json.bak');
     this.data=existsSync(this.path)?JSON.parse(readFileSync(this.path,'utf8')):{schema:2,projects:[],paused:false,rev:0};
     if(!this.data.schema)this.data.schema=2;
+    // Keep legacy renders intact, but never report unaligned measurements as a match.
+    for(const p of this.data.projects)for(const f of p.items)for(const {qa} of Object.values(f.versions??{})){
+      if(qa&&(qa.cropped||hasCrop(qa.grade?.params)))Object.assign(qa,{cropped:true,delta:null,retained:null});
+    }
     for(const p of this.data.projects)for(const j of p.jobs)if(j.status==='running'){
       j.status='failed';j.error='上次运行中断，请检查输出再重试';this.data.paused=true;
     }
@@ -173,6 +177,7 @@ export class Book {
   }
   action(p,a){
     this.assertEditable(p);
+    let result;
     if(a.op==='pause')this.data.paused=true;
     else if(a.op==='resume')this.data.paused=false;
     else if(a.op==='genre'){
@@ -242,19 +247,38 @@ export class Book {
     }else if(a.op==='grade'||a.op==='gradeBatch'){
       const params=settings(a.params);
       if(!Object.values(params).some(Boolean))throw Error('请先调整参数或选择预设');
+      const reqMask=a.mask!=null&&a.mask.scope!=='full'?a.mask:null;
+      if(reqMask!==null&&(!['subject','background'].includes(reqMask.scope)||
+        typeof reqMask.version!=='string'||!reqMask.version))throw Error('无效的调色范围 / Invalid grade mask');
+      if(reqMask){
+        if(!hasTone(params))throw Error('分区调色请先调整光线或色彩参数');
+      }
       const batch=a.op==='gradeBatch';
       const targets=batch?p.items.filter(f=>f.mark==='edit'):[get(p.items,a.frame)];
       if(!targets.length||targets.some(f=>!f.analysis))throw Error('没有可用选片');
       // A batch preserves each frame's chosen denoiser and replaces the color pass.
+      const skipped=[];
       const jobs=targets.map(f=>{
         const base=batch?(f.versions[f.choice]?.qa.grade?.base??f.choice):a.base;
         const qa=typeof base==='string'&&Object.hasOwn(f.versions,base)?f.versions[base].qa:null;
         if(base!=='original'&&(!qa||(!engines.includes(base)&&!qa.psReturn&&!qa.protection)))
           throw Error('找不到调色底图');
-        const grade={base,params};
+        let mask;
+        if(reqMask){
+          const mv=Object.hasOwn(f.versions,reqMask.version)&&f.versions[reqMask.version];
+          if(!mv?.qa?.subject||!mv.file||qa?.cropped||!existsSync(join(dirname(mv.file),'subject.png'))){
+            if(!batch)throw Error('找不到匹配的主体蒙版 / Matching mask unavailable');
+            skipped.push(f.id);
+            return null;
+          }
+          mask={version:reqMask.version,scope:reqMask.scope};
+        }
+        // Keep legacy rotated files available without reusing their incorrect pixels.
+        const grade={base,params,...(mask&&{mask}),...(params.straighten&&{rotationVersion:2})};
         const engine='grade-'+createHash('sha256').update(JSON.stringify(grade)).digest('hex').slice(0,16);
         return {f,grade,engine};
-      });
+      }).filter(Boolean);
+      if(batch&&reqMask)result={skipped,matched:jobs.length};
       for(const {f,grade,engine} of jobs){
         if(!f.versions.original)this.enqueue(p,f,'version','original');
         if(!f.versions[engine])this.enqueue(p,f,'version',engine,grade);
@@ -317,6 +341,7 @@ export class Book {
       this.enqueue(p,f,'photoshop',version);
     }else throw Error('未知操作');
     this.save();
+    return result;
   }
   stems(p){
     const key=name=>name.normalize('NFC').toLowerCase();

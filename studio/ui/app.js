@@ -237,6 +237,7 @@ function sheet(){
 function ext(s){return s.split('.').at(-1).toUpperCase()}
 
 function reviewPanel(qa,base){
+ if(qa.cropped)return `<p>${t('cropQa')}</p>`
  const genre=reviewGenre()
  const {limits:l,flags,unavailable}=reviewQa(genre,qa,base)
  return `<p>${t('limits',{delta:l.maxDelta,min:l.minEdge,max:l.maxEdge,chroma:l.maxChromaDelta})}</p>
@@ -271,7 +272,7 @@ function lab(){
  const addCount=strokes.filter(s=>s.op!=='subtract').length
  const subCount=strokes.length-addCount
  const ring=strokes.length&&!zoom?protectionOverlay(base,strokes):''
- const renderImg=v=>`<img class="proof" style="${zoom?`width:${Math.min(base.width,850)*zoom}px;height:${Math.min(base.height,650)*zoom}px`:''}" src="${photo(f,zoom?'crop':'view',v,pt)}">`
+ const renderImg=v=>`<img class="proof" style="${zoom?`width:${Math.min(qa[v].width,850)*zoom}px;height:${Math.min(qa[v].height,650)*zoom}px`:''}" src="${photo(f,zoom?'crop':'view',v,pt)}">`
  const dataRow=(name,sub)=>`<div class="metric">${name}<b>${sub}</b></div>`
  const isGrid=labLayout==='grid'&&vs.length>=2&&!draft?.picking
  const slots=isGrid?pickQuadVersions(vs,variant,quadSlots?.key===key?quadSlots.slots:null):[]
@@ -280,15 +281,15 @@ function lab(){
  <div class="toolbar"><b class="ellipsis">${esc(f.name)}</b>${btn('walk','‹','','data-value="-1"')}${btn('walk','›','','data-value="1"')}
  <div class="spacer"></div>${vs.length>=2?btn('labLayout',isGrid?t('viewSplit'):t('viewGrid'),isGrid?'active':''):''}${btn('blind',blind?t('revealNames'):t('blindMode'),blind?'active':'')}</div>
  <div class="filters">${vs.map(v=>btn('variant',esc(label(v))+(v===f.choice?' ✓':''),variant===v?'active':'',`data-value="${v}"`)).join('')}</div>
- ${base?(isGrid?quadGridHtml({frame:f,slots,allVersions:vs,activeVariant:variant,blind,zoom,pt,labelOf:label,photoUrl:photo,reviewQaFn:reviewQa,genre:reviewGenre(),baseQa:base,t,esc}):`<div class="compare" id="proof" style="--split:${split}%">
+ ${base?(isGrid?quadGridHtml({frame:f,slots,allVersions:vs,activeVariant:variant,blind,zoom,pt,labelOf:label,photoUrl:photo,reviewQaFn:reviewQa,genre:reviewGenre(),baseQa:base,t,esc}):a.cropped?`<div class="compare" id="proof">${renderImg(variant)}<span class="tag right">${esc(label(variant))}</span></div>`:`<div class="compare" id="proof" style="--split:${split}%">
  ${renderImg(variant)}<div class="before">${renderImg('original')}</div><div class="line"></div>
  <span class="tag left">${t('baselineTag')}</span><span class="tag right">${esc(label(variant))}</span>
  ${ring}
  ${draft?.picking&&!zoom?`<button id="pickArea" aria-label="${t('pickingCenter')}"></button>`:`<input id="split" type="range" min="0" max="100" value="${split}" aria-label="${t('beforeAfter')}">`}</div>`)+
  `<div class="toolbar">${[0,1,2,4].map(n=>btn('zoom',n?n*100+'%':t('fullFrame'),zoom===n?'active':'',`data-value="${n}"`)).join('')}
  <div class="spacer"></div>${['shadow','detail'].map(r=>btn('region',r==='shadow'?t('shadowReg'):t('detailReg'),region===r&&zoom&&manualPoint?.key!==key?'active':'',`data-value="${r}"`)).join('')}</div>
- <p>${isGrid?(zoom?t('quadDragHint'):t('quadHint')):t('labHint')}</p>
- <div class="row"><b>${base.width} × ${base.height}</b>${baseBadges.map(b=>`<span class="badge-chip">${esc(b)}</span>`).join('')}<div class="spacer"></div>
+ <p>${isGrid?(zoom?t('quadDragHint'):t('quadHint')):a.cropped?t('cropHint'):t('labHint')}</p>
+ <div class="row"><b>${a.width} × ${a.height}</b>${baseBadges.map(b=>`<span class="badge-chip">${esc(b)}</span>`).join('')}<div class="spacer"></div>
  ${state.photoshop?btn('photoshop',t('sendToPhotoshop')):''}${f.photoshop&&navigator.userAgent.includes('Windows')?btn('revealPs',t('openPsFolder')):''}${btn('tograde',t('continueGrade'))}${btn('choose',f.choice===variant&&f.mark==='edit'?t('selectedDelivery'):icon('check')+' '+t('chooseAndMark'),'primary')}</div>`:
  `<div class="compare"><img class="proof" src="${photo(f,'view')}"></div><p>${t('labPreviewNote')}</p>`}
  </div><div class="inspector"><section class="details">
@@ -317,7 +318,7 @@ function lab(){
  ${(()=>{
   if(!a)return ''
   const custom=manualPoint?.key===key&&customQa?.key===key+'/'+variant?customQa.data:null
-  const bStat=custom?custom.base:base.shadow, cStat=custom?custom.current:a.shadow
+  const bStat=a.cropped?null:custom?custom.base:base.shadow, cStat=custom?custom.current:a.shadow
   const ret=custom?custom.retained:a.retained, warns=custom?custom.warnings:a.warnings
   return `<hr><div class="row"><small>${custom?t('customQaTitle'):t('autoQaTitle')}</small><div class="spacer"></div>${manualPoint?.key===key?btn('autoQa',t('restoreAutoQa')):''}</div>
   ${dataRow(custom?t('patchLuma'):t('shadowLuma'),`${bStat?.mean??'—'} / ${cStat?.mean??'—'}`)}
@@ -701,9 +702,10 @@ async function dispatch(op,value){
 }
 const safe=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>toast(e.message))
 document.addEventListener('click',safe(e=>{
- if((e.target.id==='pickArea'||e.target.id==='split'&&e.shiftKey)&&!zoom){
-  const f=get(),{width,height}=f.versions.original
-  const box=e.target.getBoundingClientRect(),scale=Math.min(box.width/width,box.height/height)
+ const croppedProof=e.shiftKey&&e.target.closest('#proof')&&get()?.versions[variant]?.cropped
+ if((croppedProof||e.target.id==='pickArea'||e.target.id==='split'&&e.shiftKey)&&!zoom){
+  const f=get(),{width,height}=croppedProof?f.versions[variant]:f.versions.original
+  const box=(croppedProof?$('#proof'):e.target).getBoundingClientRect(),scale=Math.min(box.width/width,box.height/height)
   const x=.5+(e.clientX-box.left-box.width/2)/(width*scale)
   const y=.5+(e.clientY-box.top-box.height/2)/(height*scale)
   if(x>=0&&x<=1&&y>=0&&y<=1){
@@ -724,6 +726,7 @@ document.addEventListener('click',safe(e=>{
  if(qStage){
   const f=get(), ver=qStage.dataset.paneVersion
   if(!f?.versions?.original)return
+  if(e.shiftKey&&f.versions[ver]?.cropped)return toast(t('cropGrid'))
   if(e.shiftKey&&!zoom){
    const {width,height}=f.versions.original
    const box=qStage.getBoundingClientRect(), scale=Math.min(box.width/width,box.height/height)

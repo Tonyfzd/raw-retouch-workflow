@@ -77,7 +77,7 @@ export function handleStudio(book,{op,args}){
   }
   const metrics=s=>s&&({mean:s.mean,noise:s.noise,chroma:s.chroma,bright:s.bright});
   return {revision,version:key,status:'ready',recovery:f.recovery?.method,width:qa.width,height:qa.height,
-    flatSample:!!f.analysis?.flat,
+    ...(qa.cropped?{cropped:true,flatSample:null}:{flatSample:!!f.analysis?.flat}),
     shadow:metrics(qa.shadow),delta:qa.delta,retained:qa.retained,
     review:reviewQa(p.genre??'general',qa,f.versions.original?.qa)};
 }

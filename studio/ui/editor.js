@@ -1,16 +1,38 @@
-import { settings, presets, groups, limits, transform, autoLight } from './color.js'
-import { matchReference } from './reference.js'
+import {
+  settings, presets, masterLooks, groups, limits, transform, autoLight,
+  evalCurve, hasCrop, hasTone, hasAnyEdit, computeCropBox, HSL_BANDS, hslKey
+} from './color.js'
+import { analyzeTone, matchReference } from './reference.js'
 import { toXmp, fromXmp, exportRecipe, parseRecipe, GENRES } from './xmp.js'
 import { t } from './i18n.js'
 
 const $=s=>document.querySelector(s)
-const fmt=(k,v)=>(v>0?'+':'')+(k==='exposure'?(v/100).toFixed(2)+' EV':v)
+const ASPECT_LABELS=['orig','3:2','16:9','4:5','1:1','4:3','2:3']
+const BAND_SWATCHES={
+  red:'#e05252',orange:'#e88b3a',yellow:'#e2c946',green:'#59b86b',
+  cyan:'#48b8c4',blue:'#4b84e6',purple:'#8e62e3',magenta:'#d85cb4'
+}
+const fmt=(k,v)=>{
+  if(k==='exposure')return (v>0?'+':'')+(v/100).toFixed(2)+' EV'
+  if(k==='straighten')return (v>0?'+':'')+(v/10).toFixed(1)+'°'
+  if(k==='cropZoom')return v+'%'
+  if(k==='shadowHue'||k==='highlightHue')return v+'°'
+  if(k==='cropAspect')return v===0?t('aspectOrig'):ASPECT_LABELS[v]
+  return (v>0?'+':'')+v
+}
 const drafts=new Map()
+const maskCache=new Map()
+let tasteCache={key:'',data:null,loading:false}
 let editor,clipboard,frameRequest,point
+
 function grades(f){return Object.keys(f.versions).filter(k=>f.versions[k].grade)}
+function subjectVersions(f){return Object.keys(f.versions).filter(k=>f.versions[k].subject)}
 function titleOf(f,engine,names){
  const qa=f?.versions[engine]
- if(qa?.grade)return t('gradePrefix',{n:grades(f).indexOf(engine)+1,base:titleOf(f,qa.grade.base,names)})
+ if(qa?.grade){
+  const scope=qa.grade.mask?.scope==='subject'?' · '+t('scope_subject'):qa.grade.mask?.scope==='background'?' · '+t('scope_background'):''
+  return t('gradePrefix',{n:grades(f).indexOf(engine)+1,base:titleOf(f,qa.grade.base,names)})+scope
+ }
  if(qa?.psReturn)return 'Photoshop · '+(Object.keys(f.versions).filter(k=>f.versions[k].psReturn).indexOf(engine)+1)
  if(qa?.protection){
   const p=qa.protection
@@ -22,49 +44,133 @@ function titleOf(f,engine,names){
  }
  return names[engine]||''
 }
+function normalizeMask(d,f){
+ const subs=subjectVersions(f)
+ if(!['full','subject','background'].includes(d.maskScope))d.maskScope='full'
+ if(d.maskScope==='full'&&!subs.includes(d.maskVersion)){
+  d.maskVersion=subs.includes(d.base)?d.base:subs.at(-1)||''
+ }
+}
+function activeMask(d,f){
+ normalizeMask(d,f)
+ if(d.maskScope==='full')return null
+ return {version:d.maskVersion,scope:d.maskScope}
+}
 function load(key,f,force){
  let d=drafts.get(key)
  if(!d){
    const initial=f.versions[f.choice]?.grade??{base:f.choice,params:settings()}
-   d={...initial,undo:[],redo:[],section:0,compare:false,split:50,clipping:false}
+   d={
+     base:initial.base,params:settings(initial.params),genre:null,
+     maskScope:initial.mask?.scope||'full',maskVersion:initial.mask?.version||'',
+     undo:[],redo:[],section:0,hslAxis:'sat',compare:false,split:50,clipping:false,
+     refStrength:78,refSkinGuard:true,refAnalysis:null,refName:'',refPalette:null,refNote:''
+   }
    try{
      const v=JSON.parse(localStorage.getItem(key))
      if(v&&(v.base==='original'||Object.hasOwn(f.versions,v.base)&&!f.versions[v.base].grade)){
        d.base=v.base;d.params=settings(v.params)
        if(GENRES.includes(v.genre))d.genre=v.genre
+       if(['full','subject','background'].includes(v.maskScope))d.maskScope=v.maskScope
+       if(typeof v.maskVersion==='string')d.maskVersion=v.maskVersion
      }
    }catch{}
    drafts.set(key,d)
  }
+ normalizeMask(d,f)
  if(force&&Object.hasOwn(f.versions,force)){
    const g=f.versions[force].grade
-   if(g)update(d,g.params,g.base)
-   else update(d,d.params,force)
+   if(g){
+     update(d,settings(g.params),g.base,d.genre,g.mask?.scope||'full',g.mask?.version||d.maskVersion)
+   }else{
+     update(d,d.params,force)
+   }
  }
  return d
 }
 function persist(d){
- try{localStorage.setItem(editor.key,JSON.stringify({base:d.base,params:d.params,genre:d.genre}))}
+ try{localStorage.setItem(editor.key,JSON.stringify({
+   base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion
+ }))}
  catch{editor.toast(t('draftSaveFailed'))}
 }
-function update(d,params,base=d.base,genre=d.genre){
- if(base===d.base&&d.genre===genre&&JSON.stringify(d.params)===JSON.stringify(params))return
- d.undo.push({base:d.base,params:d.params,genre:d.genre})
+function update(d,params,base=d.base,genre=d.genre,maskScope=d.maskScope,maskVersion=d.maskVersion){
+ if(base===d.base&&d.genre===genre&&maskScope===d.maskScope&&maskVersion===d.maskVersion&&
+    JSON.stringify(d.params)===JSON.stringify(params))return
+ d.undo.push({base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion})
  if(d.undo.length>40)d.undo.shift()
- d.redo=[];d.params=params;d.base=base;d.genre=genre
+ d.redo=[];d.params=params;d.base=base;d.genre=genre;d.maskScope=maskScope;d.maskVersion=maskVersion
+}
+function sliderHtml(k,v,swatch=''){
+ const label=t('tone_'+k)
+ const dot=swatch?`<i class="band-dot" style="background:${swatch}"></i>`:''
+ return `<div class="tone">
+ <span><em>${dot}${label}</em><button data-do="tone-one" data-value="${k}" title="${t('clickToReset')}">${fmt(k,v)}</button></span>
+ <input type="range" name="tone_${k}" data-tone="${k}" aria-label="${label}" min="${limits(k)[0]}" max="${limits(k)[1]}" step="1" value="${v}"></div>`
 }
 function sliders(d){
- return Object.entries(groups[d.section][1]).map(([k])=>{
- const label=t('tone_'+k)
- return `<div class="tone">
- <span>${label}<button data-do="tone-one" data-value="${k}" title="${t('clickToReset')}">${fmt(k,d.params[k])}</button></span>
- <input type="range" data-tone="${k}" aria-label="${label}" min="${limits(k)[0]}" max="${limits(k)[1]}" step="1" value="${d.params[k]}"></div>`}).join('')
+ if(d.section===1){
+  const keys=['curveHighlights','curveLights','curveDarks','curveShadows','fade']
+  return `<canvas id="curveCanvas" width="240" height="112" aria-label="${t('grp_1')}"></canvas>`+
+    keys.map(k=>sliderHtml(k,d.params[k])).join('')
+ }
+ if(d.section===3){
+  const sub=`<div class="seg hsl-sub">${['hue','sat','lum'].map(ax=>
+    `<button class="${d.hslAxis===ax?'active':''}" data-do="tone-hslAxis" data-value="${ax}">${t('hsl_'+ax)}</button>`
+  ).join('')}</div>`
+  return sub+HSL_BANDS.map(band=>{
+    const k=hslKey(d.hslAxis,band)
+    return sliderHtml(k,d.params[k],BAND_SWATCHES[band])
+  }).join('')
+ }
+ if(d.section===4){
+  const aspectBtns=`<div class="aspect-row">${ASPECT_LABELS.map((lbl,i)=>
+    `<button class="${d.params.cropAspect===i?'active':''}" data-do="tone-aspect" data-value="${i}">${i===0?t('aspectOrig'):lbl}</button>`
+  ).join('')}</div>`
+  const keys=['straighten','cropZoom','cropX','cropY']
+  return aspectBtns+keys.map(k=>sliderHtml(k,d.params[k])).join('')+
+    `<div class="row" style="margin-top:8px"><button class="link" data-do="tone-resetCrop">${t('resetCrop')}</button></div>`
+ }
+ return Object.keys(groups[d.section][1]).map(k=>sliderHtml(k,d.params[k])).join('')
+}
+function sameMask(a,b){
+ if(!a&&!b)return true
+ return a?.version===b?.version&&a?.scope===b?.scope
 }
 function current(d,f){
+ const m=activeMask(d,f)
  return grades(f).find(k=>{
   const g=f.versions[k].grade
-  return g.base===d.base&&JSON.stringify(g.params)===JSON.stringify(d.params)
+  return (!d.params.straighten||g.rotationVersion===2)&&g.base===d.base&&sameMask(g.mask,m)&&JSON.stringify(g.params)===JSON.stringify(d.params)
  })
+}
+function tasteSummaryHtml(genre){
+ const cacheKey=String(editor?.state?.rev||0)+':'+genre
+ const td=tasteCache.key===cacheKey?tasteCache.data:null
+ if(!td)return ''
+ if(!td.samples)return `<p class="taste-note">${t('tasteEmpty')}</p>`
+ const traitText=td.traits.length?' · '+td.traits.map(k=>t('trait_'+k)).join(' · '):''
+ const gKey='genre_'+td.genre, pKey='preset_'+td.genre
+ const genreLabel=t(gKey)!==gKey?t(gKey):t(pKey)
+ return `<p class="taste-note">${t('tasteLearned',{n:td.samples,g:td.genreSamples,genre:genreLabel})}${traitText}</p>`
+}
+function formatNote(d){
+ if(d.noteMeta){
+  const m=d.noteMeta
+  if(m.kind==='taste')return t('tasteAppliedNote',{n:m.n})
+  if(m.kind==='master')return t('master_'+m.id)
+  if(m.kind==='ref'){
+   const sign=n=>(n>0?'+':'')+n
+   const s=m.summary
+   return (s.mono
+     ?t('refSummaryMono',{name:m.name,luma:sign(s.lumaDiff)})
+     :t('refSummaryColor',{name:m.name,luma:sign(s.lumaDiff),warm:sign(s.warmthDiff),sat:sign(s.satDiff)}))
+     +(s.splitApplied?t('refSplitApplied'):'')
+     +(s.guardedHighlight?t('refHighlightGuarded'):'')
+     +(s.guardedSkin?t('refSkinGuarded'):'')
+  }
+ }
+ return d.refNote||''
 }
 function gradePage(opts){
  const {f,id,engines,btn,icon,esc,photo,selected,force}=opts
@@ -75,47 +181,94 @@ function gradePage(opts){
  if(force)persist(d)
  const {base}=d
  const options=['original',...Object.keys(f.versions).filter(k=>k!=='original'&&!f.versions[k].grade)]
+ const subs=f.versions[base]?.cropped?[]:subjectVersions(f)
+ const missingMask=d.maskScope!=='full'&&!subs.includes(d.maskVersion)
  const baseUrl=photo(f,'view',f.versions[base]?base:'')
+ const genre=d.genre??opts.state.genre??'general'
+ const noteText=formatNote(d)
  const button=(name,label,c='',val='')=>btn('tone-'+name,label,c,`data-value="${val}"`)
+ const refControls=d.refAnalysis?`<div class="ref-bar">
+  <div class="ref-swatches" title="${t('masterPalette')}">${d.refPalette?`<i style="background:${d.refPalette.shadow}" title="${t('paletteShadow')}"></i><i style="background:${d.refPalette.mid}" title="${t('paletteMid')}"></i><i style="background:${d.refPalette.highlight}" title="${t('paletteHighlight')}"></i>`:''}<b>${esc(d.refName)}</b></div>
+  <label class="ref-slider"><span>${t('refStrength')} <b id="refStrengthVal">${d.refStrength}%</b></span><input type="range" id="refStrength" name="refStrength" min="10" max="100" step="2" value="${d.refStrength}"></label>
+  ${button('skinGuard',(d.refSkinGuard?'✓ ':'')+t('skinGuard'),d.refSkinGuard?'active':'')}
+ </div>`:''
+ const scopeHtml=subs.length||missingMask?`<div class="scope-box">
+  <div class="scope-head"><small>${t('gradeScope')}</small></div>
+  <div class="seg scope-seg">${['full','subject','background'].map(sc=>
+    button('maskScope',t('scope_'+sc),d.maskScope===sc?'active':'',sc)
+  ).join('')}</div>
+  ${missingMask?`<p class="warn">${t('missingGradeMask')}</p>`:''}
+  ${subs.length&&(subs.length>1||missingMask)&&d.maskScope!=='full'?`<div class="row" style="margin-top:6px"><small>${t('maskSource')}</small><select id="maskVersion" name="maskVersion" aria-label="${t('maskSource')}">${missingMask?'<option selected disabled>—</option>':''}${subs.map(k=>`<option value="${k}" ${d.maskVersion===k?'selected':''}>${esc(titleOf(f,k,engines))}</option>`).join('')}</select></div>`:''}
+ </div>`:''
  return `<div class="color-layout"><div class="color-main">
  <div class="toolbar">${btn('walk','‹','','data-value="-1"')}<b class="ellipsis">${esc(f.name)}</b>${btn('walk','›','','data-value="1"')}
  <div class="spacer"></div>${button('undo',t('undo'))}${button('redo',t('redo'))}${button('reset',t('reset'))}</div>
  <div class="color-view" id="colorView">
  <canvas id="after"></canvas><canvas id="before"></canvas>
- <div id="colorLine"></div><input type="range" id="colorSplit" aria-label="${t('beforeAfter')}" min="0" max="100" value="${d.split}">
+ <div id="colorLine"></div><input type="range" id="colorSplit" name="colorSplit" aria-label="${t('beforeAfter')}" min="0" max="100" value="${d.split}">
  <em id="colorHint">${t('loadingPreview')}</em></div>
  <div class="toolbar color-tools">${button('compare',icon('eye')+' '+t('beforeAfter'),d.compare?'active':'')}${button('clip',t('clipWarning'),d.clipping?'active':'')}
  <div class="spacer"></div>${button('copy',t('copyParams'))}${button('paste',t('pasteParams'))}</div>
  <div class="preset-track">${Object.entries(presets).map(([k])=>button('preset',`<canvas width="144" height="91"></canvas><span>${t('preset_'+k)}</span>`,'look',k)).join('')}</div>
+ <div class="color-history master-strip"><small>${t('masterLooks')}</small>${Object.entries(masterLooks).map(([k])=>button('master',t('master_'+k),'master-chip',k)).join('')}</div>
  ${!engines[base]?`<p class="color-note">${t('projectOnly')}</p>`:''}
  <p class="color-note">${f.versions[base]?t('gradePreviewFromBase'):t('gradePreviewFallback')}
  ${d.clipping?t('clipNote'):''}${t('nonDestructiveNote')}</p>
- <div class="color-history color-files">${button('ref',t('matchRef'))}${button('download',t('exportRecipe'))}${button('xmp',t('exportXmp'))}${button('upload',t('importRecipeXmp'))}<input type="file" id="recipeInput" accept=".json,.xmp,application/json,application/xml,text/xml" hidden><input type="file" id="refInput" accept="image/*" hidden><span>${d.refNote?esc(d.refNote):t('recipeMeta')}</span></div>
+ <div class="color-history color-files">${button('ref',t('matchRef'))}${button('download',t('exportRecipe'))}${button('xmp',t('exportXmp'))}${button('upload',t('importRecipeXmp'))}<input type="file" id="recipeInput" name="recipeInput" accept=".json,.xmp,application/json,application/xml,text/xml" hidden><input type="file" id="refInput" name="refInput" accept="image/*" hidden><span>${noteText?esc(noteText):t('recipeMeta')}</span></div>
+ ${refControls}
  <div class="color-history"><small>${t('styleProfiles')}</small>${button('saveProfile',t('saveProfile'))}
  ${(opts.state.profiles||[]).length?(opts.state.profiles||[]).map(p=>`<span class="chip">${button('applyProfile',esc(p.name),'',p.id)}${button('delProfile','×','icon',p.id)}</span>`).join(''):`<span>${t('noProfiles')}</span>`}</div>
  <div class="color-history"><small>${t('savedVersions')}</small>
  ${grades(f).length?grades(f).map(k=>button('restore',titleOf(f,k,engines)+(f.choice===k?' ✓':''),'',k)).join(''):`<span>${t('noSavedVersions')}</span>`}</div>
  </div><section class="color-panel">
- <div class="row"><small>${t('baseLayer')}</small><select id="base" aria-label="${t('baseLayer')}">${options.map(k=>`<option value="${k}" ${base===k?'selected':''}>${esc(titleOf(f,k,engines))}</option>`).join('')}</select>
- <div class="spacer"></div>${button('auto',t('autoLight'),'link')}</div>
+ <div class="row base-row"><small>${t('baseLayer')}</small><select id="base" name="base" aria-label="${t('baseLayer')}">${options.map(k=>`<option value="${k}" ${base===k?'selected':''}>${esc(titleOf(f,k,engines))}</option>`).join('')}</select></div>
+ <div class="quick-start">${button('auto',t('autoLight'))}${button('myStyle',t('applyMyStyle'))}</div>
+ <div id="tasteInfo">${tasteSummaryHtml(genre)}</div>
+ ${scopeHtml}
  <canvas id="hist" width="512" height="112" aria-label="RGB Histogram"></canvas><div id="readout"></div>
- <div class="seg">${groups.map((_,i)=>button('section',t('grp_'+i),i===d.section?'active':'',i)).join('')}</div>
+ <div class="seg color-tabs">${groups.map((_,i)=>button('section',t('grp_'+i),i===d.section?'active':'',i)).join('')}</div>
  <div id="sliders">${sliders(d)}</div>
  <div id="saveColor"></div>
  ${button('batch',t('syncToPicks',{n:selected}),'wide')}
  </section></div><img hidden id="toneSource" src="${baseUrl}" alt="">`
 }
+function drawCurveGraph(s){
+ const c=$('#curveCanvas')
+ if(!c)return
+ const ctx=c.getContext('2d'), w=c.width, h=c.height
+ ctx.clearRect(0,0,w,h)
+ ctx.strokeStyle='#ffffff18'; ctx.lineWidth=1
+ for(let i=1;i<4;i++){
+  const x=w*i/4, y=h*i/4
+  ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,h);ctx.stroke()
+  ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke()
+ }
+ ctx.strokeStyle='#ffffff30'; ctx.setLineDash([4,4])
+ ctx.beginPath();ctx.moveTo(0,h);ctx.lineTo(w,0);ctx.stroke()
+ ctx.setLineDash([])
+ ctx.strokeStyle='#9be2cb'; ctx.lineWidth=2
+ ctx.beginPath()
+ for(let x=0;x<=w;x+=2){
+  const y=evalCurve(x/w,s)
+  const py=h-y*h
+  if(x===0)ctx.moveTo(x,py); else ctx.lineTo(x,py)
+ }
+ ctx.stroke()
+}
 function buttons(){
  const {d,f,btn,photo,state}=editor
  const v=current(d,f)
+ const m=activeMask(d,f)
  const waiting=state.jobs.some(j=>j.frame===f.id&&['running','queued'].includes(j.status)&&
-   j.grade?.base===d.base&&JSON.stringify(j.grade.params)===JSON.stringify(d.params))
+   j.grade?.base===d.base&&sameMask(j.grade?.mask,m)&&JSON.stringify(j.grade.params)===JSON.stringify(d.params))
  $('#saveColor').innerHTML=v?`${btn('tone-choose',f.choice===v&&f.mark==='edit'?t('selectedDelivery'):t('chooseGradeAndMark'),'primary wide',`data-value="${v}"`)}
  <a class="wide" href="${photo(f,'master',v)}" download>${t('downloadTiff')}</a>`:
- btn('tone-save',waiting?t('renderingInQueue'):t('renderFullRes'),'primary wide',waiting||!Object.values(d.params).some(Boolean)?'disabled':'')
+ btn('tone-save',waiting?t('renderingInQueue'):t('renderFullRes'),'primary wide',waiting||!hasAnyEdit(d.params)?'disabled':'')
  for(const control of ['undo','redo'])$(`[data-do="tone-${control}"]`).disabled=!d[control].length
  for(const b of document.querySelectorAll('.look'))b.classList.toggle('active',
    JSON.stringify(settings(presets[b.dataset.value][1]))===JSON.stringify(d.params))
+ for(const b of document.querySelectorAll('.master-chip'))b.classList.toggle('active',
+   JSON.stringify(settings(masterLooks[b.dataset.value][1]))===JSON.stringify(d.params))
 }
 function histogram(data){
  const bins=[new Uint32Array(256),new Uint32Array(256),new Uint32Array(256)]
@@ -137,20 +290,107 @@ function histogram(data){
  const percent=n=>(400*n/data.length).toFixed(1)+'%'
  $('#readout').textContent=t('histReadout',{black:percent(black),white:percent(white)})
 }
+function renderGeometryCanvas(srcCanvas,destCanvas,s,showOverlay){
+ const origW=srcCanvas.width, origH=srcCanvas.height
+ const box=computeCropBox(origW,origH,s)
+ const rad=box.angle*Math.PI/180
+ // Rotate into a scratch canvas first so both crop and overlay match Sharp's geometry.
+ const rot=document.createElement('canvas')
+ rot.width=box.rotW; rot.height=box.rotH
+ const rctx=rot.getContext('2d')
+ rctx.translate(rot.width/2,rot.height/2)
+ if(rad)rctx.rotate(rad)
+ rctx.drawImage(srcCanvas,-origW/2,-origH/2)
+ if(showOverlay){
+  destCanvas.width=rot.width; destCanvas.height=rot.height
+  const ctx=destCanvas.getContext('2d')
+  ctx.clearRect(0,0,rot.width,rot.height)
+  ctx.drawImage(rot,0,0)
+  // Dim outside the crop box and draw bright rule-of-thirds guides inside.
+  ctx.fillStyle='rgba(0,0,0,0.52)'
+  ctx.fillRect(0,0,rot.width,box.top)
+  ctx.fillRect(0,box.top+box.height,rot.width,rot.height-box.top-box.height)
+  ctx.fillRect(0,box.top,box.left,box.height)
+  ctx.fillRect(box.left+box.width,box.top,rot.width-box.left-box.width,box.height)
+  ctx.strokeStyle='#9be2cb'; ctx.lineWidth=Math.max(2,Math.round(Math.min(rot.width,rot.height)/320))
+  ctx.strokeRect(box.left,box.top,box.width,box.height)
+  ctx.strokeStyle='rgba(255,255,255,0.4)'; ctx.lineWidth=1
+  for(let i=1;i<=2;i++){
+   const gx=box.left+box.width*i/3, gy=box.top+box.height*i/3
+   ctx.beginPath();ctx.moveTo(gx,box.top);ctx.lineTo(gx,box.top+box.height);ctx.stroke()
+   ctx.beginPath();ctx.moveTo(box.left,gy);ctx.lineTo(box.left+box.width,gy);ctx.stroke()
+  }
+ }else{
+  destCanvas.width=box.width; destCanvas.height=box.height
+  const ctx=destCanvas.getContext('2d')
+  ctx.clearRect(0,0,box.width,box.height)
+  ctx.drawImage(rot,box.left,box.top,box.width,box.height,0,0,box.width,box.height)
+ }
+}
+async function ensureMaskAlpha(target){
+ const {d,f,photo}=target
+ const m=activeMask(d,f)
+ if(!m||!target.input||!f.versions[m.version]?.subject||f.versions[d.base]?.cropped){target.maskAlpha=null;return}
+ const cacheKey=target.key+':'+m.version+':'+target.input.width+'x'+target.input.height
+ if(maskCache.has(cacheKey)){target.maskAlpha=maskCache.get(cacheKey);paint();return}
+ const img=new Image()
+ await new Promise((ok,fail)=>{img.onload=ok;img.onerror=fail;img.src=photo(f,'mask',m.version)})
+ if(editor!==target)return
+ const c=document.createElement('canvas')
+ c.width=target.input.width; c.height=target.input.height
+ const ctx=c.getContext('2d',{willReadFrequently:true})
+ ctx.drawImage(img,0,0,c.width,c.height)
+ const rgba=ctx.getImageData(0,0,c.width,c.height).data
+ const alpha=new Uint8Array(c.width*c.height)
+ for(let p=0;p<alpha.length;p++)alpha[p]=rgba[p*4]
+ maskCache.set(cacheKey,alpha)
+ target.maskAlpha=alpha
+ paint()
+}
 function paint(){
- const canvas=$('#after')
- if(!canvas||!editor?.input)return
- const {d,input}=editor
+ const after=$('#after'), before=$('#before')
+ if(!after||!before||!editor?.input)return
+ const {d,input,baseCanvas,maskAlpha}=editor
  const copy=new ImageData(new Uint8ClampedArray(input.data),input.width,input.height)
  const data=copy.data
- transform(data,4,d.params)
+ if(hasTone(d.params)&&(d.maskScope==='full'||maskAlpha?.length===input.width*input.height)){
+  transform(data,4,d.params)
+  if(d.maskScope!=='full'){
+   const src=input.data, subj=d.maskScope==='subject'
+   for(let p=0,i=0;p<maskAlpha.length;p++,i+=4){
+    const a=maskAlpha[p]/255
+    const w=subj?a:1-a
+    const inv=1-w
+    data[i]=Math.round(src[i]*inv+data[i]*w)
+    data[i+1]=Math.round(src[i+1]*inv+data[i+1]*w)
+    data[i+2]=Math.round(src[i+2]*inv+data[i+2]*w)
+   }
+  }
+ }
  histogram(data)
  if(d.clipping)for(let i=0;i<data.length;i+=4){
    const high=Math.max(data[i],data[i+1],data[i+2])
    if(high===255||high===0){data[i]=high;data[i+1]=high?45:105;data[i+2]=high?50:255}
  }
- canvas.getContext('2d').putImageData(copy,0,0)
- $('#colorHint').textContent=d.compare?t('hintCompare'):Object.values(d.params).some(Boolean)?t('hintPreview'):t('hintUnedited')
+ const gradedCanvas=editor.gradedCanvas||(editor.gradedCanvas=document.createElement('canvas'))
+ gradedCanvas.width=input.width; gradedCanvas.height=input.height
+ gradedCanvas.getContext('2d').putImageData(copy,0,0)
+
+ const cropped=hasCrop(d.params)
+ const showOverlay=d.section===4
+ if(cropped||showOverlay){
+  renderGeometryCanvas(gradedCanvas,after,d.params,showOverlay)
+  if(baseCanvas)renderGeometryCanvas(baseCanvas,before,d.params,showOverlay)
+ }else{
+  if(after.width!==input.width||after.height!==input.height){after.width=input.width;after.height=input.height}
+  after.getContext('2d').drawImage(gradedCanvas,0,0)
+  if(baseCanvas){
+   if(before.width!==input.width||before.height!==input.height){before.width=input.width;before.height=input.height}
+   before.getContext('2d').drawImage(baseCanvas,0,0)
+  }
+ }
+ drawCurveGraph(d.params)
+ $('#colorHint').textContent=d.compare?t('hintCompare'):hasAnyEdit(d.params)?t('hintPreview'):t('hintUnedited')
  buttons()
 }
 function divider(d){
@@ -158,11 +398,44 @@ function divider(d){
  $('#before').hidden=$('#colorLine').hidden=$('#colorSplit').hidden=!d.compare
  $('#before').style.clipPath='inset(0 '+(100-d.split)+'% 0 0)'
 }
+async function ensureTaste(target){
+ const genre=target.d.genre??target.state.genre??'general'
+ const cacheKey=String(target.state.rev||0)+':'+genre
+ if(tasteCache.key===cacheKey&&(tasteCache.data||tasteCache.loading))return tasteCache.data
+ tasteCache={key:cacheKey,data:null,loading:true}
+ try{
+  const res=await fetch('/taste?genre='+encodeURIComponent(genre),{cache:'no-store'})
+  const data=await res.json()
+  if(tasteCache.key===cacheKey)tasteCache={key:cacheKey,data,loading:false}
+  const el=$('#tasteInfo')
+  if(el&&editor===target)el.innerHTML=tasteSummaryHtml(genre)
+  return data
+ }catch{
+  tasteCache={key:'',data:null,loading:false}
+  return null
+ }
+}
+function applyRefMatch(target,recordUndo=true){
+ const {d,input}=target
+ if(!input||!d.refAnalysis)return
+ const srcTone=target.srcTone||(target.srcTone=analyzeTone(input.data,4))
+ const {params,summary}=matchReference(srcTone,d.refAnalysis,{
+   strength:d.refStrength/100,
+   skinGuard:d.refSkinGuard
+ })
+ d.refPalette=summary.palette||d.refPalette
+ d.noteMeta={kind:'ref',name:d.refName,summary}
+ d.refNote=formatNote(d)
+ if(recordUndo)update(d,params)
+ else d.params=params
+ persist(d)
+}
 function mountEditor(){
  const img=$('#toneSource')
  if(!img)return
  const {d}=editor
  const target=editor
+ void ensureTaste(target)
  $('#recipeInput').onchange=async e=>{
    const file=e.target.files[0]
    e.target.value=''
@@ -173,6 +446,7 @@ function mountEditor(){
      if(editor!==target||!img.isConnected)return
      const isXmp=file.name.toLowerCase().endsWith('.xmp')||text.trimStart().startsWith('<')
      const loaded=isXmp?fromXmp(text):parseRecipe(JSON.parse(text))
+     d.noteMeta=null
      d.refNote=loaded.name?loaded.name:''
      update(d,settings(loaded.params),d.base,loaded.genre??null)
      persist(d)
@@ -200,14 +474,10 @@ function mountEditor(){
      const ctx=c.getContext('2d',{willReadFrequently:true})
      ctx.drawImage(refImg,0,0,c.width,c.height)
      const refData=ctx.getImageData(0,0,c.width,c.height).data
-     const {params,summary}=matchReference(target.input.data,refData)
-     const sign=n=>(n>0?'+':'')+n
-     d.refNote=(summary.mono
-       ?t('refSummaryMono',{name:file.name,luma:sign(summary.lumaDiff)})
-       :t('refSummaryColor',{name:file.name,luma:sign(summary.lumaDiff),warm:sign(summary.warmthDiff),sat:sign(summary.satDiff)}))
-       +(summary.guardedHighlight?t('refHighlightGuarded'):'')
-     update(d,params)
-     persist(d)
+     d.refAnalysis=analyzeTone(refData,4)
+     d.refName=file.name
+     d.refPalette=d.refAnalysis.palette
+     applyRefMatch(target,true)
      target.render()
      target.toast(t('refMatched',{name:file.name}))
    }catch(error){
@@ -217,25 +487,34 @@ function mountEditor(){
  point=null
  divider(d)
  buttons()
+ drawCurveGraph(d.params)
  const draw=()=>{
    if(!img.isConnected||!img.naturalWidth)return
    const ratio=Math.min(1,1200/img.naturalWidth,950/img.naturalHeight)
+   const w=Math.max(1,Math.round(img.naturalWidth*ratio))
+   const h=Math.max(1,Math.round(img.naturalHeight*ratio))
+   const baseCanvas=document.createElement('canvas')
+   baseCanvas.width=w; baseCanvas.height=h
+   const bctx=baseCanvas.getContext('2d',{willReadFrequently:true})
+   bctx.drawImage(img,0,0,w,h)
+   editor.baseCanvas=baseCanvas
+   editor.input=bctx.getImageData(0,0,w,h)
+   editor.srcTone=null
    const before=$('#before')
-   before.width=$('#after').width=Math.max(1,Math.round(img.naturalWidth*ratio))
-   before.height=$('#after').height=Math.max(1,Math.round(img.naturalHeight*ratio))
-   const ctx=before.getContext('2d',{willReadFrequently:true})
-   ctx.drawImage(img,0,0,before.width,before.height)
-   editor.input=ctx.getImageData(0,0,before.width,before.height)
+   before.width=$('#after').width=w
+   before.height=$('#after').height=h
+   before.getContext('2d').drawImage(baseCanvas,0,0)
    for(const b of document.querySelectorAll('.look')){
      const c=b.querySelector('canvas'),context=c.getContext('2d',{willReadFrequently:true})
-     const scale=Math.max(c.width/before.width,c.height/before.height)
-     const w=before.width*scale,h=before.height*scale
-     context.drawImage(before,(c.width-w)/2,(c.height-h)/2,w,h)
+     const scale=Math.max(c.width/w,c.height/h)
+     const tw=w*scale,th=h*scale
+     context.drawImage(baseCanvas,(c.width-tw)/2,(c.height-th)/2,tw,th)
      const thumb=context.getImageData(0,0,c.width,c.height)
      transform(thumb.data,4,settings(presets[b.dataset.value][1]))
      context.putImageData(thumb,0,0)
    }
    paint()
+   if(d.maskScope!=='full')void ensureMaskAlpha(editor).catch(()=>target.toast(t('missingGradeMask')))
  }
  if(img.complete&&img.naturalWidth)draw()
  else img.onload=draw
@@ -244,13 +523,34 @@ function mountEditor(){
 function toneInput(el){
  if(!editor)return
  const {d,render}=editor
- if(el.id==='colorSplit'){d.split=Number(el.value);divider(d)}
- if(el.id==='base'){update(d,d.params,el.value);persist(d);render()}
+ if(el.id==='colorSplit'){d.split=Number(el.value);divider(d);return}
+ if(el.id==='base'){update(d,d.params,el.value);persist(d);render();return}
+ if(el.id==='maskVersion'){update(d,d.params,d.base,d.genre,d.maskScope,el.value);persist(d);render();return}
+ if(el.id==='refStrength'){
+   if(point!==el){
+     point=el
+     d.undo.push({base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion})
+     if(d.undo.length>40)d.undo.shift()
+     d.redo=[]
+   }
+   d.refStrength=Number(el.value)
+   const valEl=$('#refStrengthVal')
+   if(valEl)valEl.textContent=d.refStrength+'%'
+   applyRefMatch(editor,false)
+   for(const inp of document.querySelectorAll('[data-tone]')){
+     const key=inp.dataset.tone
+     inp.value=d.params[key]
+     inp.previousElementSibling.querySelector('button').textContent=fmt(key,d.params[key])
+   }
+   cancelAnimationFrame(frameRequest)
+   frameRequest=requestAnimationFrame(paint)
+   return
+ }
  const k=el.dataset.tone
  if(!k)return
  if(point!==el){
    point=el
-   d.undo.push({base:d.base,params:d.params,genre:d.genre})
+   d.undo.push({base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion})
    if(d.undo.length>40)d.undo.shift()
    d.redo=[]
  }
@@ -261,10 +561,27 @@ function toneInput(el){
  frameRequest=requestAnimationFrame(paint)
 }
 document.addEventListener('change',()=>point=null)
+function blendPersonalClient(learned,auto){
+ const clampKey=(k,v)=>Math.round(Math.min(limits(k)[1],Math.max(limits(k)[0],v)))
+ const expBias=Math.max(-20,Math.min(20,Math.round((learned.exposure||0)*0.35)))
+ return settings({
+   ...learned,
+   exposure:clampKey('exposure',Math.min((auto.exposure||0)+expBias,Math.max(auto.exposure||0,28))),
+   shadows:clampKey('shadows',Math.round((auto.shadows||0)*0.65+(learned.shadows||0)*0.55)),
+   highlights:clampKey('highlights',Math.min(auto.highlights||0,Math.round((auto.highlights||0)*0.7+(learned.highlights||0)*0.55))),
+   straighten:0,cropAspect:0,cropZoom:0,cropX:0,cropY:0
+ })
+}
 async function toneCommand(op,value){
  const {f,d,render,toast,action,selected,input,ask}=editor
  const params=d.params
  if(op==='ref'){if(!input)return toast(t('waitBaseLoad'));return $('#refInput').click()}
+ if(op==='skinGuard'){
+   d.refSkinGuard=!d.refSkinGuard
+   applyRefMatch(editor,true)
+   render()
+   return
+ }
  if(op==='upload')return $('#recipeInput').click()
  if(op==='download'){
    const json=JSON.stringify(exportRecipe({genre:d.genre??editor.state.genre,denoiser:editor.engines[d.base]?d.base:'original',params}),null,2)
@@ -276,7 +593,9 @@ async function toneCommand(op,value){
    return
  }
  if(op==='xmp'){
-   if(!Object.values(params).some(Boolean))return toast(t('adjustFirst'))
+   if(!hasAnyEdit(params))return toast(t('adjustFirst'))
+   if((d.maskScope!=='full'||hasCrop(params)||(params.mono>0&&params.mono<100))&&
+      !await ask(t('xmpLimits')))return
    const xml=toXmp(params)
    const a=document.createElement('a')
    a.href=URL.createObjectURL(new Blob([xml],{type:'application/rdf+xml'}))
@@ -286,8 +605,8 @@ async function toneCommand(op,value){
    return
  }
  if(op==='saveProfile'){
-   if(!Object.values(params).some(Boolean))return toast(t('adjustFirst'))
-   const name=await ask(t('saveProfilePrompt'),d.refNote||f.name.replace(/\.[^.]+$/,''),60)
+   if(!hasTone(params))return toast(t('adjustFirst'))
+   const name=await ask(t('saveProfilePrompt'),formatNote(d)||f.name.replace(/\.[^.]+$/,''),60)
    if(!name||!name.trim())return
    if(editor.state.profiles?.some(p=>p.name.toLowerCase()===name.trim().toLowerCase())&&
       !await ask(t('replaceProfile',{name:name.trim()})))return
@@ -297,6 +616,7 @@ async function toneCommand(op,value){
  if(op==='applyProfile'){
    const prof=(editor.state.profiles||[]).find(p=>p.id===value)
    if(!prof)return
+   d.noteMeta=null
    d.refNote=prof.name
    const preferred=prof.denoiser
    update(d,settings(prof.params),preferred==='original'||Object.hasOwn(f.versions,preferred)?preferred:d.base,prof.genre??null)
@@ -310,6 +630,18 @@ async function toneCommand(op,value){
    await action('deleteProfile',{profileId:value})
    return toast(t('profileDeleted'))
  }
+ if(op==='myStyle'){
+   if(!input)return toast(t('waitBaseLoad'))
+   const td=await ensureTaste(editor)
+   if(!td||!td.samples)return toast(t('tasteEmpty'))
+   const blended=blendPersonalClient(td.params,autoLight(input.data))
+   d.noteMeta={kind:'taste',n:td.samples}
+   d.refNote=formatNote(d)
+   update(d,blended)
+   persist(d)
+   render()
+   return toast(t('tasteApplied',{n:td.samples}))
+ }
  if(op==='copy'){clipboard={...params};return toast(t('copiedParams'))}
  if(op==='paste'){
    if(!clipboard)return toast(t('copyFirst'))
@@ -318,29 +650,44 @@ async function toneCommand(op,value){
  if(op==='undo'||op==='redo'){
    const prior=d[op].pop()
    if(!prior)return
-   d[op==='undo'?'redo':'undo'].push({params,base:d.base,genre:d.genre})
+   d[op==='undo'?'redo':'undo'].push({params,base:d.base,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion})
    Object.assign(d,prior)
  }
- if(op==='reset')update(d,settings(),d.base,null)
+ if(op==='reset')update(d,settings(),d.base,null,'full',d.maskVersion)
+ if(op==='resetCrop')update(d,{...params,straighten:0,cropAspect:0,cropZoom:0,cropX:0,cropY:0})
  if(op==='one')update(d,{...params,[value]:0})
+ if(op==='aspect')update(d,{...params,cropAspect:Number(value)})
  if(op==='preset')update(d,settings(presets[value][1]),d.base,GENRES.includes(value)?value:null)
+ if(op==='master'){
+   const m=masterLooks[value]
+   if(!m)return
+   d.noteMeta={kind:'master',id:value}
+   d.refNote=formatNote(d)
+   update(d,settings(m[1]),d.base,d.genre)
+ }
  if(op==='restore'){
    const v=f.versions[value].grade
-   update(d,v.params,v.base)
+   update(d,settings(v.params),v.base,d.genre,v.mask?.scope||'full',v.mask?.version||d.maskVersion)
  }
  if(op==='auto'){
    if(!input)return toast(t('waitBaseLoad'))
    update(d,{...params,...autoLight(input.data)})
  }
  if(op==='section')d.section=Number(value)
+ if(op==='hslAxis')d.hslAxis=value
+ if(op==='maskScope')update(d,d.params,d.base,d.genre,value,d.maskVersion)
  if(op==='compare')d.compare=!d.compare
  if(op==='clip')d.clipping=!d.clipping
  if(op==='save'||op==='batch'){
+   const mask=activeMask(d,f)
+   if(mask&&(!f.versions[mask.version]?.subject||f.versions[d.base]?.cropped||!editor.maskAlpha))
+     return toast(t('missingGradeMask'))
    if(op==='batch'){
      if(!selected)return toast(t('markPicksFirst'))
-     if(!await ask(t('syncBatchConfirm',{n:selected})))return
+     if(!await ask(t('syncBatchConfirm',{n:selected})+(mask?' '+t('syncMaskConfirm'):'')))return
    }
-   await action(op==='save'?'grade':'gradeBatch',{frame:f.id,base:d.base,params})
+   const result=await action(op==='save'?'grade':'gradeBatch',{frame:f.id,base:d.base,params,...(mask&&{mask})})
+   if(result?.skipped?.length)return toast(t('masksSkipped',{n:result.skipped.length,m:result.matched}))
    return toast(t('queuedGrade'))
  }
  if(op==='choose'){

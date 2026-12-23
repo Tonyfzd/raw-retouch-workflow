@@ -19,6 +19,8 @@ import { detectSystemProxy } from '../scripts/setup-denoise.js';
 import { installed } from '../subject/model.js';
 import { Book, supported } from './book.js';
 import { ProfileStore } from './profile.js';
+import { learnTaste } from './taste.js';
+import { hasCrop } from './ui/color.js';
 import { samples } from './demo.js';
 import { inspectPatch } from './vision.js';
 import { checkZProcess } from '../src/zprocess.js';
@@ -89,6 +91,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
       if(req.method==='GET'){
         if(path==='/ping')return send(res,{app:'raw-retouch-studio',api:STUDIO_API_VERSION});
         if(path==='/profiles')return send(res,{profiles:profiles.list()});
+        if(path==='/taste')return send(res,learnTaste(book.data.projects,profiles.list(),q('genre')||p?.genre||'general'));
         if(path==='/state'){
           if(q('rev')===String(book.data.rev)&&(p?.id||'')===(q('id')||''))return send(res,{unchanged:true});
           const toggles=book.engineToggles();
@@ -115,7 +118,8 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
           const base=f?.versions.original;
           if(!v||!base)throw Error('无此版本');
           if(!q('x')?.trim()||!q('y')?.trim())throw Error('样区坐标无效');
-          return send(res,await inspectPatch(v.file,[Number(q('x')),Number(q('y'))],base.file));
+          const allowCropped=Boolean(v.qa?.cropped||(v.qa?.grade?.params&&hasCrop(v.qa.grade.params)));
+          return send(res,await inspectPatch(v.file,[Number(q('x')),Number(q('y'))],base.file,{allowCropped}));
         }
         if(path==='/delivery-preview'){
           const frame=p?.items.find(x=>x.id===Number(q('f')));
@@ -209,7 +213,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
       }
       if(path!=='/action')throw Error('Unknown route');
       const a=await body(req);
-      let project=p;
+      let project=p, outcome;
       if(a.op==='create'){
         project=book.create(a.name);
       }else if(a.op==='demo'){
@@ -316,10 +320,10 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         execFile('explorer.exe',[dir],{windowsHide:true},()=>{});
       }else {
         if(!q('id'))throw Error('请先选择项目');
-        book.action(p,a);
+        outcome=book.action(p,a);
       }
       void book.drain();
-      send(res,{id:project.id});
+      send(res,{id:project.id,...outcome});
     }catch(e){
       if(res.headersSent)return res.destroy();
       res.statusCode=400;send(res,{error:e.message});
