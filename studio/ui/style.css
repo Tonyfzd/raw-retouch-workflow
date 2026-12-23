@@ -122,7 +122,7 @@ dialog{border:1px solid #3e4549;border-radius:14px;background:var(--panel);paddi
 dialog:has(.large){max-width:96vw}
 dialog h2{font-size:21px}
 dialog::backdrop{background:#08090bdd}
-dialog input{width:100%}
+dialog input:not([type=checkbox]){width:100%}
 dialog:has(#projList){max-width:min(94vw,660px)}
 .proj-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 10px;padding:8px 0;border-bottom:1px solid var(--edge)}
 .proj-row:last-child{border-bottom:none}
@@ -224,7 +224,7 @@ em.blocked{color:#efbe81}
 .dc-chip:has(input:checked){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent)}
 .dc-opts{gap:8px}
 .dc-opt{display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;user-select:none}
-.dc-opt input{margin:0;accent-color:var(--accent)}
+.dc-opt input{width:17px;height:17px;flex-shrink:0;margin:0;accent-color:var(--accent)}
 .dc-opt.dc-off{opacity:.48;cursor:not-allowed}
 .dc-sub{display:flex;flex-direction:column;gap:8px;padding-top:6px;border-top:1px dashed var(--edge)}
 .dc-field{display:flex;flex-direction:column;gap:4px;font-size:11px;color:var(--dim);min-width:0}
@@ -310,3 +310,26 @@ em.blocked{color:#efbe81}
 @supports not (position-area: block-start){
  .eng-tip{position:fixed;inset:auto;margin:0}
 }
+
+/* v2.0 Model & Runtime Manager, Direct-Read Folder & Global Drag-and-Drop */
+dialog:has(.env-grid){max-width:min(94vw,660px)}
+.env-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0 14px}
+.env-card{padding:8px 10px;border:1px solid var(--edge);border-radius:8px;background:color-mix(in srgb,var(--panel) 84%,#000);font-size:12px}
+.env-card small{display:block;letter-spacing:.6px;margin-bottom:2px}
+.env-card b{color:var(--fg);font-weight:600;word-break:break-word}
+.model-list{display:flex;flex-direction:column;gap:8px;margin:10px 0 14px}
+.model-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:10px 12px;border:1px solid var(--edge);border-radius:9px;background:color-mix(in srgb,var(--panel) 86%,#000)}
+.model-info{flex:1 1 240px;min-width:0}
+.model-info b{display:block;font-size:13px;color:var(--fg)}
+.model-meta{font-size:11.5px;color:var(--dim);margin-top:3px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.model-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center;flex-shrink:0}
+.model-actions button{padding:6px 10px;font-size:12px}
+.mgr-btn{width:100%;margin-top:8px;padding:6px 9px;font-size:12px}
+.folder-row{display:flex;gap:8px;margin-top:10px}
+.folder-row input{flex:1;min-width:0}
+#dropOverlay{position:fixed;inset:0;z-index:999;display:none;align-items:center;justify-content:center;background:color-mix(in srgb,#0e1210 82%,transparent);backdrop-filter:blur(4px);pointer-events:none}
+#dropOverlay.show{display:flex}
+.drop-box{padding:36px 48px;border:2px dashed var(--accent);border-radius:16px;background:var(--panel);text-align:center;max-width:min(90vw,460px);box-shadow:0 16px 48px #000a}
+.drop-box b{display:block;font-size:18px;color:var(--accent);margin-bottom:8px}
+.drop-box span{font-size:12.5px;color:var(--dim)}
+@media (max-width:600px){.env-grid{grid-template-columns:1fr}}

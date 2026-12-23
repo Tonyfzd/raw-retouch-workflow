@@ -1,0 +1,80 @@
+{
+  "name": "shibaraw-desktop",
+  "version": "2.0.0-alpha.1",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "ShibaRAW Desktop Shell — standalone Windows & macOS application wrapper for raw-retouch-workflow",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win nsis portable --x64",
+    "build:mac": "electron-builder --mac dmg zip --arm64 --x64",
+    "build:dir": "electron-builder --dir"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.shibaraw.desktop",
+    "productName": "ShibaRAW",
+    "copyright": "Copyright (c) ShibaRAW Contributors",
+    "directories": {
+      "output": "../work/dist-desktop"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "updater.js",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../studio",
+        "to": "app/studio"
+      },
+      {
+        "from": "../src",
+        "to": "app/src"
+      },
+      {
+        "from": "../denoise",
+        "to": "app/denoise",
+        "filter": ["models.js", "onnx.js", "package.json", "package-lock.json"]
+      },
+      {
+        "from": "../subject",
+        "to": "app/subject",
+        "filter": ["model.js", "package.json", "package-lock.json"]
+      },
+      {
+        "from": "../photoshop",
+        "to": "app/photoshop"
+      },
+      {
+        "from": "../scripts",
+        "to": "app/scripts",
+        "filter": ["setup-denoise.js", "setup-subject.js"]
+      }
+    ],
+    "win": {
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    },
+    "mac": {
+      "category": "public.app-category.photography",
+      "target": [
+        { "target": "dmg", "arch": ["arm64", "x64"] },
+        { "target": "zip", "arch": ["arm64", "x64"] }
+      ]
+    }
+  }
+}

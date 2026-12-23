@@ -1,6 +1,6 @@
 {
   "name": "raw-retouch-workflow",
-  "version": "1.2.0-alpha.1",
+  "version": "2.0.0-alpha.1",
   "private": true,
   "license": "MIT",
   "description": "ShibaRAW — AI Photography Workflow. Your photos. Your style. Your local AI.",
@@ -11,6 +11,7 @@
   "scripts": {
     "studio": "node studio/server.js",
     "studio:agent": "node studio/server.js --agent",
+    "desktop": "node scripts/launch-desktop.js",
     "verify:dng": "node scripts/verify-dng.js",
     "test": "node --test \"test/*.test.js\"",
     "setup": "node agent/setup.js",

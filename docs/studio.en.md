@@ -160,3 +160,9 @@ For an existing MCP setup, add `RETOUCH_STUDIO = "1"` to the environment of `raw
 The [adapter registry](../studio/engines.js) handles three local filters, two Z Process recipes and waifu2x. Adapters provide `id`, `provider`, `available` and `run({input,dir,model})`, returning `{file,warnings}` at the original dimensions in 16-bit RGB. Add translations, recipe allowlisting and tests for new adapters. Community files cannot register executables.
 
 A ShibaRAW airshow preset was imported into Lightroom Classic 15.2.1. Look up the UUID again by group and name after import, then read back the settings with `get_develop_preset`. The reverse mapping uses supported fields present in the exported preset. Matching settings do not imply identical rendering.
+
+## Standalone Desktop Mode & Visual Model Manager (v2.0)
+
+- **Zero-CLI Desktop Window**: Run `npm run desktop` (or `node scripts/launch-desktop.js --shortcut` to create a one-click desktop launcher) to open Studio in a borderless desktop window. For full Windows `.exe` / macOS `.dmg` Electron builds, see [desktop/README.md](../desktop/README.md).
+- **Native Folder Direct-Read & Global Drag-and-Drop**: Click **Open Local Folder** on the welcome screen or New Project modal (or paste an absolute folder path) to index RAW/JPEG/TIFF folders read-only without copying originals; or drag-and-drop photos anywhere onto the Studio window.
+- **Visual Model & Runtime Manager**: Open **Models & Runtime** from the sidebar to inspect hardware acceleration (DirectML / CoreML / CPU / WASM), memory and disk headroom, and download, SHA-256-verify, or safely uninstall local AI models (U²-NetP, DRUNet Color, SCUNet-PSNR) without touching photos. You can also opt in to local completion notifications. Updates follow an **offline-first, SHA-256-verified** policy with offline rollback snapshots (`desktop/updater.js`).

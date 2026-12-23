@@ -57,7 +57,15 @@ async function refreshQa(f,v,pt){
  }catch(e){if(ticket===qaTicket)toast(e.message)}
 }
 const chosen=new Set(['local','median']), pageSize=36, orders=new Map()
-let serial=0,toastTimer
+let serial=0,toastTimer,prevWorking=0
+function notifyDone(projectName){
+ if(localStorage.shibaNotify!=='1'||!document.hidden)return
+ const title=t('notifyDoneTitle'), bodyText=t('notifyDoneBody',{name:projectName||state.name||''})
+ if(window.shibaDesktop?.notify){void window.shibaDesktop.notify(title,bodyText);return}
+ if(typeof Notification!=='undefined'&&Notification.permission==='granted'){
+  try{new Notification(title,{body:bodyText})}catch{}
+ }
+}
 function toast(msg){clearTimeout(toastTimer);$('#toast').textContent=msg;$('#toast').classList.add('show');toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),4300)}
 function modal(body){dialog.innerHTML=btn('close',icon('cross'),'close',`aria-label="${esc(t('cancel'))}"`)+body;if(!dialog.open)dialog.showModal()}
 dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close()})
@@ -98,7 +106,11 @@ async function refresh(force=false){
  const ticket=++serial
  const d=await api(path('state')+(force?'':'&rev='+state.rev))
  if(ticket!==serial||d.unchanged)return
+ const prevWork=prevWorking
  state=d;id=d.id||'';localStorage.project=id
+ const nowWork=d.jobs?.filter(busy).length||0
+ prevWorking=nowWork
+ if(prevWork>0&&nowWork===0)notifyDone(d.name)
  const next=reconcileWatermark(deliveryPrefs,d.watermarks)
  if(next!==deliveryPrefs){
   deliveryPrefs=next
@@ -158,7 +170,8 @@ function status(){
  $('#connect').innerHTML=`<div class="row"><small>${t('localEngines')}</small><div class="spacer"></div>${btn('health',icon('refresh'),'icon',`aria-label="${esc(t('localEngines'))}"`)}</div>`+
  rows.map(([k,on,key,sw,busyFlag])=>`<div class="conn-row"><i class="${on?'on':''}"></i><span class="conn-name">${k}</span>${infoTip('eng-tip-side-'+key,k,'engDesc_'+key,'engBest_'+key)}${sw
    ?`<button type="button" class="conn-switch${on?' on':''}" role="switch" aria-checked="${on}" aria-label="${esc(t('toggleConn',{name:k}))}" title="${esc(t(on?'connOnTip':'connOffTip',{name:k}))}" data-do="connSwitch" data-value="${key}" ${busyFlag?'disabled':''}></button>`
-   :`<span class="conn-state">${on?t('ready'):key==='zprocess'?t('disconnected'):t('disabled')}</span>`}</div>`).join('')
+   :`<span class="conn-state">${on?t('ready'):key==='zprocess'?t('disconnected'):t('disabled')}</span>`}</div>`).join('')+
+ btn('modelManager',t('modelMgrBtn'),'mgr-btn')
  $('#disk').textContent=free!=null?t('diskFree',{n:free}):t('localProcessing')
 }
 async function check(){health=await api('/health');status();if(tab==='lab')render()}
@@ -166,6 +179,8 @@ function newProject(){
  modal(`<small>NEW PROJECT</small><h2>${t('newProjectTitle')}</h2><p>${t('newProjectNote')}</p>
  <input id="name" placeholder="${t('projectNamePlaceholder')}" maxlength="80" value="${esc(new Date().toLocaleDateString(getLang()==='en'?'en-US':'zh-CN'))} ${t('defaultShootSuffix')}">
  ${btn('upload',icon('plus')+' '+t('chooseAndImport'),'primary wide')}
+ ${btn('openLocalFolder',icon('folder')+' '+t('openFolderBtn'),'wide')}
+ <div class="folder-row"><input id="localFolderPath" name="localFolderPath" placeholder="${t('openFolderPathHint')}">${btn('submitFolderPath',t('openFolderGo'))}</div>
  <p>${t('supportedFormats')}</p>
  ${state.source?btn('source',icon('folder')+' '+t('directRead',{name:esc(state.source)}),'wide'):''}
  ${btn('demo',t('tryDemo12'),'wide')}<p>${t('directReadTip')}</p>`)
@@ -475,7 +490,7 @@ function render(){
  const length=state.items?.length
  if(!length){
  main.innerHTML=`<div class="welcome"><div class="ridge"><div class="sun"></div></div><small>ShibaRAW — AI Photography Workflow</small><h1>Your photos. Your style. Your local AI.</h1><p>${t('welcomeDesc')}</p>
- <div class="row">${btn('new',t('importPhotos'),'primary')}${btn('demo',t('tryDemo'))}${state.source?btn('source',t('readSource',{name:esc(state.source)})):''}</div></div>`
+ <div class="row">${btn('new',t('importPhotos'),'primary')}${btn('openLocalFolder',icon('folder')+' '+t('openFolderBtn'))}${btn('demo',t('tryDemo'))}${state.source?btn('source',t('readSource',{name:esc(state.source)})):''}</div></div>`
  return
  }
  main.innerHTML=`<div class="heading"><div><div class="eyebrow">WORKSPACE &nbsp; / &nbsp; ${String(tabKeys.indexOf(tab)+1).padStart(2,'0')}</div>
@@ -552,6 +567,74 @@ async function dispatch(op,value){
    dialog.close()
    return toast(e.message)
   }
+ }
+ if(op==='openLocalFolder'){
+  const picked=window.shibaDesktop?.pickFolder
+   ?await window.shibaDesktop.pickFolder()
+   :await api(path('action'),{op:'pickFolder'})
+  if(picked?.cancelled||!picked?.path)return
+  const res=await api(path('action'),{op:'openFolder',folderPath:picked.path})
+  dialog.close();reset(res.id);await refresh(true)
+  return toast(t('openFolderOpened',{name:res.name,n:res.count}))
+ }
+ if(op==='submitFolderPath'){
+  const folderPath=($('#localFolderPath')?.value||'').trim()
+  if(!folderPath)return toast(t('openFolderPathHint'))
+  const res=await api(path('action'),{op:'openFolder',folderPath})
+  dialog.close();reset(res.id);await refresh(true)
+  return toast(t('openFolderOpened',{name:res.name,n:res.count}))
+ }
+ if(op==='modelManager'){
+  const env=await api('/models')
+  const modeLabel=window.shibaDesktop?.isDesktop||env.desktopMode?t('envModeDesktop'):t('envModeBrowser')
+  const memText=`${(env.hardware.freeMemoryBytes/1073741824).toFixed(1)} / ${(env.hardware.totalMemoryBytes/1073741824).toFixed(1)} GB · ${env.hardware.cpuCount} CPU`
+  const diskText=env.hardware.diskFreeBytes!=null?fmtBytes(env.hardware.diskFreeBytes):'—'
+  const notifyChecked=localStorage.shibaNotify==='1'?'checked':''
+  const rows=env.models.map(m=>{
+   const pct=m.total>0?Math.min(99,Math.round(m.received*100/m.total)):0
+   const statusText=m.installing?`${t('modelInstalling')} ${pct}%`:m.installed?t('modelInstalled'):t('modelMissing')
+   return `<div class="model-row">
+    <div class="model-info"><b>${esc(m.name)}</b>
+     <div class="model-meta"><em class="${m.installed?'done':m.installing?'running':'pending'}">${esc(statusText)}</em><span>${fmtBytes(m.size)}</span><span>${esc(m.license)}</span><span>${t('modelRamHint',{mb:m.ramHintMb})}</span></div>
+     ${m.error?`<div class="model-meta warn">${esc(m.error)}</div>`:''}
+    </div>
+    <div class="model-actions">
+     ${!m.filePresent?btn('installManagedModel',t('modelInstallBtn'),'primary',`data-value="${m.id}" ${m.installing?'disabled':''}`):''}
+     ${m.filePresent?btn('verifyManagedModel',t('modelVerifyBtn'),'',`data-value="${m.id}" ${m.installing?'disabled':''}`):''}
+     ${m.filePresent?btn('removeManagedModel',t('modelRemoveBtn'),'danger',`data-value="${m.id}" ${m.installing?'disabled':''}`):''}
+    </div>
+   </div>`
+  }).join('')
+  return modal(`<small>RUNTIME &amp; LOCAL MODELS · v${esc(env.appVersion)} · ${esc(modeLabel)}</small><h2>${t('modelMgrTitle')}</h2>
+   <p>${t('modelMgrDesc')}</p>
+   <div class="env-grid">
+    <div class="env-card"><small>${t('envAccel')}</small><b>${esc(env.acceleration.label)}</b></div>
+    <div class="env-card"><small>${t('envMemory')}</small><b>${esc(memText)}</b></div>
+    <div class="env-card"><small>${t('envDisk')}</small><b>${esc(diskText)}</b></div>
+    <div class="env-card"><small>${t('envPolicy')}</small><b>${t('envPolicyOffline')}</b></div>
+   </div>
+   <p><b>${t('modelFootprint',{used:fmtBytes(env.totalInstalledBytes),total:fmtBytes(env.totalCatalogBytes)})}</b></p>
+   <div class="model-list">${rows}</div>
+   <label class="dc-opt"><input type="checkbox" id="notifyOpt" name="notifyOpt" ${notifyChecked}><span>${t('notifyToggle')}</span></label>`)
+ }
+ if(op==='installManagedModel'){
+  const res=await api(path('action'),{op:'installModel',model:value})
+  toast(res.installed?t('modelInstalled'):t('modelInstallStarted',{name:value}))
+  await check()
+  return dispatch('modelManager')
+ }
+ if(op==='verifyManagedModel'){
+  const res=await api(path('action'),{op:'verifyModel',model:value})
+  return toast(t('modelVerifiedToast',{name:res.name,size:fmtBytes(res.size)}))
+ }
+ if(op==='removeManagedModel'){
+  const env=await api('/models')
+  const m=env.models.find(x=>x.id===value)
+  if(!m||!await ask(t('modelRemoveConfirm',{name:m.name,size:fmtBytes(m.actualSize||m.size)})))return
+  const res=await api(path('action'),{op:'removeModel',model:value})
+  await check();await refresh(true)
+  toast(t('modelRemovedToast',{name:m.name,size:fmtBytes(res.freedBytes)}))
+  return dispatch('modelManager')
  }
  if(op==='lang'){setLang(getLang()==='zh'?'en':'zh');return render()}
  if(op==='new')return newProject()
@@ -820,9 +903,16 @@ async function dispatch(op,value){
  render()
 }
 const safe=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>toast(e.message))
-dialog.addEventListener('change',safe(e=>{
+dialog.addEventListener('change',safe(async e=>{
  if(e.target.id==='wfSelect')return dispatch('workflowModal',e.target.value)
  if(e.target.id==='conAnchor')return dispatch('consistencyModal',e.target.value)
+ if(e.target.id==='notifyOpt'){
+  const on=Boolean(e.target.checked)
+  if(on&&!window.shibaDesktop?.notify&&typeof Notification!=='undefined'&&Notification.permission==='default'){
+   try{await Notification.requestPermission()}catch{}
+  }
+  localStorage.shibaNotify=on?'1':'0'
+ }
 }))
 document.addEventListener('click',safe(e=>{
  const croppedProof=e.shiftKey&&e.target.closest('#proof')&&get()?.versions[variant]?.cropped
@@ -1094,7 +1184,53 @@ function initEngineTips(){
   })
  }
 }
+async function uploadDroppedFiles(files){
+ if(!files.length||uploading)return
+ uploading=true
+ const failures=[]
+ try{
+  if(!id)await action('create',{name:`${new Date().toLocaleDateString(getLang()==='en'?'en-US':'zh-CN')} ${t('defaultShootSuffix')}`})
+  const dest=path('file')
+  for(const [i,file] of files.entries()){
+   toast(t('importingProgress',{i:i+1,total:files.length,name:file.name}))
+   try{await api(dest+'&name='+encodeURIComponent(file.name),file)}
+   catch(e){failures.push(file.name+' · '+e.message)}
+  }
+  await refresh(true)
+  if(failures.length)modal(`<h2>${t('importFailedTitle',{n:failures.length})}</h2>`+failures.map(msg=>`<p>${esc(msg)}</p>`).join(''))
+  else toast(t('importDone'))
+ }finally{uploading=false}
+}
+function initGlobalDrop(){
+ const overlay=document.createElement('div')
+ overlay.id='dropOverlay'
+ overlay.innerHTML=`<div class="drop-box"><b id="dropTitle"></b><span id="dropSub"></span></div>`
+ document.body.append(overlay)
+ let depth=0
+ const show=on=>{
+  if(on){$('#dropTitle').textContent=t('dropImportTitle');$('#dropSub').textContent=t('dropImportSub')}
+  overlay.classList.toggle('show',on)
+ }
+ document.addEventListener('dragenter',e=>{
+  if(!e.dataTransfer?.types?.includes('Files'))return
+  e.preventDefault();depth++;show(true)
+ })
+ document.addEventListener('dragover',e=>{
+  if(!e.dataTransfer?.types?.includes('Files'))return
+  e.preventDefault()
+ })
+ document.addEventListener('dragleave',e=>{
+  if(!depth)return
+  depth=Math.max(0,depth-1);if(!depth)show(false)
+ })
+ document.addEventListener('drop',safe(async e=>{
+  if(!e.dataTransfer?.files?.length)return
+  e.preventDefault();depth=0;show(false)
+  await uploadDroppedFiles([...e.dataTransfer.files])
+ }))
+}
 initEngineTips()
+initGlobalDrop()
 try{await refresh(true)}catch{reset('');await refresh(true)}
 safe(check)()
 setInterval(safe(async()=>{if(!document.hidden&&!$('dialog[open]'))await refresh()}),1700)

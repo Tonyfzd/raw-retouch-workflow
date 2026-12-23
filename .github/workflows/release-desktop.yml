@@ -1,0 +1,61 @@
+name: Build Desktop Installers (v2.0)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version tag (e.g. 2.0.0)'
+        required: false
+        default: '2.0.0-alpha.1'
+  push:
+    tags:
+      - 'v2.*'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            build_cmd: npm --prefix desktop run build:win
+          - os: macos-latest
+            build_cmd: npm --prefix desktop run build:mac
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm --prefix desktop install --no-fund --no-audit
+      - run: ${{ matrix.build_cmd }}
+      - name: Generate SHA-256 checksums for offline verification
+        shell: bash
+        run: |
+          node -e "
+            import('node:fs').then(async fs => {
+              const { readdir, writeFile } = await import('node:fs/promises');
+              const { join } = await import('node:path');
+              const { sha256File } = await import('./desktop/updater.js');
+              const dir = 'work/dist-desktop';
+              const entries = (await readdir(dir, { withFileTypes: true })).filter(e => e.isFile() && /\.(exe|dmg|zip)$/i.test(e.name));
+              const lines = [];
+              for (const e of entries) {
+                const { sha256, size } = await sha256File(join(dir, e.name));
+                lines.push(sha256 + '  ' + e.name + '  (' + size + ' bytes)');
+              }
+              await writeFile(join(dir, 'SHA256SUMS.txt'), lines.join('\n') + '\n');
+              console.log(lines.join('\n'));
+            });
+          "
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shibaraw-desktop-${{ matrix.os }}
+          path: work/dist-desktop/*
+          if-no-files-found: warn

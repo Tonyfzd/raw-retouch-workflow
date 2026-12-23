@@ -1,12 +1,12 @@
 import http from 'node:http';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { readdir, realpath, readFile, statfs } from 'node:fs/promises';
+import { readdir, realpath, readFile, stat, statfs } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import sharp from 'sharp';
 import { startBridge, clearBridge, matchToken, handleStudio } from './bridge.js';
 import { renderJpeg } from './frame.js';
@@ -15,7 +15,7 @@ import { BRAND_IDS, cleanLabel } from './ui/brands.js';
 import { canConvert } from './recovery.js';
 import { capabilities, resolveDefaultWaifu2x } from './engines.js';
 import { DENOISE_MODELS, isModelInstalled } from '../denoise/models.js';
-import { detectSystemProxy } from '../scripts/setup-denoise.js';
+import { inspectEnvironment, removeManagedModel, startModelInstall, verifyManagedModel } from './models.js';
 import { installed } from '../subject/model.js';
 import { Book, supported } from './book.js';
 import { ProfileStore } from './profile.js';
@@ -36,6 +36,27 @@ function openBrowser(url){
 function revealFolder(dir){
   if(process.platform==='win32')execFile('explorer.exe',[dir],{windowsHide:true},()=>{});
   else if(process.platform==='darwin')execFile('open',[dir],()=>{});
+}
+
+function pickLocalFolder(){
+  return new Promise((ok,fail)=>{
+    if(process.platform==='win32'){
+      const ps="Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='Select photo folder (read-only)'; $d.ShowNewFolderButton=$false; if($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){ Write-Output $d.SelectedPath }";
+      execFile('powershell.exe',['-NoProfile','-STA','-Command',ps],{windowsHide:true,timeout:120_000},(err,out)=>{
+        if(err)return fail(Error('无法打开系统文件夹选择器 / Failed to open folder picker'));
+        const picked=String(out||'').trim();
+        ok({cancelled:!picked,path:picked});
+      });
+    }else if(process.platform==='darwin'){
+      execFile('osascript',['-e','POSIX path of (choose folder with prompt "Select photo folder (read-only)")'],{timeout:120_000},(err,out)=>{
+        if(err)return ok({cancelled:true,path:''});
+        const picked=String(out||'').trim();
+        ok({cancelled:!picked,path:picked});
+      });
+    }else{
+      ok({cancelled:true,path:'',unsupported:true});
+    }
+  });
 }
 
 const STUDIO_API_VERSION=2;
@@ -63,19 +84,22 @@ const send=(res,value)=>{res.setHeader('Content-Type','application/json; charset
 export async function serve(root,{port=4317,source,open=false,agent=false}={}){
   if(source)source=await realpath(source);
   let book,profiles,workflows,host,token;
-  const scunetInstall={active:false,received:0,total:DENOISE_MODELS.scunet_onnx.size,error:'',child:null};
+  const modelInstalls={
+    scunet_onnx:{active:false,received:0,total:DENOISE_MODELS.scunet_onnx.size,error:'',child:null}
+  };
   const uploads = new Map();
   const engineState = () => {
     const toggles = book.engineToggles();
     const waifuInstalled = !!process.env.RETOUCH_MODEL && isAbsolute(process.env.RETOUCH_MODEL);
+    const sc=modelInstalls.scunet_onnx;
     return {
       scunet_onnx: {
         installed: isModelInstalled('scunet_onnx'),
         enabled: toggles.scunet_onnx,
-        installing: scunetInstall.active,
-        received: scunetInstall.received,
-        total: scunetInstall.total,
-        error: scunetInstall.error
+        installing: sc.active,
+        received: sc.received,
+        total: sc.total,
+        error: sc.error
       },
       waifu2x: { installed: waifuInstalled, enabled: toggles.waifu2x }
     };
@@ -148,6 +172,18 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
           const disk=await statfs(root);
           const active=await checkZProcess('guided').then(r=>r.active).catch(()=>null);
           return send(res,{active,engines:capabilities(active,undefined,book.engineToggles()),engineState:engineState(),free:Math.floor(disk.bavail*disk.bsize/2**30)});
+        }
+        if(path==='/models'||path==='/runtime'){
+          const active=await checkZProcess('guided').then(r=>r.active).catch(()=>null);
+          const info=await inspectEnvironment({
+            root,
+            toggles:book.engineToggles(),
+            installState:modelInstalls,
+            zprocessActive:active,
+            dngAvailable:canConvert(),
+            photoshopAvailable:book.photoshopAllowed
+          });
+          return send(res,info);
         }
         if(path==='/selection'||path==='/inventory'){
           res.setHeader('Content-Disposition','attachment; filename="'+path.slice(1)+'.json"');
@@ -266,6 +302,22 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
           .map(e=>({name:e.name,file:join(source,e.name)})).sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}));
         if(!files.length)throw Error('指定文件夹内没有支持的照片');
         project=book.create(basename(source));book.add(project,files);
+      }else if(a.op==='pickFolder'){
+        const picked=await pickLocalFolder();
+        return send(res,{id:project?.id||'',...picked});
+      }else if(a.op==='openFolder'){
+        const rawDir=typeof a.folderPath==='string'?a.folderPath.trim():'';
+        if(!rawDir||rawDir.includes('\0')||!isAbsolute(rawDir))throw Error('请输入有效的本地绝对文件夹路径 / Please provide a valid absolute folder path');
+        const dir=await realpath(rawDir);
+        const dirStat=await stat(dir);
+        if(!dirStat.isDirectory())throw Error('指定路径不是文件夹 / Path is not a directory');
+        const files=(await readdir(dir,{withFileTypes:true})).filter(e=>e.isFile()&&supported(e.name))
+          .map(e=>({name:e.name,file:join(dir,e.name)})).sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}));
+        if(!files.length)throw Error('该文件夹内没有支持的 RAW / JPEG / TIFF 照片 / No supported photos found in folder');
+        project=book.create(basename(dir));
+        book.add(project,files);
+        void book.drain();
+        return send(res,{id:project.id,name:project.name,count:files.length});
       }else if(a.op==='saveProfile'){
         const saved=profiles.save(a.profile||a);
         book.save();
@@ -344,57 +396,21 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         }
         book.setEngineToggle(eng,enabled);
         return send(res,{id:project?.id||'',engineState:engineState()});
-      }else if(a.op==='setupScunet'){
-        if(isModelInstalled('scunet_onnx')){
-          scunetInstall.error='';
-          book.setEngineToggle('scunet_onnx',true);
-          return send(res,{id:project?.id||'',installed:true,started:false,engineState:engineState()});
-        }
-        if(!scunetInstall.active){
-          scunetInstall.active=true;
-          scunetInstall.received=0;
-          scunetInstall.total=DENOISE_MODELS.scunet_onnx.size;
-          scunetInstall.error='';
-          const script=resolve(import.meta.dirname,'../scripts/setup-denoise.js');
-          const proxy=detectSystemProxy();
-          const env={...process.env,SHIBA_PROXY_REEXEC:'1'};
-          if(proxy){env.HTTPS_PROXY=env.HTTPS_PROXY||proxy;env.HTTP_PROXY=env.HTTP_PROXY||proxy;}
-          const args=proxy?['--use-env-proxy',script,'scunet']:[script,'scunet'];
-          const child=spawn(process.execPath,args,{windowsHide:true,env,stdio:['ignore','pipe','pipe']});
-          scunetInstall.child=child;
-          let outBuf='',errBuf='';
-          const timer=setTimeout(()=>{try{child.kill();}catch{}},600_000);
-          child.stdout.setEncoding('utf8');
-          child.stdout.on('data',chunk=>{
-            outBuf+=chunk;
-            const lines=outBuf.split(/\r?\n/);
-            outBuf=lines.pop()||'';
-            for(const line of lines){
-              const m=line.match(/^PROGRESS\s+(\d+)\s+(\d+)$/);
-              if(m){scunetInstall.received=Number(m[1]);scunetInstall.total=Number(m[2]);}
-            }
-          });
-          child.stderr.setEncoding('utf8');
-          child.stderr.on('data',chunk=>{if(errBuf.length<4000)errBuf+=chunk;});
-          const finish=(ok,reason)=>{
-            clearTimeout(timer);
-            if(scunetInstall.child===child)scunetInstall.child=null;
-            scunetInstall.active=false;
-            if(ok&&isModelInstalled('scunet_onnx')){
-              scunetInstall.received=scunetInstall.total;
-              scunetInstall.error='';
-              book.setEngineToggle('scunet_onnx',true);
-            }else{
-              const detail=String(reason||'').trim().split(/\r?\n/).find(l=>l.trim()&&!/^\s*at\s/.test(l))||'';
-              scunetInstall.error=detail
-                ?`下载或校验 SCUNet 模型失败：${detail.slice(0,160)}`
-                :'下载或校验 SCUNet 模型失败，请检查网络或在终端运行 npm run setup:denoise:gpu -- scunet';
-            }
-          };
-          child.once('error',err=>finish(false,err.message));
-          child.once('close',code=>finish(code===0,errBuf||(code===null?'下载超时或已中止':`exit ${code}`)));
-        }
-        return send(res,{id:project?.id||'',installed:false,started:true,engineState:engineState()});
+      }else if(a.op==='setupScunet'||a.op==='installModel'){
+        const targetId=a.op==='setupScunet'?'scunet_onnx':String(a.model||'');
+        const resInstall=startModelInstall(targetId,modelInstalls,{
+          onDone:ok=>{if(ok&&targetId==='scunet_onnx')book.setEngineToggle('scunet_onnx',true);}
+        });
+        return send(res,{id:project?.id||'',...resInstall,engineState:engineState()});
+      }else if(a.op==='verifyModel'){
+        const verified=await verifyManagedModel(String(a.model||''));
+        return send(res,{id:project?.id||'',...verified});
+      }else if(a.op==='removeModel'){
+        const targetId=String(a.model||'');
+        if(modelInstalls[targetId]?.active)throw Error('该模型正在下载中，请稍候 / Model download in progress');
+        const removed=await removeManagedModel(targetId);
+        if(targetId==='scunet_onnx'&&removed.removed)book.setEngineToggle('scunet_onnx',false);
+        return send(res,{id:project?.id||'',...removed,engineState:engineState()});
       }else if(a.op==='deleteProject'){
         if(!a.target)throw Error('请先选择项目');
         if(uploads.has(book.project(a.target)))throw Error('请等待项目文件上传完成');
@@ -432,7 +448,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
       res.statusCode=400;send(res,{error:e.message});
     }
   });
-  server.once('close',()=>{if(scunetInstall.child){try{scunetInstall.child.kill();}catch{}}});
+  server.once('close',()=>{for(const st of Object.values(modelInstalls)){if(st?.child){try{st.child.kill();}catch{}}}});
   await new Promise((ok,fail)=>server.once('error',fail).listen(port,'127.0.0.1',ok));
   try{
     book=new Book(root);
