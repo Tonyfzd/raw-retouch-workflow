@@ -21,8 +21,10 @@ jobs:
       matrix:
         include:
           - os: windows-latest
+            platform: win32
             build_cmd: npm --prefix desktop run build:win
           - os: macos-latest
+            platform: darwin
             build_cmd: npm --prefix desktop run build:mac
     runs-on: ${{ matrix.os }}
     steps:
@@ -31,31 +33,91 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: Resolve and validate release version
+        id: meta
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          node -e "
+            import { readFile, writeFile } from 'node:fs/promises';
+            import { parseSemver } from './desktop/updater.js';
+            const desktopPkg = JSON.parse(await readFile('desktop/package.json', 'utf8'));
+            const rootPkg = JSON.parse(await readFile('package.json', 'utf8'));
+            const raw = (process.env.INPUT_VERSION || (process.env.REF_TYPE === 'tag' ? process.env.REF_NAME : '') || desktopPkg.version).trim();
+            const version = raw.replace(/^v/, '');
+            parseSemver(version);
+            const channel = version.includes('-alpha') ? 'alpha' : version.includes('-beta') ? 'beta' : 'stable';
+            desktopPkg.version = version;
+            rootPkg.version = version;
+            await writeFile('desktop/package.json', JSON.stringify(desktopPkg, null, 2) + '\n');
+            await writeFile('package.json', JSON.stringify(rootPkg, null, 2) + '\n');
+            const out = process.env.GITHUB_OUTPUT;
+            if (out) {
+              const { appendFile } = await import('node:fs/promises');
+              await appendFile(out, 'version=' + version + '\nchannel=' + channel + '\n');
+            }
+            console.log('Release version:', version, 'channel:', channel);
+          "
       - run: npm ci
       - run: npm test
       - run: npm --prefix desktop install --no-fund --no-audit
       - run: ${{ matrix.build_cmd }}
-      - name: Generate SHA-256 checksums for offline verification
+      - name: Generate SHA256SUMS.txt and verifiable update-manifest.json
         shell: bash
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          RELEASE_CHANNEL: ${{ steps.meta.outputs.channel }}
+          TARGET_PLATFORM: ${{ matrix.platform }}
         run: |
           node -e "
-            import('node:fs').then(async fs => {
-              const { readdir, writeFile } = await import('node:fs/promises');
-              const { join } = await import('node:path');
-              const { sha256File } = await import('./desktop/updater.js');
-              const dir = 'work/dist-desktop';
-              const entries = (await readdir(dir, { withFileTypes: true })).filter(e => e.isFile() && /\.(exe|dmg|zip)$/i.test(e.name));
-              const lines = [];
-              for (const e of entries) {
-                const { sha256, size } = await sha256File(join(dir, e.name));
-                lines.push(sha256 + '  ' + e.name + '  (' + size + ' bytes)');
-              }
-              await writeFile(join(dir, 'SHA256SUMS.txt'), lines.join('\n') + '\n');
-              console.log(lines.join('\n'));
-            });
+            import { readdir, writeFile } from 'node:fs/promises';
+            import { join } from 'node:path';
+            import { buildUpdateManifest, sha256File } from './desktop/updater.js';
+
+            const dir = 'work/dist-desktop';
+            const platform = process.env.TARGET_PLATFORM;
+            const version = process.env.RELEASE_VERSION;
+            const channel = process.env.RELEASE_CHANNEL || 'stable';
+            const entries = (await readdir(dir, { withFileTypes: true }))
+              .filter(e => e.isFile() && /\.(exe|dmg|zip)$/i.test(e.name))
+              .sort((a, b) => a.name.localeCompare(b.name, 'en'));
+
+            if (!entries.length) {
+              throw new Error('No distributable installer files found in ' + dir);
+            }
+
+            const lines = [];
+            const artifacts = [];
+            for (const e of entries) {
+              const { sha256, size } = await sha256File(join(dir, e.name));
+              lines.push(sha256 + '  ' + e.name);
+              const lower = e.name.toLowerCase();
+              const arch = lower.includes('arm64') ? 'arm64' : lower.includes('universal') ? 'universal' : 'x64';
+              const format = lower.endsWith('.dmg')
+                ? 'dmg'
+                : lower.endsWith('.zip')
+                  ? 'zip'
+                  : lower.includes('portable')
+                    ? 'portable'
+                    : 'nsis-exe';
+              artifacts.push({ platform, arch, format, filename: e.name, size, sha256 });
+            }
+
+            await writeFile(join(dir, 'SHA256SUMS.txt'), lines.join('\n') + '\n', 'utf8');
+            const manifest = buildUpdateManifest({ version, channel, artifacts });
+            await writeFile(join(dir, 'update-manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+            console.log(lines.join('\n'));
           "
       - uses: actions/upload-artifact@v4
         with:
           name: shibaraw-desktop-${{ matrix.os }}
-          path: work/dist-desktop/*
-          if-no-files-found: warn
+          path: |
+            work/dist-desktop/*.exe
+            work/dist-desktop/*.dmg
+            work/dist-desktop/*.zip
+            work/dist-desktop/SHA256SUMS.txt
+            work/dist-desktop/update-manifest.json
+          if-no-files-found: error

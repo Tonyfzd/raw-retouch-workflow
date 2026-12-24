@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { Script } from 'node:vm';
 import sharp from 'sharp';
 import { compose16 } from '../src/prepare.js';
-import { handoffPhotoshop, photoshopFinishArgs } from '../studio/photoshop.js';
+import { handoffPhotoshop, photoshopFinishArgs, findMacPhotoshop } from '../studio/photoshop.js';
 
 async function tempDir(t) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'ps-return-')));
@@ -43,6 +43,13 @@ test('Photoshop scripts and Studio args enable -ReturnTiff, guard overwrites and
   const studioArgs = photoshopFinishArgs('C:\\job', { mix: 0, edges: 29, lift: false });
   assert.ok(studioArgs.includes('-ReturnTiff'));
   assert.ok(!studioArgs.includes('-Lift'));
+  const epIdx = studioArgs.indexOf('-ExecutionPolicy');
+  const fileIdx = studioArgs.indexOf('-File');
+  assert.ok(epIdx >= 0 && studioArgs[epIdx + 1] === 'Bypass' && epIdx < fileIdx, '-ExecutionPolicy Bypass must precede -File');
+
+  const macosJs = await readFile(join(import.meta.dirname, '..', 'photoshop', 'finish.macos.js'), 'utf8');
+  assert.match(macosJs, /argv\.length\s*<\s*8/);
+  assert.match(macosJs, /\.replace\('__OPTIONS__',\s*function\s*\(\)\s*\{\s*return\s+options;\s*\}\)/);
 
   const liftArgs = photoshopFinishArgs('C:\\job', { mix: 58, edges: 29, lift: true, returnTiff: true });
   assert.ok(liftArgs.includes('-Lift'));
@@ -235,4 +242,11 @@ test('handoffPhotoshop refuses to overwrite pre-existing output files', async (t
   );
   assert.equal(called, false);
   assert.equal(await readFile(existingTiff, 'utf8'), 'existing-return-tiff');
+});
+
+test('findMacPhotoshop strips trailing slashes from RETOUCH_PHOTOSHOP_APP', async (t) => {
+  const root = await tempDir(t);
+  const appDir = join(root, 'Adobe Photoshop 2026.app');
+  await mkdir(appDir, { recursive: true });
+  assert.equal(findMacPhotoshop(root, { RETOUCH_PHOTOSHOP_APP: appDir + '///' }), appDir);
 });

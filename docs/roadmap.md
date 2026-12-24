@@ -46,13 +46,13 @@
 
 ## 当前迭代与中远期规划（v1.2 – v2.0）
 
-### v1.2 — 题材自适应降噪、NEF 兼容与开源 AI 降噪（开发验证中）
+### v1.2 — 题材自适应降噪、NEF 兼容与开源 AI 降噪（已合入 main）
 - **题材自适应与新题材**：按局部亮度、方向和邻域支持度自适应混合基准与降噪版（全图 / 手动 / AI 蒙版三档强度）；新增星空银河、建筑空间、鸟类与野生动物、微距生态 4 套预设、复核标准与 Skill。
 - **Nikon NEF（含 HE / HE\*）兼容与 16 位机内色彩还原**：只读隔离副本自动桥接（优先用户配置原生 LibRaw 0.22+，其次本机 Adobe DNG Converter `-c`，带原片/XMP SHA-256 与同帧核验）；以同帧机内预览为参考在 16 位像素空间拟合单调 PCHIP 影调曲线与中性灰安全白平衡/色彩精调。
 - **低算力 + GPU 分层开源降噪**：内置零下载 16 位 **YCbCr 色度引导滤波（`chroma`）**（24.4 MP 纯 CPU ~5.5 s）保障低算力设备体验；提供可选 SHA-256 校验的开源 AI ONNX 引擎 **`drunet`**（MIT `cszn/KAIR`）与 **`scunet_onnx`**（`SCUNet-PSNR`），配套 `npm run setup:denoise:gpu`（Windows DirectML GPU 24.4 MP 实测 ~7.6 s，仅 WASM 时对 >2 MP 自动保护拦截）。
 - **降噪实验室 2/4 宫格同步对比**：支持 2 窗格/2×2 四宫格同屏对比、各窗格版本自由切换（对称互换）、100%/200%/400% 同步拖拽平移与实时 `/qa` 联动。
 
-### v1.3 — AI 智能调色、大师色调模仿与个人审美学习（本机验证中）
+### v1.3 — AI 智能调色、大师色调模仿与个人审美学习（已合入 main）
 - **专业调色内核升级（8 位预览与 16 位渲染像素等价）**：
   - 完整 **8 分区 HSL（色相 Hue + 饱和度 Sat + 明度 Lum）**；
   - **4 区参数曲线**（阴影 / 暗调 / 亮调 / 高光，带实时曲线图）+ **胶片褪色（Matte Fade）**；
@@ -69,12 +69,12 @@
   - 复用降噪实验室生成的本地 U²-Net（含手动精修）主体蒙版，在调色工作室直接切换**全图 / 仅主体 / 仅背景**调色范围，实时预览并 16 位精确羽化融合。
 - **Lightroom `.xmp` 全局参数导入与导出**：扩展支持 `Parametric*` 曲线、`ToneCurvePV2012` 褪色、`SplitToning*` 分离色调及全部 24 通道 `HueAdjustment*` / `SaturationAdjustment*` / `LuminanceAdjustment*`。裁切、拉直、黑白混合与褪色的精确值依赖 ShibaRAW 扩展字段，蒙版不随预设迁移。Windows 实机（Lightroom Classic 15.2.1 / Photoshop 27.0.0）与跨应用像素一致性已验收，macOS 实机待验。
 
-### v1.4 — Lightroom、Photoshop 双向协作增强（本机验证中）
+### v1.4 — Lightroom、Photoshop 双向协作增强（已合入 main）
 - **Lightroom 双向联动（只读预检 + 隔离回写）**：新增 `studio/sidecar.js`、`GET /sidecar-plan`、交付页「Lightroom XMP 回写包」与只读 MCP 工具 `studio_sidecar_plan`。先预检选片旗标、0–5 星、可选色标映射（要修→绿 / 跳过→红）及完整 `.xmp` 调色字段与既有同源 XMP 的差异冲突，再在显式确认后导出带 `sidecar-manifest.json` 和 SHA-256 校验的独立回写包（安全合并保留既有关键词/镜头校正等无关字段，绝不直接覆写原片文件夹）。
 - **Lightroom 预设批量导入**：调色工作室审美档案新增「批量导入 LR `.xmp`」（单次最多 50 个，严格拒绝 DTD/XXE），自动按内容 SHA-256 去重、同名更新、隔离损坏文件，并记录 `lightroom-xmp` 来源摘要。
 - **Photoshop 跨平台协作升级（Windows + macOS）**：补齐 macOS JXA/JSX 桥接（`photoshop/finish.macos.js` + `/Applications/Adobe Photoshop*.app` 自动探测与 `RETOUCH_PHOTOSHOP_APP` 覆写），Windows 与 macOS 均通过 `RETOUCH_PHOTOSHOP=1` 安全启用；送入 Photoshop 时自动将同尺寸 AI 主体蒙版转换为 16 位 `subject-mask.png` 打包为默认隐藏的可编辑蒙版图层组 `05 | Subject Mask (Ref)`（保持回流 `natural.tif` 像素零偏移），并写入 `provenance.json` 与 `psReturn` 的全链路 SHA-256 追踪。
 
-### v1.5 — 批量自动精修与摄影项目管理（本机验证中）
+### v1.5 — 批量自动精修与摄影项目管理（已合入 main）
 - **自动化批处理流水线（`studio/workflow.js`、`workflows.json`）**：内置 4 套常用场景预设（自然纪实、高 ISO 夜景、航展长焦、自然人像）并支持保存多达 40 套自定义流水线；将「选片阈值 + 连拍优选 + 题材降噪策略 + 个人审美/档案起调 + 异常帧复核告警」串联为先预检、后执行、可一键撤销选片的一键流水线，默认仅处理 `待定` 帧，绝不覆盖已手工确认的选片或交付版本。
 - **同组 / 多机位一致性对齐（`studio/consistency.js`、`GET /consistency-plan`）**：基于本机预览分析同场或双机位（如 Nikon + Sony + Fujifilm）的亮度与白平衡分布，以选定主参考帧为基准在保护高光的前提下计算各帧相对曝光/色温/色调/对比度偏移，排队生成无损 16 位调色候选。
 - **摄影项目管理增强（`studio/book.js`、`GET /projects`、`archiveProject`）**：为每个项目补充客户/拍摄日期/标签/归档状态/备注元数据；支持跨项目按关键词、客户、标签、状态、题材、相机机型与最低星级多维检索，并展示全局磁盘占用与可清理空间；一键冷备归档导出带 SHA-256 校验、零本机路径泄漏的 `archive-manifest.json` 并受缓存治理保护。

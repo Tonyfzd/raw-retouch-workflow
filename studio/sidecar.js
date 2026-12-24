@@ -8,6 +8,17 @@ import { settings } from './ui/color.js';
 import { toSidecarXmp, mergeSidecarXmp } from './ui/xmp.js';
 
 const sha256Text = text => createHash('sha256').update(text, 'utf8').digest('hex');
+const RESERVED_WIN_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+function sanitizeSidecarStem(rawStem) {
+  let stem = String(rawStem ?? '')
+    .replace(/[\x00-\x1f\x7f]/g, '_')
+    .replace(/[<>:"/\\|?*]/g, '_')
+    .replace(/[. ]+$/g, '')
+    .trim();
+  if (!stem) stem = 'frame';
+  if (RESERVED_WIN_NAME.test(stem)) stem = '_' + stem;
+  return stem;
+}
 const pickFlagOf = mark => (mark === 'edit' ? 'pick' : mark === 'skip' ? 'reject' : 'unflagged');
 const labelOf = (mark, includeLabel) => {
   if (!includeLabel) return '';
@@ -32,7 +43,7 @@ async function readAdjacentXmp(sourcePath) {
 function collectStems(frames) {
   const seen = new Map();
   for (const f of frames) {
-    const stem = parse(f.name).name;
+    const stem = sanitizeSidecarStem(parse(f.name).name);
     const key = stem.normalize('NFC').toLowerCase();
     if (seen.has(key)) throw Error(`同主名冲突（${stem}），无法生成唯一 XMP Sidecar`);
     seen.set(key, f.id);
@@ -51,10 +62,10 @@ export async function planLightroomSync(project, options = {}) {
   collectStems(matched);
 
   const items = [];
-  let withGrade = 0, withRating = 0, existingCount = 0, conflictCount = 0;
+  let withGrade = 0, withRating = 0, existingCount = 0, conflictCount = 0, warningCount = 0;
 
   for (const f of matched) {
-    const stem = parse(f.name).name;
+    const stem = sanitizeSidecarStem(parse(f.name).name);
     const sidecarName = stem + '.xmp';
     const chosen = f.versions?.[f.choice];
     const gradeParams = chosen?.qa?.grade?.params ? settings(chosen.qa.grade.params) : null;
@@ -64,13 +75,16 @@ export async function planLightroomSync(project, options = {}) {
     const stars = Number.isInteger(f.stars) && f.stars >= 0 && f.stars <= 5 ? f.stars : 0;
     if (stars > 0) withRating++;
 
-    let sourceSha256 = f.delivery?.sourceSha256 || chosen?.qa?.psReturn?.sourceSha256 || null;
+    let sourceSha256 = f.recovery?.sourceSha256 || null;
     if (!sourceSha256 && computeHash && f.source) {
       try {
         const st = await lstat(f.source);
         if (st.isFile()) sourceSha256 = await hash(f.source);
       } catch { /* Source may be offline during dry-run. */ }
     }
+    const versionSha256 = (f.delivery?.engine === f.choice && f.delivery?.sourceSha256)
+      || chosen?.qa?.psReturn?.sourceSha256
+      || null;
 
     const label = labelOf(f.mark, includeLabel);
     const meta = {
@@ -82,18 +96,22 @@ export async function planLightroomSync(project, options = {}) {
     };
 
     const adjacent = checkAdjacent ? await readAdjacentXmp(f.source) : null;
-    let xml = '', conflicts = [], existingXmpSha256 = null;
+    let xml = '', conflicts = [], existingXmpSha256 = null, warning = null;
     if (adjacent) {
       existingCount++;
       existingXmpSha256 = adjacent.sha256;
       if (mergeExisting) {
-        const merged = mergeSidecarXmp(adjacent.text, gradeParams, meta);
-        xml = merged.xml;
-        conflicts = merged.conflicts;
+        try {
+          const merged = mergeSidecarXmp(adjacent.text, gradeParams, meta);
+          xml = merged.xml;
+          conflicts = merged.conflicts;
+        } catch (err) {
+          warning = `现有 XMP 无法合并，已回退为全新 Sidecar: ${err?.message || '格式无效'}`;
+          warningCount++;
+          xml = toSidecarXmp(gradeParams, meta);
+        }
       } else {
         xml = toSidecarXmp(gradeParams, meta);
-        const probe = mergeSidecarXmp(adjacent.text, gradeParams, meta);
-        conflicts = probe.conflicts;
       }
       if (conflicts.length) conflictCount += conflicts.length;
     } else {
@@ -113,8 +131,10 @@ export async function planLightroomSync(project, options = {}) {
       gradeKeys,
       ...(hasGrade && { params: gradeParams }),
       ...(sourceSha256 && { sourceSha256 }),
+      ...(versionSha256 && { versionSha256 }),
       hasExistingXmp: Boolean(adjacent),
       ...(existingXmpSha256 && { existingXmpSha256 }),
+      ...(warning && { warning }),
       conflicts,
       xmpSha256: sha256Text(xml),
       ...(includeXml && { xml })
@@ -133,6 +153,7 @@ export async function planLightroomSync(project, options = {}) {
     withRating,
     existingCount,
     conflictCount,
+    warningCount,
     items
   };
 }
@@ -166,6 +187,7 @@ export async function exportSidecarBundle(project, outDir, options = {}) {
     withRating: plan.withRating,
     existingCount: plan.existingCount,
     conflictCount: plan.conflictCount,
+    ...(plan.warningCount && { warningCount: plan.warningCount }),
     note: 'Isolated non-destructive Lightroom XMP Sidecar batch. Review conflicts before copying beside RAW files or importing via lightroom-mcp.',
     items: manifestItems
   };

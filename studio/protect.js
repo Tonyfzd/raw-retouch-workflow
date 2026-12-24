@@ -1,11 +1,11 @@
 import sharp from 'sharp';
-import { open } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { detectSubject } from '../subject/model.js';
 import { edgeLift } from './edge-lift.js';
 import { detailWeight } from './adaptive.js';
 import { genres } from './ui/genres.js';
 import { checkTiff } from '../src/prepare.js';
+import { tagOutput } from '../src/icc16.js';
 
 export const MAX_REGIONS = 24;
 
@@ -52,46 +52,6 @@ export function normalizeRegions({ center, radius, regions } = {}, { auto = fals
     return [{ center: [center[0], center[1]], radius, op: 'add' }];
   }
   return [];
-}
-
-// libvips withIccProfile() transforms raw samples even when they are already
-// encoded in sRGB. Attach tag 34675 without a second colour conversion. Only
-// handle our own, newly encoded single-page classic TIFF, never an input file.
-async function tagOutput(file, profile) {
-  const handle = await open(file, 'r+');
-  try {
-    const read = async (offset, size) => {
-      const b = Buffer.alloc(size);
-      if ((await handle.read(b, 0, size, offset)).bytesRead !== size) throw Error('Truncated TIFF');
-      return b;
-    };
-    const header = await read(0, 8);
-    if (header.readUInt32LE(0) !== 0x002a4949) throw Error('Unsupported TIFF layout');
-    const pos = header.readUInt32LE(4);
-    const n = (await read(pos, 2)).readUInt16LE();
-    if (!n || n > 256) throw Error('Unexpected TIFF directory');
-    const entries = await read(pos + 2, 12 * n + 4);
-    if (entries.readUInt32LE(n * 12)) throw Error('Unexpected multi-page output');
-    let i = 0;
-    while (i < n * 12 && entries.readUInt16LE(i) < 34675) i += 12;
-    if (entries.readUInt16LE(i) === 34675) throw Error('Output already tagged');
-    const size = (await handle.stat()).size;
-    const offset = size + size % 2;
-    const dir = Buffer.alloc(2 + entries.length + 12);
-    dir.writeUInt16LE(n + 1);
-    entries.copy(dir, 2, 0, i);
-    dir.writeUInt16LE(34675, i + 2);
-    dir.writeUInt16LE(7, i + 4); // UNDEFINED
-    dir.writeUInt32LE(profile.length, i + 6);
-    dir.writeUInt32LE(offset + dir.length, i + 10);
-    entries.copy(dir, i + 14, i);
-    const data = Buffer.concat([dir, profile]);
-    if ((await handle.write(data, 0, data.length, offset)).bytesWritten !== data.length) throw Error('Incomplete profile');
-    header.writeUInt32LE(offset, 4);
-    if ((await handle.write(header, 4, 4, 4)).bytesWritten !== 4) throw Error('Incomplete TIFF header');
-  } finally {
-    await handle.close();
-  }
 }
 
 const AI_SIDE = 320;

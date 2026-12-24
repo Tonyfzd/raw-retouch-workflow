@@ -3,19 +3,20 @@
 // verification for every package, downgrade protection, and zero local path leaks in manifests.
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 
 export const UPDATE_SCHEMA = 'ShibaRAW-update-manifest';
 export const UPDATE_SCHEMA_VERSION = 1;
 export const ROLLBACK_SCHEMA = 'ShibaRAW-rollback-snapshot';
+export const MAX_MANIFEST_BYTES = 256 * 1024;
 
-const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/;
+const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const SAFE_FILENAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const PLATFORMS = new Set(['win32', 'darwin', 'linux']);
 const ARCHES = new Set(['x64', 'arm64', 'universal']);
-const FORMATS = new Set(['nsis-exe', 'msi', 'dmg', 'zip', 'tar.gz', 'appimage']);
+const FORMATS = new Set(['nsis-exe', 'portable', 'msi', 'dmg', 'zip', 'tar.gz', 'appimage']);
 
 export function parseSemver(input) {
   if (typeof input !== 'string') throw Error('版本号必须是字符串 / Version must be a string');
@@ -54,11 +55,14 @@ export function compareSemver(a, b) {
   return 0;
 }
 
-export async function sha256File(filePath) {
+export async function sha256File(filePath, { maxBytes } = {}) {
   const hash = createHash('sha256');
   let bytes = 0;
   for await (const chunk of createReadStream(filePath)) {
     bytes += chunk.length;
+    if (maxBytes !== undefined && bytes > maxBytes) {
+      throw Error(`文件大小超出预期 (${maxBytes} B) / File size exceeded expected limit`);
+    }
     hash.update(chunk);
   }
   return { sha256: hash.digest('hex'), size: bytes };
@@ -70,8 +74,11 @@ export function verifyUpdateManifest(manifest) {
     throw Error('不支持的更新清单格式 / Unsupported update manifest schema');
   }
   parseSemver(manifest.version);
-  if (manifest.previousVersion) parseSemver(manifest.previousVersion);
-  if (!['stable', 'beta', 'alpha'].includes(manifest.channel || 'stable')) {
+  if (manifest.previousVersion !== undefined && manifest.previousVersion !== '') {
+    parseSemver(manifest.previousVersion);
+  }
+  const channel = manifest.channel === undefined ? 'stable' : manifest.channel;
+  if (typeof channel !== 'string' || !['stable', 'beta', 'alpha'].includes(channel)) {
     throw Error('无效的发布通道 / Invalid release channel');
   }
   if (manifest.notes !== undefined && (typeof manifest.notes !== 'string' || manifest.notes.length > 4000)) {
@@ -80,6 +87,7 @@ export function verifyUpdateManifest(manifest) {
   if (!Array.isArray(manifest.artifacts) || !manifest.artifacts.length || manifest.artifacts.length > 32) {
     throw Error('更新清单缺少有效安装包记录 / Update manifest must contain 1-32 artifacts');
   }
+  const seenKeys = new Set();
   for (const art of manifest.artifacts) {
     if (!art || typeof art !== 'object') throw Error('安装包条目无效 / Invalid artifact entry');
     if (!PLATFORMS.has(art.platform)) throw Error(`不支持的平台 / Unsupported platform: ${art.platform}`);
@@ -88,6 +96,11 @@ export function verifyUpdateManifest(manifest) {
     if (typeof art.filename !== 'string' || !SAFE_FILENAME_RE.test(art.filename) || art.filename.includes('..')) {
       throw Error(`非法安装包文件名 / Unsafe artifact filename: ${art.filename}`);
     }
+    const key = `${art.platform}:${art.arch}:${art.filename}`;
+    if (seenKeys.has(key)) {
+      throw Error(`重复的安装包条目 / Duplicate artifact filename: ${art.filename}`);
+    }
+    seenKeys.add(key);
     if (!Number.isSafeInteger(art.size) || art.size <= 0) {
       throw Error(`无效的安装包大小 / Invalid artifact size for ${art.filename}`);
     }
@@ -140,11 +153,27 @@ export function buildUpdateManifest({
   return manifest;
 }
 
-export function matchArtifact(manifest, { platform = process.platform, arch = process.arch } = {}) {
+export function matchArtifact(manifest, {
+  platform = process.platform,
+  arch = process.arch,
+  filename,
+  format
+} = {}) {
   verifyUpdateManifest(manifest);
-  return manifest.artifacts.find(a => a.platform === platform && a.arch === arch)
-    || manifest.artifacts.find(a => a.platform === platform && a.arch === 'universal')
-    || null;
+  const exact = manifest.artifacts.filter(a => a.platform === platform && a.arch === arch);
+  const pool = exact.length
+    ? exact
+    : manifest.artifacts.filter(a => a.platform === platform && a.arch === 'universal');
+  if (!pool.length) return null;
+  const byFormat = format ? pool.filter(a => a.format === format) : pool;
+  if (!byFormat.length) return null;
+  if (filename) {
+    const base = basename(filename);
+    const byName = byFormat.find(a => a.filename === base);
+    if (byName) return byName;
+    if (byFormat.length > 1) return null;
+  }
+  return byFormat[0];
 }
 
 export function planUpdate({
@@ -152,11 +181,13 @@ export function planUpdate({
   manifest,
   platform = process.platform,
   arch = process.arch,
+  format,
+  filename,
   allowRollback = false
 }) {
   verifyUpdateManifest(manifest);
   const cmp = compareSemver(manifest.version, currentVersion);
-  const artifact = matchArtifact(manifest, { platform, arch });
+  const artifact = matchArtifact(manifest, { platform, arch, format, filename });
   if (!artifact) {
     return {
       status: 'unsupported-platform',
@@ -202,13 +233,25 @@ export function planUpdate({
   };
 }
 
-export async function verifyOfflinePackage(packagePath, manifest, { platform = process.platform, arch = process.arch } = {}) {
+export async function verifyOfflinePackage(packagePath, manifest, {
+  platform = process.platform,
+  arch = process.arch,
+  format
+} = {}) {
   verifyUpdateManifest(manifest);
-  const artifact = matchArtifact(manifest, { platform, arch });
-  if (!artifact) throw Error(`清单中不包含 ${platform}/${arch} 安装包 / No matching artifact in manifest`);
-  const st = await stat(packagePath);
-  if (!st.isFile()) throw Error('离线包路径不是常规文件 / Offline package must be a regular file');
-  const actual = await sha256File(packagePath);
+  const fileBase = basename(packagePath);
+  const artifact = matchArtifact(manifest, { platform, arch, filename: fileBase, format });
+  if (!artifact) {
+    throw Error(`清单中不包含匹配的 ${platform}/${arch} 安装包 / No matching artifact in manifest for ${fileBase}`);
+  }
+  const st = await lstat(packagePath);
+  if (st.isSymbolicLink() || !st.isFile()) {
+    throw Error('离线包路径必须是常规文件且不能为符号链接 / Offline package must be a regular file (no symlinks)');
+  }
+  if (st.size !== artifact.size) {
+    throw Error(`离线更新包校验失败：期望大小 ${artifact.size} B，实际 ${st.size} B / Offline package size mismatch`);
+  }
+  const actual = await sha256File(packagePath, { maxBytes: artifact.size });
   const ok = actual.size === artifact.size && actual.sha256 === artifact.sha256;
   if (!ok) {
     throw Error(`离线更新包校验失败：期望 ${artifact.sha256.slice(0, 12)} (${artifact.size} B)，实际 ${actual.sha256.slice(0, 12)} (${actual.size} B)`);
@@ -219,7 +262,7 @@ export async function verifyOfflinePackage(packagePath, manifest, { platform = p
     platform: artifact.platform,
     arch: artifact.arch,
     format: artifact.format,
-    filename: basename(packagePath),
+    filename: fileBase,
     expectedFilename: artifact.filename,
     size: actual.size,
     sha256: actual.sha256
@@ -234,12 +277,26 @@ export async function createRollbackSnapshot({ targetDir, version, files = [] })
   const absDir = resolve(targetDir);
   await mkdir(absDir, { recursive: true });
   const entries = [];
+  const seenNames = new Set();
   for (const item of files) {
-    const filePath = typeof item === 'string' ? item : item.path;
-    const role = typeof item === 'string' ? 'bundle' : (item.role || 'bundle');
+    const filePath = typeof item === 'string' ? item : item?.path;
+    const role = typeof item === 'string' ? 'bundle' : (item?.role || 'bundle');
+    if (typeof filePath !== 'string' || !filePath.trim()) {
+      throw Error('无效的快照文件路径 / Invalid snapshot file path');
+    }
     const name = basename(filePath);
-    if (!SAFE_FILENAME_RE.test(name)) throw Error(`非法快照文件名 / Unsafe snapshot filename: ${name}`);
-    const digest = await sha256File(filePath);
+    if (!SAFE_FILENAME_RE.test(name) || name.includes('..') || name === 'rollback-manifest.json') {
+      throw Error(`非法快照文件名 / Unsafe snapshot filename: ${name}`);
+    }
+    if (seenNames.has(name)) {
+      throw Error(`快照包含重复文件名 / Duplicate snapshot filename: ${name}`);
+    }
+    seenNames.add(name);
+    const st = await lstat(filePath);
+    if (st.isSymbolicLink() || !st.isFile() || !Number.isSafeInteger(st.size) || st.size <= 0) {
+      throw Error(`快照文件必须是有效的非空常规文件 / Snapshot file must be a non-empty regular file: ${name}`);
+    }
+    const digest = await sha256File(filePath, { maxBytes: st.size });
     entries.push({ filename: name, role, size: digest.size, sha256: digest.sha256 });
   }
   const snapshot = {
@@ -258,18 +315,43 @@ export async function createRollbackSnapshot({ targetDir, version, files = [] })
 
 export async function verifyRollbackSnapshot(snapshotDir, filesDir = snapshotDir) {
   const manifestPath = join(resolve(snapshotDir), 'rollback-manifest.json');
+  const mStat = await lstat(manifestPath);
+  if (mStat.isSymbolicLink() || !mStat.isFile() || mStat.size > MAX_MANIFEST_BYTES) {
+    throw Error('无效的离线回滚清单 / Invalid rollback snapshot manifest');
+  }
   const raw = JSON.parse(await readFile(manifestPath, 'utf8'));
-  if (raw.schema !== ROLLBACK_SCHEMA || raw.schemaVersion !== 1 || !Array.isArray(raw.files) || !raw.files.length) {
+  if (!raw || typeof raw !== 'object' || raw.schema !== ROLLBACK_SCHEMA || raw.schemaVersion !== 1 || !Array.isArray(raw.files) || !raw.files.length) {
     throw Error('无效的离线回滚清单 / Invalid rollback snapshot manifest');
   }
   parseSemver(raw.version);
   const checked = [];
+  const seenNames = new Set();
   for (const entry of raw.files) {
-    if (!SAFE_FILENAME_RE.test(entry.filename) || !SHA256_RE.test(entry.sha256)) {
-      throw Error(`回滚清单条目异常 / Corrupted rollback entry: ${entry.filename}`);
+    if (
+      !entry ||
+      typeof entry !== 'object' ||
+      typeof entry.filename !== 'string' ||
+      !SAFE_FILENAME_RE.test(entry.filename) ||
+      entry.filename.includes('..') ||
+      entry.filename === 'rollback-manifest.json' ||
+      seenNames.has(entry.filename) ||
+      !Number.isSafeInteger(entry.size) ||
+      entry.size <= 0 ||
+      typeof entry.sha256 !== 'string' ||
+      !SHA256_RE.test(entry.sha256)
+    ) {
+      throw Error(`回滚清单条目异常 / Corrupted rollback entry: ${entry?.filename}`);
     }
+    seenNames.add(entry.filename);
     const target = join(resolve(filesDir), entry.filename);
-    const actual = await sha256File(target);
+    const st = await lstat(target);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      throw Error(`回滚文件不能为符号链接或非常规文件 / Rollback file must be a regular file (no symlinks): ${entry.filename}`);
+    }
+    if (st.size !== entry.size) {
+      throw Error(`回滚文件大小校验失败 / Rollback file size mismatch: ${entry.filename}`);
+    }
+    const actual = await sha256File(target, { maxBytes: entry.size });
     if (actual.size !== entry.size || actual.sha256 !== entry.sha256) {
       throw Error(`回滚文件校验失败 / Rollback file checksum mismatch: ${entry.filename}`);
     }

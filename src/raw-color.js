@@ -177,13 +177,14 @@ function solveColorMatrix(srcLin, refLin, weights, lambda = 0.08, monochrome = f
 async function prepareRef(refInput, flip) {
   let img = sharp(refInput);
   const meta = await img.metadata();
-  if (meta.orientation && meta.orientation !== 1) img = img.autoOrient();
+  const hasExifOrient = Boolean(meta.orientation && meta.orientation !== 1);
+  if (hasExifOrient) img = img.autoOrient();
   else if (meta.width >= meta.height && [3, 5, 6].includes(flip)) {
     img = img.rotate(({ 3: 180, 5: 270, 6: 90 })[flip]);
   }
-  const rotated = (!meta.orientation || meta.orientation === 1) && meta.width >= meta.height && (flip === 5 || flip === 6);
-  const orientedW = meta.autoOrient?.width || (rotated ? meta.height : meta.width);
-  const orientedH = meta.autoOrient?.height || (rotated ? meta.width : meta.height);
+  const rotated = !hasExifOrient && meta.width >= meta.height && (flip === 5 || flip === 6);
+  const orientedW = hasExifOrient ? (meta.autoOrient?.width ?? meta.width) : (rotated ? meta.height : meta.width);
+  const orientedH = hasExifOrient ? (meta.autoOrient?.height ?? meta.height) : (rotated ? meta.width : meta.height);
   return { img, width: orientedW, height: orientedH };
 }
 

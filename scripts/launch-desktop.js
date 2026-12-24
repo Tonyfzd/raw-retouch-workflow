@@ -42,16 +42,29 @@ export function resolveDesktopBrowser(platform = process.platform, env = process
 }
 
 export function resolveLauncherStrategy({ platform = process.platform, repoDir = rootDir, env = process.env } = {}) {
-  const electronBin = join(
-    repoDir,
-    'desktop',
-    'node_modules',
-    '.bin',
-    platform === 'win32' ? 'electron.cmd' : 'electron'
-  );
-  if (existsSync(electronBin)) {
-    return { mode: 'electron', bin: electronBin, cwd: join(repoDir, 'desktop'), args: ['.'] };
+  const desktopDir = join(repoDir, 'desktop');
+  const electronPkgDir = join(desktopDir, 'node_modules', 'electron');
+  const electronDistBin = platform === 'win32'
+    ? join(electronPkgDir, 'dist', 'electron.exe')
+    : platform === 'darwin'
+      ? join(electronPkgDir, 'dist', 'Electron.app', 'Contents', 'MacOS', 'Electron')
+      : join(electronPkgDir, 'dist', 'electron');
+
+  // Prefer the real Electron executable directly so Windows never spawns `.cmd` (avoids EINVAL without shell: true).
+  if (existsSync(electronDistBin)) {
+    return { mode: 'electron', bin: electronDistBin, cwd: desktopDir, args: ['.'] };
   }
+  const electronCli = join(electronPkgDir, 'cli.js');
+  if (existsSync(electronCli)) {
+    return { mode: 'electron', bin: process.execPath, cwd: desktopDir, args: [electronCli, '.'] };
+  }
+  if (platform !== 'win32') {
+    const electronBin = join(desktopDir, 'node_modules', '.bin', 'electron');
+    if (existsSync(electronBin)) {
+      return { mode: 'electron', bin: electronBin, cwd: desktopDir, args: ['.'] };
+    }
+  }
+
   const browser = resolveDesktopBrowser(platform, env);
   if (browser) return browser;
   return { mode: 'default-browser', bin: null, args: () => [] };
@@ -60,20 +73,23 @@ export function resolveLauncherStrategy({ platform = process.platform, repoDir =
 export function shortcutSpec({ platform = process.platform, repoDir = rootDir, outDir = join(homedir(), 'Desktop') } = {}) {
   if (platform === 'win32') {
     const file = join(outDir, 'ShibaRAW.cmd');
+    const safeRepo = String(repoDir).replace(/%/g, '%%');
     const content = [
       '@echo off',
+      'chcp 65001 >nul',
       'setlocal',
-      `cd /d "${repoDir}"`,
+      `cd /d "${safeRepo}"`,
       'node scripts\\launch-desktop.js %*',
       ''
     ].join('\r\n');
     return { file, content, executable: false };
   }
   const file = join(outDir, platform === 'darwin' ? 'ShibaRAW.command' : 'ShibaRAW.sh');
+  const safeRepo = `'${String(repoDir).replace(/'/g, `'\\''`)}'`;
   const content = [
     '#!/usr/bin/env bash',
     'set -e',
-    `cd "${repoDir.replace(/"/g, '\\"')}"`,
+    `cd ${safeRepo}`,
     'exec node scripts/launch-desktop.js "$@"',
     ''
   ].join('\n');
@@ -105,10 +121,16 @@ async function main() {
   }
 
   if (strategy.mode === 'electron') {
+    const env = { ...process.env, SHIBA_DESKTOP: '1' };
+    if (values.source) env.SHIBA_SOURCE_DIR = resolve(values.source);
     const child = spawn(strategy.bin, strategy.args, {
       cwd: strategy.cwd,
       stdio: 'inherit',
-      env: { ...process.env, SHIBA_DESKTOP: '1' }
+      env
+    });
+    child.once('error', err => {
+      console.error('Failed to launch ShibaRAW Electron desktop shell:', err.message);
+      process.exitCode = 1;
     });
     child.once('exit', code => process.exit(code ?? 0));
     return;
@@ -128,15 +150,23 @@ async function main() {
     open: strategy.mode === 'default-browser'
   });
   console.log(`ShibaRAW Desktop (${strategy.mode}) · ${url} · Ctrl+C 停止服务`);
-  for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => server.close());
+  for (const sig of ['SIGINT', 'SIGTERM']) {
+    process.once(sig, () => {
+      server.close();
+      server.closeAllConnections?.();
+    });
+  }
 
   if (strategy.mode === 'app-window') {
     const win = spawn(strategy.bin, strategy.args(url), { detached: true, stdio: 'ignore', windowsHide: false });
+    win.once('error', err => {
+      console.error('Failed to open standalone desktop window:', err.message);
+    });
     win.unref();
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch(err => {
     console.error(err.message);
     process.exitCode = 1;

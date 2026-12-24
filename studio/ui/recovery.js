@@ -20,7 +20,7 @@ export function recoveryDialog({ frame, candidate, convert, english, esc, btn, p
   <div class="recovery-actions">
     ${convertHtml}
     <label class="recovery-file" for="dngFile">${t('手动选择现成 DNG', 'Choose Existing DNG')}</label>
-    <input type="file" accept=".dng" id="dngFile" class="recovery-input">
+    <input type="file" accept=".dng" id="dngFile" name="dngFile" class="recovery-input">
   </div>
 </section>`;
   }

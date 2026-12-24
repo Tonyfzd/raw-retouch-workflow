@@ -3,7 +3,7 @@
 // using O(N) separable box filters: full-resolution luminance Y guides chrominance
 // (Cb/Cr) to suppress high-ISO color blotches without color bleeding across edges,
 // paired with a gentle edge-preserving self-guided luma pass.
-import sharp from 'sharp';
+import { readSrgb16Raw, writeSrgb16Tiff } from './icc16.js';
 
 // Separable O(N) sliding-window mean filter with edge clamping.
 function boxMean(src, w, h, r, tmp, dst) {
@@ -37,7 +37,7 @@ function boxMean(src, w, h, r, tmp, dst) {
 }
 
 // Single-channel guided filter with optional secondary variance floor (preserves isoluminant color edges).
-export function guidedFilter1D(I, p, w, h, r, eps, extraVar = null) {
+export function guidedFilter1D(I, p, w, h, r, eps, extraVar = null, pre = p) {
   const n = w * h;
   const tmp = new Float32Array(n);
   const meanI = new Float32Array(n);
@@ -81,7 +81,7 @@ export function guidedFilter1D(I, p, w, h, r, eps, extraVar = null) {
     if (extraVar) {
       // Blend toward local pre-cleaned chroma only across real isoluminant color edges.
       const edgeW = Math.min(1, extraVar[i] / (extraVar[i] + eps * 2));
-      out[i] = v * (1 - edgeW) + p[i] * edgeW;
+      out[i] = v * (1 - edgeW) + pre[i] * edgeW;
     } else {
       out[i] = v;
     }
@@ -133,8 +133,8 @@ export function chromaGuidedDenoise16(pixels16, width, height, opts = {}) {
   // Self-guided chroma with luminance + pre-smoothed chroma edge guidance avoids isoluminant bleed.
   const cbEdge = smoothVariance(Cb, width, height, 2, 3);
   const crEdge = smoothVariance(Cr, width, height, 2, 3);
-  const cbClean = guidedFilter1D(Y, Cb, width, height, chromaRadius, chromaEps, cbEdge.variance);
-  const crClean = guidedFilter1D(Y, Cr, width, height, chromaRadius, chromaEps, crEdge.variance);
+  const cbClean = guidedFilter1D(Y, Cb, width, height, chromaRadius, chromaEps, cbEdge.variance, cbEdge.pre);
+  const crClean = guidedFilter1D(Y, Cr, width, height, chromaRadius, chromaEps, crEdge.variance, crEdge.pre);
   // Conservative self-guided luminance smoothing preserves micro-edges and filmic grain.
   const ySmooth = lumaMix > 0 ? guidedFilter1D(Y, Y, width, height, lumaRadius, lumaEps) : Y;
 
@@ -153,13 +153,9 @@ export function chromaGuidedDenoise16(pixels16, width, height, opts = {}) {
 }
 
 export async function runChromaGuided(inputFile, outputFile, opts = {}) {
-  const { data, info: { width, height, channels } } = await sharp(inputFile)
-    .toColourspace('rgb16').raw({ depth: 'ushort' }).toBuffer({ resolveWithObject: true });
+  const { pixels, width, height, channels } = await readSrgb16Raw(inputFile);
   if (channels !== 3) throw Error('Guided chroma denoise requires 3-channel RGB');
-  const pixels = new Uint16Array(data.buffer, data.byteOffset, data.byteLength / 2);
   chromaGuidedDenoise16(pixels, width, height, opts);
-  await sharp(pixels, { raw: { width, height, channels: 3 } })
-    .toColourspace('rgb16').withIccProfile('srgb')
-    .tiff({ compression: 'lzw' }).toFile(outputFile);
+  await writeSrgb16Tiff(pixels, width, height, outputFile);
   return { file: outputFile, warnings: [] };
 }

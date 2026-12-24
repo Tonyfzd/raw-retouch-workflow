@@ -157,21 +157,24 @@ test('v2.0 offline-first updater validates manifests, blocks HTTP/downgrades, ve
 
 test('v2.0 desktop launcher strategy, shortcut specs and Studio /models + openFolder HTTP endpoints work end-to-end', async t => {
   const root = await mkdtemp(join(tmpdir(), 'shiba-v20-studio-'));
-  const photoDir = join(root, 'MyShoot');
+  const externalBase = await mkdtemp(join(tmpdir(), 'shiba-v20-photos-'));
+  const photoDir = join(externalBase, 'MyShoot');
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 4 }));
+  t.after(() => rm(externalBase, { recursive: true, force: true, maxRetries: 4 }));
 
-  // Launcher strategy & shortcut specs
+  // Launcher strategy & shortcut specs (UTF-8 Windows + POSIX single-quote safety)
   const strategy = resolveLauncherStrategy({ repoDir: root });
   assert.ok(['electron', 'app-window', 'default-browser'].includes(strategy.mode));
-  const winShortcut = shortcutSpec({ platform: 'win32', repoDir: root, outDir: root });
+  const winShortcut = shortcutSpec({ platform: 'win32', repoDir: 'D:\\修图\\100%raw', outDir: root });
   assert.ok(winShortcut.file.endsWith('ShibaRAW.cmd'));
-  assert.ok(winShortcut.content.includes('launch-desktop.js'));
-  const macShortcut = shortcutSpec({ platform: 'darwin', repoDir: root, outDir: root });
+  assert.ok(winShortcut.content.includes('chcp 65001'));
+  assert.ok(winShortcut.content.includes('100%%raw'));
+  const macShortcut = shortcutSpec({ platform: 'darwin', repoDir: "/Users/test/$HOME/it's", outDir: root });
   assert.ok(macShortcut.file.endsWith('ShibaRAW.command'));
   assert.equal(macShortcut.executable, true);
+  assert.ok(macShortcut.content.includes("'/Users/test/$HOME/it'\\''s'"));
 
-  // Seed a local read-only photo folder
-  await sharp({ create: { width: 1, height: 1, channels: 3, background: { r: 0, g: 0, b: 0 } } }).jpeg().toBuffer();
+  // Seed an external local read-only photo folder
   await import('node:fs/promises').then(fs => fs.mkdir(photoDir, { recursive: true }));
   const photoFile = await makeJpeg(join(photoDir, 'DSC_0001.jpg'), [120, 130, 145]);
   const origBytes = await readFile(photoFile);
@@ -194,6 +197,19 @@ test('v2.0 desktop launcher strategy, shortcut specs and Studio /models + openFo
   const rRes = await fetch(url + '/runtime');
   assert.equal(rRes.status, 200);
 
+  // Reject prototype-chain model names cleanly without polluting Object.prototype
+  const protoRes = await post('/action', { op: 'installModel', model: '__proto__' });
+  assert.equal(protoRes.status, 400);
+  assert.equal(({}).active, undefined);
+  const toStrRes = await post('/action', { op: 'verifyModel', model: 'toString' });
+  assert.equal(toStrRes.status, 400);
+
+  // Reject Windows UNC paths and Studio's own root directory in openFolder
+  const uncRes = await post('/action', { op: 'openFolder', folderPath: '\\\\attacker\\share' });
+  assert.equal(uncRes.status, 400);
+  const selfRes = await post('/action', { op: 'openFolder', folderPath: root });
+  assert.equal(selfRes.status, 400);
+
   // POST /action openFolder creates read-only project without modifying source folder
   const openRes = await post('/action', { op: 'openFolder', folderPath: photoDir });
   assert.equal(openRes.status, 200);
@@ -201,9 +217,27 @@ test('v2.0 desktop launcher strategy, shortcut specs and Studio /models + openFo
   assert.equal(opened.name, 'MyShoot');
   assert.equal(opened.count, 1);
 
-  // Reject relative path and empty directory
+  // Reject relative path
   const badRes = await post('/action', { op: 'openFolder', folderPath: 'relative/path' });
   assert.equal(badRes.status, 400);
+
+  // Multi-format updater manifest (dmg + zip + portable) & strict semver/channel validation
+  const zipBytes = Buffer.from('mac-zip-payload');
+  const dmgBytes = Buffer.from('mac-dmg-payload');
+  const zipPath = join(externalBase, 'ShibaRAW-2.0.0-arm64.zip');
+  await writeFile(zipPath, zipBytes);
+  const multi = buildUpdateManifest({
+    version: '2.0.0',
+    artifacts: [
+      { platform: 'darwin', arch: 'arm64', format: 'dmg', filename: 'ShibaRAW-2.0.0-arm64.dmg', size: dmgBytes.length, sha256: createHash('sha256').update(dmgBytes).digest('hex') },
+      { platform: 'darwin', arch: 'arm64', format: 'zip', filename: 'ShibaRAW-2.0.0-arm64.zip', size: zipBytes.length, sha256: createHash('sha256').update(zipBytes).digest('hex') },
+      { platform: 'win32', arch: 'x64', format: 'portable', filename: 'ShibaRAW-2.0.0-portable.exe', size: 10, sha256: 'a'.repeat(64) }
+    ]
+  });
+  const verifiedZip = await verifyOfflinePackage(zipPath, multi, { platform: 'darwin', arch: 'arm64' });
+  assert.equal(verifiedZip.format, 'zip');
+  assert.throws(() => compareSemver('2.0.0-alpha..1', '2.0.0'), /Invalid semver/i);
+  assert.throws(() => buildUpdateManifest({ version: '2.0.0', channel: '', artifacts: multi.artifacts }), /Invalid release channel/i);
 
   // Wait for background scan job to finish cleanly before temp dir cleanup
   const p = book.project(opened.id);

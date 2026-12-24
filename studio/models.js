@@ -3,17 +3,31 @@
 // reports hardware acceleration (DirectML / CoreML / native CPU / WASM), memory & disk headroom,
 // and performs safe install, integrity verification, and disk reclamation without touching photos.
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync } from 'node:fs';
+import { createReadStream, existsSync, lstatSync } from 'node:fs';
 import { readFile, statfs, unlink } from 'node:fs/promises';
 import { cpus, freemem, totalmem } from 'node:os';
-import { isAbsolute, resolve } from 'node:path';
+import { isAbsolute, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { DENOISE_MODELS, hasNativeOrt, hasOrtRuntime, hasWebOrt, isModelInstalled } from '../denoise/models.js';
-import { digest as U2NET_DIGEST, installed as u2netInstalled, model as U2NET_FILE, size as U2NET_SIZE } from '../subject/model.js';
-import { detectSystemProxy } from '../scripts/setup-denoise.js';
+import { DENOISE_MODELS, hasNativeOrt, hasOrtRuntime, hasWebOrt, isModelInstalled, modelsDir } from '../denoise/models.js';
+import { digest as U2NET_DIGEST, installed as u2netInstalled, modelFile as u2netModelFile, size as U2NET_SIZE } from '../subject/model.js';
+import { buildProxyEnv } from '../scripts/setup-denoise.js';
 
-const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+async function loadAppVersion() {
+  const candidates = [
+    new URL('../package.json', import.meta.url),
+    new URL('../desktop/package.json', import.meta.url)
+  ];
+  for (const url of candidates) {
+    try {
+      const parsed = JSON.parse(await readFile(url, 'utf8'));
+      if (typeof parsed?.version === 'string' && parsed.version.trim()) return parsed.version.trim();
+    } catch {}
+  }
+  return '2.0.0';
+}
+
+const appVersion = await loadAppVersion();
 
 export const MANAGED_MODELS = Object.freeze({
   u2netp: Object.freeze({
@@ -21,7 +35,7 @@ export const MANAGED_MODELS = Object.freeze({
     name: 'U²-NetP Subject Mask',
     category: 'subject',
     license: 'Apache-2.0',
-    file: U2NET_FILE,
+    get file() { return u2netModelFile(); },
     size: U2NET_SIZE,
     digest: U2NET_DIGEST,
     ramHintMb: 380,
@@ -35,7 +49,7 @@ export const MANAGED_MODELS = Object.freeze({
     name: DENOISE_MODELS.drunet.name,
     category: 'denoise',
     license: 'MIT',
-    file: DENOISE_MODELS.drunet.file,
+    get file() { return DENOISE_MODELS.drunet.file; },
     size: DENOISE_MODELS.drunet.size,
     digest: DENOISE_MODELS.drunet.digest,
     ramHintMb: 1750,
@@ -49,7 +63,7 @@ export const MANAGED_MODELS = Object.freeze({
     name: DENOISE_MODELS.scunet_onnx.name,
     category: 'denoise',
     license: 'MIT / Apache-2.0',
-    file: DENOISE_MODELS.scunet_onnx.file,
+    get file() { return DENOISE_MODELS.scunet_onnx.file; },
     size: DENOISE_MODELS.scunet_onnx.size,
     digest: DENOISE_MODELS.scunet_onnx.digest,
     ramHintMb: 1650,
@@ -60,13 +74,36 @@ export const MANAGED_MODELS = Object.freeze({
   })
 });
 
-export function detectAcceleration({ platform = process.platform, native = hasNativeOrt(), web = hasWebOrt() } = {}) {
+function getManagedSpec(id) {
+  if (typeof id !== 'string' || !Object.hasOwn(MANAGED_MODELS, id)) {
+    throw Error('未知的受管模型 / Unknown managed model: ' + id);
+  }
+  return MANAGED_MODELS[id];
+}
+
+function hasSubjectOrt() {
+  return existsSync(new URL('../subject/node_modules/onnxruntime-web/package.json', import.meta.url));
+}
+
+function isRuntimeReady(spec) {
+  return spec.runtimeNeed === 'subject' ? hasSubjectOrt() : hasOrtRuntime();
+}
+
+export function detectAcceleration({
+  platform = process.platform,
+  arch = process.arch,
+  native = hasNativeOrt(),
+  web = hasWebOrt()
+} = {}) {
   if (native) {
     if (platform === 'win32') {
       return { backend: 'directml', label: 'DirectML GPU (Native ONNX)', hasNativeOrt: true, hasWebOrt: web, gpuAccelerated: true };
     }
     if (platform === 'darwin') {
-      return { backend: 'coreml', label: 'CoreML / Apple Silicon (Native ONNX)', hasNativeOrt: true, hasWebOrt: web, gpuAccelerated: true };
+      const label = arch === 'arm64'
+        ? 'CoreML / Apple Silicon (Native ONNX)'
+        : 'CoreML / macOS Intel (Native ONNX)';
+      return { backend: 'coreml', label, hasNativeOrt: true, hasWebOrt: web, gpuAccelerated: true };
     }
     return { backend: 'cpu-native', label: 'Multi-Thread Native CPU (ONNX)', hasNativeOrt: true, hasWebOrt: web, gpuAccelerated: false };
   }
@@ -80,6 +117,19 @@ function modelFileStat(spec, overrideFile) {
   const target = overrideFile || spec.file;
   const st = lstatSync(target, { throwIfNoEntry: false });
   return { target, st, filePresent: Boolean(st?.isFile()) };
+}
+
+async function hashFileBounded(target, expectedSize) {
+  const hash = createHash('sha256');
+  let bytesRead = 0;
+  for await (const chunk of createReadStream(target)) {
+    bytesRead += chunk.length;
+    if (bytesRead > expectedSize) {
+      throw Error('File size exceeded expected model size during verification');
+    }
+    hash.update(chunk);
+  }
+  return { bytesRead, sha256: hash.digest('hex') };
 }
 
 export async function inspectEnvironment({
@@ -99,12 +149,12 @@ export async function inspectEnvironment({
     } catch {}
   }
   const accel = detectAcceleration();
-  const hasSubjectOrt = existsSync(new URL('../subject/node_modules/onnxruntime-web/package.json', import.meta.url));
-  const hasDenoiseOrt = hasOrtRuntime();
+  const subjectOrt = hasSubjectOrt();
+  const denoiseOrt = hasOrtRuntime();
   const models = Object.values(MANAGED_MODELS).map(spec => {
     const { st, filePresent } = modelFileStat(spec);
-    const live = installState[spec.id] || {};
-    const runtimeReady = spec.runtimeNeed === 'subject' ? hasSubjectOrt : hasDenoiseOrt;
+    const live = Object.hasOwn(installState, spec.id) ? installState[spec.id] : {};
+    const runtimeReady = spec.runtimeNeed === 'subject' ? subjectOrt : denoiseOrt;
     const ready = spec.id === 'u2netp'
       ? u2netInstalled()
       : isModelInstalled(spec.id);
@@ -133,7 +183,7 @@ export async function inspectEnvironment({
 
   const waifuConfigured = Boolean(env.RETOUCH_MODEL && isAbsolute(env.RETOUCH_MODEL));
   return {
-    appVersion: pkg.version,
+    appVersion,
     nodeVersion: process.version,
     platform: process.platform,
     arch: process.arch,
@@ -159,42 +209,50 @@ export async function inspectEnvironment({
 }
 
 export async function verifyManagedModel(id, { overrideFile } = {}) {
-  const spec = MANAGED_MODELS[id];
-  if (!spec) throw Error('未知的受管模型 / Unknown managed model: ' + id);
+  const spec = getManagedSpec(id);
   const { target, st, filePresent } = modelFileStat(spec, overrideFile);
   if (!filePresent || st.isSymbolicLink()) {
     throw Error(`模型 ${spec.id} 尚未安装 / Model ${spec.id} is not installed`);
   }
-  const bytes = await readFile(target);
-  const sha256 = createHash('sha256').update(bytes).digest('hex');
-  const ok = bytes.length === spec.size && sha256 === spec.digest;
-  if (!ok) {
+  if (st.size !== spec.size) {
+    throw Error(`模型 ${spec.id} SHA-256 校验失败 / Checksum mismatch for ${spec.id}`);
+  }
+  let bytesRead, sha256;
+  try {
+    ({ bytesRead, sha256 } = await hashFileBounded(target, spec.size));
+  } catch {
+    throw Error(`模型 ${spec.id} SHA-256 校验失败 / Checksum mismatch for ${spec.id}`);
+  }
+  if (bytesRead !== spec.size || sha256 !== spec.digest) {
     throw Error(`模型 ${spec.id} SHA-256 校验失败 / Checksum mismatch for ${spec.id}`);
   }
   return {
     id: spec.id,
     name: spec.name,
     ok: true,
-    size: bytes.length,
+    size: bytesRead,
     expectedSize: spec.size,
     sha256
   };
 }
 
 export async function removeManagedModel(id, { overrideFile } = {}) {
-  const spec = MANAGED_MODELS[id];
-  if (!spec) throw Error('未知的受管模型 / Unknown managed model: ' + id);
+  const spec = getManagedSpec(id);
   const { target, st } = modelFileStat(spec, overrideFile);
   if (!st) return { id: spec.id, removed: false, freedBytes: 0 };
   if (!st.isFile() || st.isSymbolicLink()) {
     throw Error('拒绝删除非常规文件或符号链接 / Refusing to remove non-regular file or symlink');
   }
-  // Ensure default target stays strictly inside work/models/
+  // Ensure default target stays strictly inside the active models directory (with trailing separator)
   if (!overrideFile) {
-    const modelsRoot = resolve(import.meta.dirname, '../work/models');
+    const modelsRoot = resolve(modelsDir());
+    const rootWithSep = modelsRoot.endsWith(sep) ? modelsRoot : modelsRoot + sep;
     const resolvedTarget = resolve(fileURLToPath(spec.file));
-    if (!resolvedTarget.startsWith(modelsRoot)) {
-      throw Error('模型路径越界 / Model path outside work/models');
+    const inside = process.platform === 'win32'
+      ? resolvedTarget.toLowerCase().startsWith(rootWithSep.toLowerCase())
+      : resolvedTarget.startsWith(rootWithSep);
+    if (!inside) {
+      throw Error('模型路径越界 / Model path outside models directory');
     }
   }
   const freedBytes = st.size;
@@ -203,9 +261,10 @@ export async function removeManagedModel(id, { overrideFile } = {}) {
 }
 
 export function startModelInstall(id, stateMap, { onDone } = {}) {
-  const spec = MANAGED_MODELS[id];
-  if (!spec) throw Error('未知的受管模型 / Unknown managed model: ' + id);
-  const entry = stateMap[id] || (stateMap[id] = { active: false, received: 0, total: spec.size, error: '', child: null });
+  const spec = getManagedSpec(id);
+  const entry = Object.hasOwn(stateMap, id)
+    ? stateMap[id]
+    : (stateMap[id] = { active: false, received: 0, total: spec.size, error: '', child: null });
   const already = id === 'u2netp' ? u2netInstalled() : isModelInstalled(id);
   if (already) {
     entry.error = '';
@@ -216,18 +275,25 @@ export function startModelInstall(id, stateMap, { onDone } = {}) {
   }
   if (entry.active) return { id, installed: false, started: true };
 
+  const existingStat = lstatSync(spec.file, { throwIfNoEntry: false });
+  if (existingStat?.isFile() && existingStat.size === spec.size && !isRuntimeReady(spec)) {
+    entry.received = spec.size;
+    entry.total = spec.size;
+    entry.error = `模型权重 ${spec.id} 已就绪，但缺少 ONNX Runtime，请在终端运行 ${spec.setupCmd} / Model file present, but ONNX runtime is missing — run ${spec.setupCmd}`;
+    if (onDone) onDone(false, entry.error);
+    return { id, installed: false, started: false, runtimeMissing: true, error: entry.error };
+  }
+
   entry.active = true;
   entry.received = 0;
   entry.total = spec.size;
   entry.error = '';
 
-  const proxy = detectSystemProxy();
-  const env = { ...process.env, SHIBA_PROXY_REEXEC: '1' };
-  if (proxy) {
-    env.HTTPS_PROXY = env.HTTPS_PROXY || proxy;
-    env.HTTP_PROXY = env.HTTP_PROXY || proxy;
+  const { useEnvProxy, env } = buildProxyEnv(process.env);
+  if (process.versions.electron) {
+    env.ELECTRON_RUN_AS_NODE = '1';
   }
-  const args = proxy
+  const args = useEnvProxy
     ? ['--use-env-proxy', spec.script, ...spec.scriptArgs]
     : [spec.script, ...spec.scriptArgs];
 
@@ -235,6 +301,7 @@ export function startModelInstall(id, stateMap, { onDone } = {}) {
   entry.child = child;
   let outBuf = '';
   let errBuf = '';
+  let settled = false;
   const timer = setTimeout(() => { try { child.kill(); } catch {} }, 600_000);
 
   child.stdout.setEncoding('utf8');
@@ -256,14 +323,21 @@ export function startModelInstall(id, stateMap, { onDone } = {}) {
   });
 
   const finish = (ok, reason) => {
+    if (settled) return;
+    settled = true;
     clearTimeout(timer);
     if (entry.child === child) entry.child = null;
     entry.active = false;
     const fileOk = Boolean(lstatSync(spec.file, { throwIfNoEntry: false })?.size === spec.size);
     if (ok && fileOk) {
       entry.received = entry.total;
-      entry.error = '';
-      if (onDone) onDone(true);
+      if (!isRuntimeReady(spec)) {
+        entry.error = `模型权重 ${spec.id} 已下载并校验通过，但缺少 ONNX Runtime，请在终端运行 ${spec.setupCmd} / Model downloaded, but ONNX runtime is missing — run ${spec.setupCmd}`;
+        if (onDone) onDone(false, entry.error);
+      } else {
+        entry.error = '';
+        if (onDone) onDone(true);
+      }
     } else {
       const detail = String(reason || '').trim().split(/\r?\n/).find(l => l.trim() && !/^\s*at\s/.test(l)) || '';
       entry.error = detail

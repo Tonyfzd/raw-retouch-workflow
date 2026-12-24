@@ -15,7 +15,9 @@ const OUTPUT_FILES = ['natural.psd', 'natural.jpg', 'natural.tif'];
 const sha256File = async file => createHash('sha256').update(await readFile(file)).digest('hex');
 
 export function findMacPhotoshop(appsDir = '/Applications', env = process.env) {
-  const custom = typeof env?.RETOUCH_PHOTOSHOP_APP === 'string' ? env.RETOUCH_PHOTOSHOP_APP.trim() : '';
+  const custom = typeof env?.RETOUCH_PHOTOSHOP_APP === 'string'
+    ? env.RETOUCH_PHOTOSHOP_APP.trim().replace(/\/+$/, '')
+    : '';
   if (custom) {
     if (!custom.endsWith('.app') || !existsSync(custom)) return '';
     try {
@@ -74,6 +76,8 @@ export function photoshopFinishArgs(
   return [
     '-NoProfile',
     '-NonInteractive',
+    '-ExecutionPolicy',
+    'Bypass',
     '-File',
     script,
     '-Job',

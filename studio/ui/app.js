@@ -57,18 +57,25 @@ async function refreshQa(f,v,pt){
  }catch(e){if(ticket===qaTicket)toast(e.message)}
 }
 const chosen=new Set(['local','median']), pageSize=36, orders=new Map()
-let serial=0,toastTimer,prevWorking=0
+let serial=0,toastTimer,prevWorking=0,modelPollTimer=null,pickingFolder=false,pointerActive=false,composing=false,deferredRender=false
+function clearModelPoll(){if(modelPollTimer){clearInterval(modelPollTimer);modelPollTimer=null}}
 function notifyDone(projectName){
- if(localStorage.shibaNotify!=='1'||!document.hidden)return
+ if(localStorage.shibaNotify!=='1'||(!document.hidden&&document.hasFocus()))return
  const title=t('notifyDoneTitle'), bodyText=t('notifyDoneBody',{name:projectName||state.name||''})
  if(window.shibaDesktop?.notify){void window.shibaDesktop.notify(title,bodyText);return}
  if(typeof Notification!=='undefined'&&Notification.permission==='granted'){
   try{new Notification(title,{body:bodyText})}catch{}
  }
 }
+function isUserInteracting(){
+ if(quadDrag||pointerActive||composing)return true
+ const a=document.activeElement
+ return Boolean(a&&main.contains(a)&&(a.tagName==='SELECT'||a.type==='range'))
+}
 function toast(msg){clearTimeout(toastTimer);$('#toast').textContent=msg;$('#toast').classList.add('show');toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),4300)}
-function modal(body){dialog.innerHTML=btn('close',icon('cross'),'close',`aria-label="${esc(t('cancel'))}"`)+body;if(!dialog.open)dialog.showModal()}
+function modal(body){clearModelPoll();dialog.innerHTML=btn('close',icon('cross'),'close',`aria-label="${esc(t('cancel'))}"`)+body;if(!dialog.open)dialog.showModal()}
 dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close()})
+dialog.addEventListener('close',clearModelPoll)
 // Embedded browsers can silently dismiss native prompt/confirm dialogs.
 function ask(message,initial=null,limit=80){
  return new Promise(resolve=>{
@@ -101,8 +108,8 @@ async function api(path,data){
  if(!r.ok)throw Error(json.error||t('reqFailed'))
  return json
 }
-const path=route=>'/'+route+'?id='+id
-async function refresh(force=false){
+const path=route=>'/'+route+'?id='+encodeURIComponent(id)
+async function refresh(force=false,{skipRender=false}={}){
  const ticket=++serial
  const d=await api(path('state')+(force?'':'&rev='+state.rev))
  if(ticket!==serial||d.unchanged)return
@@ -117,6 +124,8 @@ async function refresh(force=false){
   toast(t('watermarkMissing'))
  }
  if(!health.engineState&&state.engineState)status()
+ if(skipRender||(!force&&isUserInteracting())){deferredRender=true;return}
+ deferredRender=false
  render()
 }
 async function action(op,args={}){
@@ -131,10 +140,12 @@ function reset(project){
  protection=null
  deliveryPrefs=deliveryDefaults()
  cullUndo=[]
+ prevWorking=0
+ deferredRender=false
  id=project;focus=1;tab='select';page=0;search='';filter='all';currentGroup=0;variant='';zoom=0;state={};main.scrollTop=0
 }
 function photo(f,type='thumb',v='',pt=null){
- return path('photo')+`&f=${f.id}&type=${type}&v=${v}`+(pt?`&x=${pt[0]}&y=${pt[1]}`:'')+(type==='final'?'&rev='+state.rev:'')
+ return path('photo')+`&f=${f.id}&type=${encodeURIComponent(type)}&v=${encodeURIComponent(v)}`+(pt?`&x=${pt[0]}&y=${pt[1]}`:'')+(type==='final'?'&rev='+state.rev:'')
 }
 const get=()=>state.items?.find(f=>f.id===focus)
 const busy=j=>['running','queued'].includes(j.status)
@@ -177,10 +188,10 @@ function status(){
 async function check(){health=await api('/health');status();if(tab==='lab')render()}
 function newProject(){
  modal(`<small>NEW PROJECT</small><h2>${t('newProjectTitle')}</h2><p>${t('newProjectNote')}</p>
- <input id="name" placeholder="${t('projectNamePlaceholder')}" maxlength="80" value="${esc(new Date().toLocaleDateString(getLang()==='en'?'en-US':'zh-CN'))} ${t('defaultShootSuffix')}">
+ <input id="name" name="projectName" aria-label="${esc(t('projectNamePlaceholder'))}" placeholder="${t('projectNamePlaceholder')}" maxlength="80" value="${esc(new Date().toLocaleDateString(getLang()==='en'?'en-US':'zh-CN'))} ${t('defaultShootSuffix')}">
  ${btn('upload',icon('plus')+' '+t('chooseAndImport'),'primary wide')}
  ${btn('openLocalFolder',icon('folder')+' '+t('openFolderBtn'),'wide')}
- <div class="folder-row"><input id="localFolderPath" name="localFolderPath" placeholder="${t('openFolderPathHint')}">${btn('submitFolderPath',t('openFolderGo'))}</div>
+ <div class="folder-row"><input id="localFolderPath" name="localFolderPath" aria-label="${esc(t('openFolderPathHint'))}" placeholder="${t('openFolderPathHint')}">${btn('submitFolderPath',t('openFolderGo'))}</div>
  <p>${t('supportedFormats')}</p>
  ${state.source?btn('source',icon('folder')+' '+t('directRead',{name:esc(state.source)}),'wide'):''}
  ${btn('demo',t('tryDemo12'),'wide')}<p>${t('directReadTip')}</p>`)
@@ -216,7 +227,7 @@ function detail(f){
  <h3 title="${esc(f.name)}">${esc(f.name)}</h3><span>${esc(f.camera)} ${['sensor','embedded'].includes(f.kind)?t('rawPreview')+(f.rawCompression?.label?esc(f.rawCompression.label)+' · ':''):''}${f.kind==='jpeg'?'JPEG '+esc(f.jpegQuality||'')+' · ':''}${f.width} × ${f.height}</span>
  ${exifText?`<div class="exif-bar">${esc(exifText)}</div>`:''}
  ${hints.map(h=>`<p class="warn">${esc(h)}</p>`).join('')}
- <div class="stars">${[1,2,3,4,5].map(i=>btn('star','★',i<=f.stars?'lit':'',`data-value="${i}"`)).join('')}</div>
+ <div class="stars">${[1,2,3,4,5].map(i=>btn('star','★',i<=f.stars?'lit':'',`data-value="${i}" aria-label="${esc(t('starRatingLabel',{n:i}))}" aria-pressed="${i<=f.stars}"`)).join('')}</div>
  <div class="seg">${Object.entries(M).map(([k,v])=>btn('mark',v,f.mark===k?'active':'',`data-value="${k}"`)).join('')}</div>
  <hr><div class="row"><small>${t('sharpnessTitle')}</small><div class="spacer"></div><em class="${f.suggest}">${L[f.suggest]}</em></div>
  ${metric(t('salientArea'),a.focus??'—',a.focus||0)}
@@ -232,8 +243,8 @@ function sheet(){
  const filters={all:t('filter_all'),pick:t('filter_pick'),edit:t('filter_edit'),hold:t('filter_hold'),skip:t('filter_skip'),soft:t('filter_soft'),pairs:t('filter_pairs'),star:t('filter_star')}
  if(currentGroup)filters.group=t('filter_group')
  return `<div class="workspace"><div class="library">
- <div class="toolbar"><input id="search" placeholder="${t('searchPlaceholder')}" value="${esc(search)}">
- <select id="sort">${['name','score','stars','group'].map(k=>`<option value="${k}" ${sort===k?'selected':''}>${t('sort_'+k)}</option>`).join('')}</select>
+ <div class="toolbar"><input id="search" name="search" aria-label="${esc(t('searchPlaceholder'))}" placeholder="${t('searchPlaceholder')}" value="${esc(search)}">
+ <select id="sort" name="sort" aria-label="${esc(t('sortLabel'))}">${['name','score','stars','group'].map(k=>`<option value="${k}" ${sort===k?'selected':''}>${t('sort_'+k)}</option>`).join('')}</select>
  <div class="spacer"></div>${btn('workflowModal',t('workflowBtn'))}${btn('consistencyModal',t('consistencyBtn'))}${btn('undoCull',t('undoCull'),'',cullUndo.length?'':'disabled')}${btn('import',t('importSel'))}${btn('save',t('exportSel'))}</div>
  <div class="filters">${Object.entries(filters).map(([k,v])=>btn('filter',v+' <span>'+all.filter(f=>k==='all'||k===f.mark||k===f.suggest||k==='pairs'&&f.similar>1||k==='star'&&f.stars>0||k==='group'&&f.group===currentGroup).length+'</span>',k===filter?'active':'',`data-value="${k}"`)).join('')}</div>
  <div class="grid">${data.slice(page*pageSize,(page+1)*pageSize).map(f=>{
@@ -287,13 +298,13 @@ function lab(){
  const addCount=strokes.filter(s=>s.op!=='subtract').length
  const subCount=strokes.length-addCount
  const ring=strokes.length&&!zoom?protectionOverlay(base,strokes):''
- const renderImg=v=>`<img class="proof" style="${zoom?`width:${Math.min(qa[v].width,850)*zoom}px;height:${Math.min(qa[v].height,650)*zoom}px`:''}" src="${photo(f,zoom?'crop':'view',v,pt)}">`
+ const renderImg=v=>`<img class="proof" alt="${esc(f.name)} · ${esc(label(v))}" style="${zoom?`width:${Math.min(qa[v].width,850)*zoom}px;height:${Math.min(qa[v].height,650)*zoom}px`:''}" src="${photo(f,zoom?'crop':'view',v,pt)}">`
  const dataRow=(name,sub)=>`<div class="metric">${name}<b>${sub}</b></div>`
  const isGrid=labLayout==='grid'&&vs.length>=2&&!draft?.picking
  const slots=isGrid?pickQuadVersions(vs,variant,quadSlots?.key===key?quadSlots.slots:null):[]
  const baseBadges=baselineBadges(f,t)
  return `<div class="workspace"><div class="library">
- <div class="toolbar"><b class="ellipsis">${esc(f.name)}</b>${btn('walk','‹','','data-value="-1"')}${btn('walk','›','','data-value="1"')}
+ <div class="toolbar"><b class="ellipsis">${esc(f.name)}</b>${btn('walk','‹','',`data-value="-1" aria-label="${esc(t('prevPhoto'))}"`)}${btn('walk','›','',`data-value="1" aria-label="${esc(t('nextPhoto'))}"`)}
  <div class="spacer"></div>${vs.length>=2?btn('labLayout',isGrid?t('viewSplit'):t('viewGrid'),isGrid?'active':''):''}${btn('blind',blind?t('revealNames'):t('blindMode'),blind?'active':'')}</div>
  <div class="filters">${vs.map(v=>btn('variant',esc(label(v))+(v===f.choice?' ✓':''),variant===v?'active':'',`data-value="${v}"`)).join('')}</div>
  ${base?(isGrid?quadGridHtml({frame:f,slots,allVersions:vs,activeVariant:variant,blind,zoom,pt,labelOf:label,photoUrl:photo,reviewQaFn:reviewQa,genre:reviewGenre(),baseQa:base,t,esc}):a.cropped?`<div class="compare" id="proof">${renderImg(variant)}<span class="tag right">${esc(label(variant))}</span></div>`:`<div class="compare" id="proof" style="--split:${split}%">
@@ -306,7 +317,7 @@ function lab(){
  <p>${isGrid?(zoom?t('quadDragHint'):t('quadHint')):a.cropped?t('cropHint'):t('labHint')}</p>
  <div class="row"><b>${a.width} × ${a.height}</b>${baseBadges.map(b=>`<span class="badge-chip">${esc(b)}</span>`).join('')}<div class="spacer"></div>
  ${state.photoshop?btn('photoshop',t('sendToPhotoshop')):''}${f.photoshop&&(navigator.userAgent.includes('Windows')||navigator.userAgent.includes('Mac'))?btn('revealPs',t('openPsFolder')):''}${btn('tograde',t('continueGrade'))}${btn('choose',f.choice===variant&&f.mark==='edit'?t('selectedDelivery'):icon('check')+' '+t('chooseAndMark'),'primary')}</div>`:
- `<div class="compare"><img class="proof" src="${photo(f,'view')}"></div><p>${t('labPreviewNote')}</p>`}
+ `<div class="compare"><img class="proof" alt="${esc(f.name)}" src="${photo(f,'view')}"></div><p>${t('labPreviewNote')}</p>`}
  </div><div class="inspector"><section class="details">
  <label class="lab-field"><small>${t('genre')}</small><select id="genre" aria-label="${t('genre')}" ${pendingGenre?'disabled':''}>${Object.keys(genres).map(k=>`<option value="${k}" ${reviewGenre()===k?'selected':''}>${t('genre_'+k)}</option>`).join('')}</select></label>
  ${Object.hasOwn(dict[getLang()],'hint_'+reviewGenre())?`<p>${t('hint_'+reviewGenre())}</p>`:''}
@@ -483,7 +494,7 @@ function render(){
  $('#helpBtn').innerHTML=`${t('shortcuts')} <kbd>?</kbd>`
  $('#newBtn').textContent=t('newProjectBtn')
  $('#langBtn').textContent=getLang()==='zh'?'EN':'中文'
- $('#project').innerHTML=icon('folder')+esc(state.name||t('selectProject'))+' ﹀'
+ $('#project').innerHTML=icon('folder')+`<span class="ellipsis">${esc(state.name||t('selectProject'))}</span>`+' ﹀'
  const work=state.jobs?.filter(busy).length||0, fail=state.jobs?.filter(j=>j.status==='failed').length||0
  $('#nav').innerHTML=tabKeys.map(k=>btn(k,icon(k)+T[k]+(k==='queue'&&(work||fail)?`<strong>${work||fail}</strong>`:''),tab===k?'active':'')).join('')
  status()
@@ -512,7 +523,7 @@ function walk(n){
 }
 async function dispatch(op,value){
  const f=get()
- if(['new','demo','upload','source'].includes(op)&&uploading)return toast(t('importingWait'))
+ if(['new','demo','upload','source','openLocalFolder','submitFolderPath'].includes(op)&&uploading)return toast(t('importingWait'))
  if(op==='close')return dialog.close()
  if(op==='connSwitch'){
   const allEs=health.engineState??state.engineState
@@ -543,7 +554,7 @@ async function dispatch(op,value){
    const res=await action('setupScunet')
    if(res.installed){
     await check()
-    dialog.close()
+    if($('#scunetStatus'))dialog.close()
     return toast(t('connEnabled',{name:'SCUNet ONNX'}))
    }
    while(true){
@@ -558,24 +569,28 @@ async function dispatch(op,value){
     }
     if(!sc.installing){
      await refresh(true)
-     dialog.close()
+     if($('#scunetStatus'))dialog.close()
      if(sc.installed)return toast(t('connEnabled',{name:'SCUNet ONNX'}))
      return toast(sc.error||t('reqFailed'))
     }
    }
   }catch(e){
-   dialog.close()
+   if($('#scunetStatus'))dialog.close()
    return toast(e.message)
   }
  }
  if(op==='openLocalFolder'){
-  const picked=window.shibaDesktop?.pickFolder
-   ?await window.shibaDesktop.pickFolder()
-   :await api(path('action'),{op:'pickFolder'})
-  if(picked?.cancelled||!picked?.path)return
-  const res=await api(path('action'),{op:'openFolder',folderPath:picked.path})
-  dialog.close();reset(res.id);await refresh(true)
-  return toast(t('openFolderOpened',{name:res.name,n:res.count}))
+  if(pickingFolder)return
+  pickingFolder=true
+  try{
+   const picked=window.shibaDesktop?.pickFolder
+    ?await window.shibaDesktop.pickFolder()
+    :await api(path('action'),{op:'pickFolder'})
+   if(picked?.cancelled||!picked?.path)return
+   const res=await api(path('action'),{op:'openFolder',folderPath:picked.path})
+   dialog.close();reset(res.id);await refresh(true)
+   return toast(t('openFolderOpened',{name:res.name,n:res.count}))
+  }finally{pickingFolder=false}
  }
  if(op==='submitFolderPath'){
   const folderPath=($('#localFolderPath')?.value||'').trim()
@@ -585,41 +600,61 @@ async function dispatch(op,value){
   return toast(t('openFolderOpened',{name:res.name,n:res.count}))
  }
  if(op==='modelManager'){
-  const env=await api('/models')
-  const modeLabel=window.shibaDesktop?.isDesktop||env.desktopMode?t('envModeDesktop'):t('envModeBrowser')
-  const memText=`${(env.hardware.freeMemoryBytes/1073741824).toFixed(1)} / ${(env.hardware.totalMemoryBytes/1073741824).toFixed(1)} GB · ${env.hardware.cpuCount} CPU`
-  const diskText=env.hardware.diskFreeBytes!=null?fmtBytes(env.hardware.diskFreeBytes):'—'
-  const notifyChecked=localStorage.shibaNotify==='1'?'checked':''
-  const rows=env.models.map(m=>{
-   const pct=m.total>0?Math.min(99,Math.round(m.received*100/m.total)):0
-   const statusText=m.installing?`${t('modelInstalling')} ${pct}%`:m.installed?t('modelInstalled'):t('modelMissing')
-   return `<div class="model-row">
-    <div class="model-info"><b>${esc(m.name)}</b>
-     <div class="model-meta"><em class="${m.installed?'done':m.installing?'running':'pending'}">${esc(statusText)}</em><span>${fmtBytes(m.size)}</span><span>${esc(m.license)}</span><span>${t('modelRamHint',{mb:m.ramHintMb})}</span></div>
-     ${m.error?`<div class="model-meta warn">${esc(m.error)}</div>`:''}
+  const renderModelModal=env=>{
+   const modeLabel=window.shibaDesktop?.isDesktop||env.desktopMode?t('envModeDesktop'):t('envModeBrowser')
+   const memText=`${(env.hardware.freeMemoryBytes/1073741824).toFixed(1)} / ${(env.hardware.totalMemoryBytes/1073741824).toFixed(1)} GB · ${env.hardware.cpuCount} CPU`
+   const diskText=env.hardware.diskFreeBytes!=null?fmtBytes(env.hardware.diskFreeBytes):'—'
+   const notifyChecked=localStorage.shibaNotify==='1'?'checked':''
+   const rows=env.models.map(m=>{
+    const pct=m.total>0?Math.min(99,Math.round(m.received*100/m.total)):0
+    const statusText=m.installing?`${t('modelInstalling')} ${pct}%`:m.installed?t('modelInstalled'):t('modelMissing')
+    return `<div class="model-row">
+     <div class="model-info"><b>${esc(m.name)}</b>
+      <div class="model-meta"><em class="${m.installed?'done':m.installing?'running':'pending'}">${esc(statusText)}</em><span>${fmtBytes(m.size)}</span><span>${esc(m.license)}</span><span>${t('modelRamHint',{mb:m.ramHintMb})}</span></div>
+      ${m.error?`<div class="model-meta warn">${esc(m.error)}</div>`:''}
+     </div>
+     <div class="model-actions">
+      ${!m.filePresent?btn('installManagedModel',t('modelInstallBtn'),'primary',`data-value="${m.id}" ${m.installing?'disabled':''}`):''}
+      ${m.filePresent?btn('verifyManagedModel',t('modelVerifyBtn'),'',`data-value="${m.id}" ${m.installing?'disabled':''}`):''}
+      ${m.filePresent?btn('removeManagedModel',t('modelRemoveBtn'),'danger',`data-value="${m.id}" ${m.installing?'disabled':''}`):''}
+     </div>
+    </div>`
+   }).join('')
+   modal(`<div id="modelMgrModal"><small>RUNTIME &amp; LOCAL MODELS · v${esc(env.appVersion)} · ${esc(modeLabel)}</small><h2>${t('modelMgrTitle')}</h2>
+    <p>${t('modelMgrDesc')}</p>
+    <div class="env-grid">
+     <div class="env-card"><small>${t('envAccel')}</small><b>${esc(env.acceleration.label)}</b></div>
+     <div class="env-card"><small>${t('envMemory')}</small><b>${esc(memText)}</b></div>
+     <div class="env-card"><small>${t('envDisk')}</small><b>${esc(diskText)}</b></div>
+     <div class="env-card"><small>${t('envPolicy')}</small><b>${t('envPolicyOffline')}</b></div>
     </div>
-    <div class="model-actions">
-     ${!m.filePresent?btn('installManagedModel',t('modelInstallBtn'),'primary',`data-value="${m.id}" ${m.installing?'disabled':''}`):''}
-     ${m.filePresent?btn('verifyManagedModel',t('modelVerifyBtn'),'',`data-value="${m.id}" ${m.installing?'disabled':''}`):''}
-     ${m.filePresent?btn('removeManagedModel',t('modelRemoveBtn'),'danger',`data-value="${m.id}" ${m.installing?'disabled':''}`):''}
-    </div>
-   </div>`
-  }).join('')
-  return modal(`<small>RUNTIME &amp; LOCAL MODELS · v${esc(env.appVersion)} · ${esc(modeLabel)}</small><h2>${t('modelMgrTitle')}</h2>
-   <p>${t('modelMgrDesc')}</p>
-   <div class="env-grid">
-    <div class="env-card"><small>${t('envAccel')}</small><b>${esc(env.acceleration.label)}</b></div>
-    <div class="env-card"><small>${t('envMemory')}</small><b>${esc(memText)}</b></div>
-    <div class="env-card"><small>${t('envDisk')}</small><b>${esc(diskText)}</b></div>
-    <div class="env-card"><small>${t('envPolicy')}</small><b>${t('envPolicyOffline')}</b></div>
-   </div>
-   <p><b>${t('modelFootprint',{used:fmtBytes(env.totalInstalledBytes),total:fmtBytes(env.totalCatalogBytes)})}</b></p>
-   <div class="model-list">${rows}</div>
-   <label class="dc-opt"><input type="checkbox" id="notifyOpt" name="notifyOpt" ${notifyChecked}><span>${t('notifyToggle')}</span></label>`)
+    <p><b>${t('modelFootprint',{used:fmtBytes(env.totalInstalledBytes),total:fmtBytes(env.totalCatalogBytes)})}</b></p>
+    <div class="model-list">${rows}</div>
+    <label class="dc-opt"><input type="checkbox" id="notifyOpt" name="notifyOpt" ${notifyChecked}><span>${t('notifyToggle')}</span></label></div>`)
+   if(env.models.some(m=>m.installing)){
+    modelPollTimer=setInterval(safe(async()=>{
+     if(!dialog.open||!$('#modelMgrModal'))return clearModelPoll()
+     const latest=await api('/models')
+     const stillInstalling=latest.models.some(m=>m.installing)
+     if(!stillInstalling){
+      clearModelPoll()
+      await check();await refresh(true,{skipRender:false})
+      const failed=latest.models.find(m=>m.error)
+      if(failed)toast(failed.error)
+     }
+     if(dialog.open&&$('#modelMgrModal'))renderModelModal(latest)
+    }),1000)
+   }
+  }
+  renderModelModal(await api('/models'))
+  return
  }
  if(op==='installManagedModel'){
+  const env=await api('/models')
+  const target=env.models.find(x=>x.id===value)
+  const label=target?.name||value
   const res=await api(path('action'),{op:'installModel',model:value})
-  toast(res.installed?t('modelInstalled'):t('modelInstallStarted',{name:value}))
+  toast(res.installed?t('modelInstalled'):t('modelInstallStarted',{name:label}))
   await check()
   return dispatch('modelManager')
  }
@@ -644,7 +679,7 @@ async function dispatch(op,value){
   const rows=cat.projects.map(p=>{
    const badges=[p.meta?.client,p.meta?.shootDate,...(p.meta?.tags||[])].filter(Boolean).slice(0,5)
    return `<div class="proj-row" data-proj-hay="${esc([p.name,p.meta?.client,...(p.meta?.tags||[]),...(p.cameras||[])].join(' ').toLowerCase())}" data-proj-status="${esc(p.meta?.status||'active')}">
-    <div class="proj-info">${btn('switch',esc(p.name)+' · '+p.count,p.id===id?'active':'',`data-value="${p.id}"`)}
+    <div class="proj-info">${btn('switch',`<span class="ellipsis">${esc(p.name)} · ${p.count}</span>`,p.id===id?'active':'',`data-value="${p.id}"`)}
      <div class="proj-meta">${esc(t('projStatus_'+(p.meta?.status||'active')))} · ${t('projStats',{picks:p.picks,ready:p.ready,size:fmtBytes(p.cacheBytes)})}${badges.length?' · '+badges.map(b=>`<code>${esc(b)}</code>`).join(' '):''}</div>
     </div>
     <div class="proj-actions">${btn('editProjectMeta',t('projMetaBtn'),'',`data-value="${p.id}"`)}${btn('archiveProject',t('projArchiveBtn'),'',`data-value="${p.id}"`)}${btn('renameProject',t('rename'),'',`data-value="${p.id}"`)}${btn('deleteProject',t('delete'),'danger',`data-value="${p.id}"`)}</div>
@@ -652,7 +687,7 @@ async function dispatch(op,value){
   }).join('')
   modal(`<small>PHOTOGRAPHY PROJECTS</small><h2>${t('manageProjects')}</h2>
    <p>${t('projSummary',{n:s.totalProjects,photos:s.totalPhotos,picks:s.totalPicks,size:fmtBytes(s.totalBytes),reclaim:fmtBytes(s.totalReclaimableBytes)})}</p>
-   <div class="row" style="margin-bottom:8px"><input id="projSearch" name="projSearch" placeholder="${t('projSearchPlaceholder')}" style="flex:1"><select id="projStatusFilter" name="projStatusFilter" aria-label="${t('projStatusLabel')}"><option value="all">${t('projStatus_all')}</option><option value="active">${t('projStatus_active')}</option><option value="delivered">${t('projStatus_delivered')}</option><option value="archived">${t('projStatus_archived')}</option></select></div>
+   <div class="row" style="margin-bottom:8px"><input id="projSearch" name="projSearch" aria-label="${esc(t('projSearchPlaceholder'))}" placeholder="${t('projSearchPlaceholder')}" style="flex:1"><select id="projStatusFilter" name="projStatusFilter" aria-label="${t('projStatusLabel')}"><option value="all">${t('projStatus_all')}</option><option value="active">${t('projStatus_active')}</option><option value="delivered">${t('projStatus_delivered')}</option><option value="archived">${t('projStatus_archived')}</option></select></div>
    <div id="projList">${rows}</div>
    <p>${t('deleteProjectNote')}</p>${btn('new',t('newProjectBtn'),'primary wide')}`)
   const filterProj=()=>{
@@ -704,7 +739,7 @@ async function dispatch(op,value){
   return modal(`<small>AUTOMATED WORKFLOW PIPELINE</small><h2>${t('workflowTitle')}</h2>
    <p>${t('workflowDesc')}</p>
    <label class="dc-field"><span>${t('workflowPresetLabel')}</span><select id="wfSelect" name="wfSelect">${opts}</select></label>
-   <p><b>${t('workflowSummary',{promote:plan.willPromoteCount,picks:plan.targetPickCount,engines:plan.denoiseEngines.join(', ')||'—',anomalies:plan.anomalyCount})}</b></p>
+   <p><b>${t('workflowSummary',{promote:plan.willPromoteCount,picks:plan.targetPickCount,engines:esc(plan.denoiseEngines.join(', ')||'—'),anomalies:plan.anomalyCount})}</b></p>
    ${plan.anomalyCount?`<p class="warn">${t('workflowAnomalyWarn',{n:plan.anomalyCount})}</p>`:''}
    <div class="row" style="margin-top:10px">${btn('runWorkflowConfirm',t('workflowRunBtn'),'primary',`data-value="${esc(wfId)}"`)}${btn('close',t('cancel'))}</div>`)
  }
@@ -760,14 +795,14 @@ async function dispatch(op,value){
  if(op==='filter'){filter=value;page=0;focus=list()[0]?.id||1}
  if(op==='group'){currentGroup=f.group;filter='group';page=0}
  if(op==='focus'||op==='edit'){focus=Number(value);variant='';if(op==='edit')tab='lab'}
- if(op==='hotspots'){showFocus=!showFocus;if(dialog.open&&f?.analysis)modal(`<div class="row"><h3>${esc(f.name)} · ${t('previewSuffix')}</h3><div class="spacer"></div>${btn('hotspots',showFocus?t('hideHotspots'):t('showHotspots'),showFocus?'active':'')}</div><div class="large-wrap"><span class="stage" style="aspect-ratio:${f.width}/${f.height}"><img class="large" src="${photo(f,'view')}">${hotspotOverlay(f)}</span></div>`);return render()}
+ if(op==='hotspots'){showFocus=!showFocus;if(dialog.open&&f?.analysis)modal(`<div class="row"><h3>${esc(f.name)} · ${t('previewSuffix')}</h3><div class="spacer"></div>${btn('hotspots',showFocus?t('hideHotspots'):t('showHotspots'),showFocus?'active':'')}</div><div class="large-wrap"><span class="stage" style="aspect-ratio:${f.width}/${f.height}"><img class="large" alt="${esc(f.name)}" src="${photo(f,'view')}">${hotspotOverlay(f)}</span></div>`);return render()}
  if(op==='keepBest'){
   const gid=Number(value)
   if(!await ask(t('keepBestConfirm')))return
   pushCullUndo(state.items.filter(x=>x.analysis&&x.group===gid))
   await action('keepBest',{group:gid});return toast(t('keepBest'))
  }
- if(op==='expand'&&f?.analysis)return modal(`<div class="row"><h3>${esc(f.name)} · ${t('previewSuffix')}</h3><div class="spacer"></div>${f.analysis.hotspots?.length?btn('hotspots',showFocus?t('hideHotspots'):t('showHotspots'),showFocus?'active':''):''}</div><div class="large-wrap"><span class="stage" style="aspect-ratio:${f.width}/${f.height}"><img class="large" src="${photo(f,'view')}">${hotspotOverlay(f)}</span></div>`)
+ if(op==='expand'&&f?.analysis)return modal(`<div class="row"><h3>${esc(f.name)} · ${t('previewSuffix')}</h3><div class="spacer"></div>${f.analysis.hotspots?.length?btn('hotspots',showFocus?t('hideHotspots'):t('showHotspots'),showFocus?'active':''):''}</div><div class="large-wrap"><span class="stage" style="aspect-ratio:${f.width}/${f.height}"><img class="large" alt="${esc(f.name)}" src="${photo(f,'view')}">${hotspotOverlay(f)}</span></div>`)
  if(op==='star'){pushCullUndo([f]);return action('mark',{frame:focus,stars:Number(value)})}
  if(op==='mark'){pushCullUndo([f]);return action('mark',{frame:focus,mark:value})}
  if(op==='toggle'){
@@ -908,8 +943,14 @@ dialog.addEventListener('change',safe(async e=>{
  if(e.target.id==='conAnchor')return dispatch('consistencyModal',e.target.value)
  if(e.target.id==='notifyOpt'){
   const on=Boolean(e.target.checked)
-  if(on&&!window.shibaDesktop?.notify&&typeof Notification!=='undefined'&&Notification.permission==='default'){
-   try{await Notification.requestPermission()}catch{}
+  if(on&&!window.shibaDesktop?.notify&&typeof Notification!=='undefined'){
+   let perm=Notification.permission
+   if(perm==='default'){try{perm=await Notification.requestPermission()}catch{}}
+   if(perm!=='granted'){
+    e.target.checked=false
+    localStorage.shibaNotify='0'
+    return toast(t('notifyDenied'))
+   }
   }
   localStorage.shibaNotify=on?'1':'0'
  }
@@ -959,6 +1000,7 @@ document.addEventListener('click',safe(e=>{
 }))
 let quadDrag=null, quadDragged=false
 document.addEventListener('pointerdown',e=>{
+ if(e.target.closest?.('input[type=range],select'))pointerActive=true
  const stage=e.target.closest('.quad-stage.pannable')
  if(!stage||e.button!==0)return
  const f=get()
@@ -990,11 +1032,16 @@ function endQuadDrag(e){
  }
  setTimeout(()=>{quadDragged=false},0)
 }
-document.addEventListener('pointerup',endQuadDrag)
-document.addEventListener('pointercancel',endQuadDrag)
+function clearPointerActive(){
+ if(!pointerActive)return
+ pointerActive=false
+ if(deferredRender&&!isUserInteracting()){deferredRender=false;render()}
+}
+document.addEventListener('pointerup',e=>{endQuadDrag(e);clearPointerActive()})
+document.addEventListener('pointercancel',e=>{endQuadDrag(e);clearPointerActive()})
 document.addEventListener('keydown',e=>{
  if($('dialog[open]')||['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return
- if((e.ctrlKey||e.metaKey)&&!e.altKey&&e.key.toLowerCase()==='z'&&tab==='select'&&cullUndo.length){
+ if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='z'&&tab==='select'&&cullUndo.length){
   e.preventDefault();return safe(dispatch)('undoCull')
  }
  if(e.ctrlKey||e.metaKey||e.altKey)return
@@ -1003,7 +1050,7 @@ document.addEventListener('keydown',e=>{
  if(!id||!['select','lab','grade'].includes(tab))return
  if(k==='arrowright'||k==='arrowleft')return walk(k==='arrowright'?1:-1)
  if(tab!=='select'||!list().length)return
- if(k===' '){e.preventDefault();return safe(dispatch)('expand')}
+ if(k===' '&&!e.target.closest?.('button,a,[role=button]')){e.preventDefault();return safe(dispatch)('expand')}
  if(['p','x','u'].includes(k))return safe(dispatch)('mark',{p:'edit',x:'skip',u:'hold'}[k])
  if(/^[0-5]$/.test(k))return safe(dispatch)('star',k)
 })
@@ -1049,11 +1096,20 @@ main.addEventListener('change',e=>{
  else main.querySelector('[data-size="'+el.dataset.size+'"]')?.focus({preventScroll:true})
 })
 let camTimer
+main.addEventListener('compositionstart',()=>{composing=true})
+main.addEventListener('compositionend',e=>{
+ composing=false
+ const el=e.target
+ if(el.id==='search'){search=el.value;page=0;render()}
+ else if(el.id==='cameraLabelOpt'){deliveryPrefs.cameraLabel=el.value;clearTimeout(camTimer);camTimer=setTimeout(()=>render(),320)}
+ else if(deferredRender&&!isUserInteracting()){deferredRender=false;render()}
+})
 main.addEventListener('input',e=>{
  const el=e.target
  if(tab==='grade')toneInput(el)
  if(el.id==='cameraLabelOpt'){
   deliveryPrefs.cameraLabel=el.value
+  if(e.isComposing||composing)return
   clearTimeout(camTimer)
   camTimer=setTimeout(()=>render(),320)
   return
@@ -1065,7 +1121,7 @@ main.addEventListener('input',e=>{
   return
  }
  if(el.id==='split'){split=el.value;$('#proof').style.setProperty('--split',split+'%')}
- if(el.id==='search'){search=el.value;page=0;render()}
+ if(el.id==='search'){if(e.isComposing||composing)return;search=el.value;page=0;render()}
  if(el.id==='sort'){sort=el.value;page=0;focus=list()[0]?.id||1;render()}
  if(el.id==='genre')return safe(async()=>{
   // Rendering and submission must agree even while the project save is pending.
@@ -1156,6 +1212,12 @@ function initEngineTips(){
   const trigger=e.target.closest?.('.info-btn')
   if(!trigger)return
   e.preventDefault();e.stopPropagation()
+  const tip=document.getElementById(trigger.getAttribute('interestfor')||'')
+  if(tip&&tip.dataset.pinned==='1'&&tip.matches(':popover-open')){
+   delete tip.dataset.pinned
+   try{tip.hidePopover()}catch{}
+   return
+  }
   openTip(trigger,true)
  })
  if(!('interestForElement' in HTMLButtonElement.prototype)){
@@ -1184,12 +1246,19 @@ function initEngineTips(){
   })
  }
 }
-async function uploadDroppedFiles(files){
- if(!files.length||uploading)return
+async function uploadDroppedFiles(files,{createName=''}={}){
+ if(!files.length)return
+ if(uploading)return toast(t('importingWait'))
+ if(files.some(f=>f.size===0&&!f.type&&!/\.[a-z0-9]{2,5}$/i.test(f.name))){
+  return toast(t('dropFolderHint'))
+ }
  uploading=true
  const failures=[]
  try{
-  if(!id)await action('create',{name:`${new Date().toLocaleDateString(getLang()==='en'?'en-US':'zh-CN')} ${t('defaultShootSuffix')}`})
+  if(!id||createName){
+   const name=createName||`${new Date().toLocaleDateString(getLang()==='en'?'en-US':'zh-CN')} ${t('defaultShootSuffix')}`
+   await action('create',{name})
+  }
   const dest=path('file')
   for(const [i,file] of files.entries()){
    toast(t('importingProgress',{i:i+1,total:files.length,name:file.name}))
@@ -1204,12 +1273,16 @@ async function uploadDroppedFiles(files){
 function initGlobalDrop(){
  const overlay=document.createElement('div')
  overlay.id='dropOverlay'
+ try{overlay.popover='manual'}catch{}
  overlay.innerHTML=`<div class="drop-box"><b id="dropTitle"></b><span id="dropSub"></span></div>`
  document.body.append(overlay)
  let depth=0
  const show=on=>{
   if(on){$('#dropTitle').textContent=t('dropImportTitle');$('#dropSub').textContent=t('dropImportSub')}
-  overlay.classList.toggle('show',on)
+  if(overlay.popover==='manual'){
+   try{if(on){if(!overlay.matches(':popover-open'))overlay.showPopover()}else{if(overlay.matches(':popover-open'))overlay.hidePopover()}}
+   catch{overlay.classList.toggle('show',on)}
+  }else{overlay.classList.toggle('show',on)}
  }
  document.addEventListener('dragenter',e=>{
   if(!e.dataTransfer?.types?.includes('Files'))return
@@ -1226,11 +1299,25 @@ function initGlobalDrop(){
  document.addEventListener('drop',safe(async e=>{
   if(!e.dataTransfer?.files?.length)return
   e.preventDefault();depth=0;show(false)
-  await uploadDroppedFiles([...e.dataTransfer.files])
+  const items=[...(e.dataTransfer.items||[])]
+  if(items.some(it=>it.webkitGetAsEntry?.()?.isDirectory))return toast(t('dropFolderHint'))
+  const createName=dialog.open&&$('#name')?($('#name').value||'').trim():''
+  if(dialog.open&&$('#name'))dialog.close()
+  await uploadDroppedFiles([...e.dataTransfer.files],{createName})
  }))
 }
 initEngineTips()
 initGlobalDrop()
 try{await refresh(true)}catch{reset('');await refresh(true)}
 safe(check)()
-setInterval(safe(async()=>{if(!document.hidden&&!$('dialog[open]'))await refresh()}),1700)
+let hiddenTick=0
+setInterval(safe(async()=>{
+ if($('dialog[open]'))return
+ if(document.hidden){
+  if(localStorage.shibaNotify==='1'&&prevWorking>0&&++hiddenTick%2===0)await refresh(false,{skipRender:true})
+  return
+ }
+ hiddenTick=0
+ await refresh()
+}),1700)
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&deferredRender&&!isUserInteracting()){deferredRender=false;render()}})

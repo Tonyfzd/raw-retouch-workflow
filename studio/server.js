@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { readdir, realpath, readFile, stat, statfs } from 'node:fs/promises';
-import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
+import { readdir, realpath, readFile, stat, statfs, unlink } from 'node:fs/promises';
+import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -38,8 +38,10 @@ function revealFolder(dir){
   else if(process.platform==='darwin')execFile('open',[dir],()=>{});
 }
 
+let activeFolderPick = null;
 function pickLocalFolder(){
-  return new Promise((ok,fail)=>{
+  if(activeFolderPick)return activeFolderPick;
+  activeFolderPick=new Promise((ok,fail)=>{
     if(process.platform==='win32'){
       const ps="Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='Select photo folder (read-only)'; $d.ShowNewFolderButton=$false; if($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){ Write-Output $d.SelectedPath }";
       execFile('powershell.exe',['-NoProfile','-STA','-Command',ps],{windowsHide:true,timeout:120_000},(err,out)=>{
@@ -56,7 +58,14 @@ function pickLocalFolder(){
     }else{
       ok({cancelled:true,path:'',unsupported:true});
     }
-  });
+  }).finally(()=>{activeFolderPick=null;});
+  return activeFolderPick;
+}
+
+function overlapsDir(a,b){
+  const norm=p=>process.platform==='win32'?p.toLowerCase():p;
+  const na=norm(a), nb=norm(b);
+  return na===nb||na.startsWith(nb+sep)||nb.startsWith(na+sep);
 }
 
 const STUDIO_API_VERSION=2;
@@ -83,11 +92,12 @@ const send=(res,value)=>{res.setHeader('Content-Type','application/json; charset
 
 export async function serve(root,{port=4317,source,open=false,agent=false}={}){
   if(source)source=await realpath(source);
-  let book,profiles,workflows,host,token;
-  const modelInstalls={
+  let book,profiles,workflows,host,token,rootReal;
+  const modelInstalls=Object.assign(Object.create(null),{
     scunet_onnx:{active:false,received:0,total:DENOISE_MODELS.scunet_onnx.size,error:'',child:null}
-  };
+  });
   const uploads = new Map();
+  const projectLocks = new Set();
   const engineState = () => {
     const toggles = book.engineToggles();
     const waifuInstalled = !!process.env.RETOUCH_MODEL && isAbsolute(process.env.RETOUCH_MODEL);
@@ -186,8 +196,10 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
           return send(res,info);
         }
         if(path==='/selection'||path==='/inventory'){
+          if(!p)throw Error('请先选择项目');
+          const data=path==='/selection'?book.selection(p):book.inventory(p);
           res.setHeader('Content-Disposition','attachment; filename="'+path.slice(1)+'.json"');
-          return send(res,path==='/selection'?book.selection(p):book.inventory(p));
+          return send(res,data);
         }
         if(path==='/qa'){
           if(!p)throw Error('请先选择项目');
@@ -195,9 +207,10 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
           const v=f&&Object.hasOwn(f.versions,q('v'))?f.versions[q('v')]:null;
           const base=f?.versions.original;
           if(!v||!base)throw Error('无此版本');
-          if(!q('x')?.trim()||!q('y')?.trim())throw Error('样区坐标无效');
+          const x=Number(q('x')), y=Number(q('y'));
+          if(!q('x')?.trim()||!q('y')?.trim()||!Number.isFinite(x)||!Number.isFinite(y))throw Error('样区坐标无效');
           const allowCropped=Boolean(v.qa?.cropped||(v.qa?.grade?.params&&hasCrop(v.qa.grade.params)));
-          return send(res,await inspectPatch(v.file,[Number(q('x')),Number(q('y'))],base.file,{allowCropped}));
+          return send(res,await inspectPatch(v.file,[x,y],base.file,{allowCropped}));
         }
         if(path==='/delivery-preview'){
           const frame=p?.items.find(x=>x.id===Number(q('f')));
@@ -223,7 +236,9 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
           return res.end(bytes);
         }
         if(path==='/photo'){
+          if(!p)throw Error('请先选择项目');
           const f=p.items.find(x=>x.id===Number(q('f')));
+          if(!f)throw Error('无此图像');
           const mode=q('type'),v=Object.hasOwn(f.versions,q('v'))?f.versions[q('v')]:null;
           if(mode==='candidate'&&f.candidate&&q('v')===f.candidate.info.id){
             res.setHeader('Content-Type','image/jpeg');
@@ -242,8 +257,10 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
           if(mode==='crop'&&v){
             const {width,height}=v.qa;
             const w=Math.min(width,850),h=Math.min(height,650);
-            const at=(key,total,size)=>Math.min(total-size,Math.max(0,Math.round(Number(q(key))*total-size/2)));
-            const crop=await sharp(v.file).extract({width:w,height:h,left:at('x',width,w),top:at('y',height,h)}).png().toBuffer();
+            const qx=Number(q('x')), qy=Number(q('y'));
+            if(!Number.isFinite(qx)||!Number.isFinite(qy))throw Error('样区坐标无效');
+            const at=(val,total,size)=>Math.min(total-size,Math.max(0,Math.round(val*total-size/2)));
+            const crop=await sharp(v.file).extract({width:w,height:h,left:at(qx,width,w),top:at(qy,height,h)}).png().toBuffer();
             res.setHeader('Content-Type','image/png');return res.end(crop);
           }
           const file=mode==='thumb'?f.thumb:mode==='view'?(v?.preview||f.preview):mode==='final'?f.delivery?.file:null;
@@ -283,6 +300,9 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         try{
           await pipeline(req,createWriteStream(file,{flags:'wx'}));
           book.add(p,[{file,name}]);void book.drain();return send(res,{ok:true});
+        }catch(err){
+          await unlink(file).catch(()=>{});
+          throw err;
         }finally{
           const remaining=uploads.get(p)-1;
           if(remaining)uploads.set(p,remaining);
@@ -307,13 +327,17 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         return send(res,{id:project?.id||'',...picked});
       }else if(a.op==='openFolder'){
         const rawDir=typeof a.folderPath==='string'?a.folderPath.trim():'';
-        if(!rawDir||rawDir.includes('\0')||!isAbsolute(rawDir))throw Error('请输入有效的本地绝对文件夹路径 / Please provide a valid absolute folder path');
+        if(!rawDir||rawDir.includes('\0')||!isAbsolute(rawDir)||/^(\\\\|\/\/)/.test(rawDir))
+          throw Error('请输入有效的本地绝对文件夹路径（不支持网络 UNC 路径）/ Please provide a valid local absolute folder path');
         const dir=await realpath(rawDir);
         const dirStat=await stat(dir);
         if(!dirStat.isDirectory())throw Error('指定路径不是文件夹 / Path is not a directory');
+        if(rootReal&&overlapsDir(dir,rootReal))
+          throw Error('不能直读 ShibaRAW 内部工作目录 / Cannot open Studio internal workspace directory');
         const files=(await readdir(dir,{withFileTypes:true})).filter(e=>e.isFile()&&supported(e.name))
           .map(e=>({name:e.name,file:join(dir,e.name)})).sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}));
         if(!files.length)throw Error('该文件夹内没有支持的 RAW / JPEG / TIFF 照片 / No supported photos found in folder');
+        if(files.length>5000)throw Error('单次直读文件夹最多支持 5000 张照片 / Folder exceeds 5,000 photo limit');
         project=book.create(basename(dir));
         book.add(project,files);
         void book.drain();
@@ -328,17 +352,21 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         return send(res,{id:project?.id||'',...summary,profiles:profiles.list()});
       }else if(a.op==='exportSidecar'){
         if(!p)throw Error('请先选择项目');
+        if(projectLocks.has(p.id))throw Error('该项目正在执行导出或归档操作，请稍候');
         book.assertEditable(p);
-        const outDir=join(root,p.id,'sidecar-'+randomUUID());
-        const exported=await exportSidecarBundle(p,outDir,{
-          mark:a.mark==='all'?'all':'edit',
-          includeLabel:Boolean(a.includeLabel),
-          mergeExisting:a.mergeExisting!==false
-        });
-        if(!Array.isArray(p.sidecars))p.sidecars=[];
-        p.sidecars.unshift({dir:exported.dir,count:exported.count,conflictCount:exported.conflictCount,created:Date.now()});
-        book.save();
-        return send(res,{id:p.id,...exported});
+        projectLocks.add(p.id);
+        try{
+          const outDir=join(root,p.id,'sidecar-'+randomUUID());
+          const exported=await exportSidecarBundle(p,outDir,{
+            mark:a.mark==='all'?'all':'edit',
+            includeLabel:Boolean(a.includeLabel),
+            mergeExisting:a.mergeExisting!==false
+          });
+          if(!Array.isArray(p.sidecars))p.sidecars=[];
+          p.sidecars.unshift({dir:exported.dir,count:exported.count,conflictCount:exported.conflictCount,created:Date.now()});
+          book.save();
+          return send(res,{id:p.id,...exported});
+        }finally{projectLocks.delete(p.id);}
       }else if(a.op==='saveWorkflow'){
         const saved=workflows.save(a.workflow||a);
         book.save();
@@ -372,10 +400,14 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
       }else if(a.op==='archiveProject'){
         const target=a.target?book.project(a.target):p;
         if(!target)throw Error('请先选择项目');
-        if(uploads.has(target))throw Error('请等待项目文件上传完成');
-        const archived=await book.archiveProject(target,join(root,target.id,'archive-'+randomUUID()),{reclaimCache:Boolean(a.reclaimCache)});
-        return send(res,{id:target.id,...archived});
-      }else if(a.op==='revealArchive'&&(process.platform==='win32'||process.platform==='darwin')){
+        if(uploads.has(target)||projectLocks.has(target.id))throw Error('请等待项目文件上传或导出完成');
+        projectLocks.add(target.id);
+        try{
+          const archived=await book.archiveProject(target,join(root,target.id,'archive-'+randomUUID()),{reclaimCache:Boolean(a.reclaimCache)});
+          return send(res,{id:target.id,...archived});
+        }finally{projectLocks.delete(target.id);}
+      }else if(a.op==='revealArchive'){
+        if(process.platform!=='win32'&&process.platform!=='darwin')throw Error('当前系统不支持直接打开本地文件夹');
         const dir=p?.archives?.[0]?.dir;
         if(!dir)throw Error('请先归档项目');
         revealFolder(dir);
@@ -413,24 +445,28 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         return send(res,{id:project?.id||'',...removed,engineState:engineState()});
       }else if(a.op==='deleteProject'){
         if(!a.target)throw Error('请先选择项目');
-        if(uploads.has(book.project(a.target)))throw Error('请等待项目文件上传完成');
+        const target=book.project(a.target);
+        if(uploads.has(target)||projectLocks.has(target.id))throw Error('请等待项目文件上传或导出完成');
         const next=await book.deleteProject(a.target);
         void book.drain();
         return send(res,{id:next});
       }else if(a.op==='clearCache'){
         if(!p)throw Error('请先选择项目');
-        if(uploads.has(p))throw Error('请等待项目文件上传完成');
+        if(uploads.has(p)||projectLocks.has(p.id))throw Error('请等待项目文件上传或导出完成');
         const cleaned=await book.clearCache(p);
         return send(res,{id:p.id,...cleaned});
-      }else if(a.op==='reveal'&&(process.platform==='win32'||process.platform==='darwin')){
-        const dir=p.batches[0]?.dir;
+      }else if(a.op==='reveal'){
+        if(process.platform!=='win32'&&process.platform!=='darwin')throw Error('当前系统不支持直接打开本地文件夹');
+        const dir=p?.batches?.[0]?.dir;
         if(!dir)throw Error('请先完成交付');
         revealFolder(dir);
-      }else if(a.op==='revealSidecar'&&(process.platform==='win32'||process.platform==='darwin')){
-        const dir=p.sidecars?.[0]?.dir;
+      }else if(a.op==='revealSidecar'){
+        if(process.platform!=='win32'&&process.platform!=='darwin')throw Error('当前系统不支持直接打开本地文件夹');
+        const dir=p?.sidecars?.[0]?.dir;
         if(!dir)throw Error('请先生成 Lightroom XMP 回写包');
         revealFolder(dir);
-      }else if(a.op==='revealPs'&&(process.platform==='win32'||process.platform==='darwin')){
+      }else if(a.op==='revealPs'){
+        if(process.platform!=='win32'&&process.platform!=='darwin')throw Error('当前系统不支持直接打开本地文件夹');
         const frame=p?.items.find(x=>x.id===Number(a.frame));
         const selected=frame?.versions?.[a.version];
         const base=selected?.qa?.grade ? frame.versions[selected.qa.grade.base] : selected;
@@ -452,6 +488,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
   await new Promise((ok,fail)=>server.once('error',fail).listen(port,'127.0.0.1',ok));
   try{
     book=new Book(root);
+    rootReal=await realpath(root).catch(()=>resolve(root));
     profiles=new ProfileStore(root);
     workflows=new WorkflowStore(root);
     if(agent)token=await startBridge(server,root);

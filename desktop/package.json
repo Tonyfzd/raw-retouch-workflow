@@ -12,6 +12,12 @@
     "build:mac": "electron-builder --mac dmg zip --arm64 --x64",
     "build:dir": "electron-builder --dir"
   },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "libraw-wasm": "1.6.0",
+    "sharp": "0.35.5",
+    "zod": "4.6.7"
+  },
   "devDependencies": {
     "electron": "^35.0.0",
     "electron-builder": "^26.0.12"
@@ -25,11 +31,19 @@
     },
     "files": [
       "main.js",
-      "preload.js",
+      "preload.cjs",
       "updater.js",
       "package.json"
     ],
+    "asarUnpack": [
+      "node_modules/sharp/**/*",
+      "node_modules/@img/**/*"
+    ],
     "extraResources": [
+      {
+        "from": "../package.json",
+        "to": "app/package.json"
+      },
       {
         "from": "../studio",
         "to": "app/studio"

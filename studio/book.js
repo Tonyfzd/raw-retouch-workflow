@@ -69,14 +69,41 @@ function filename(f) {
 }
 
 // Keep synchronous pixel loops and external model calls off the HTTP thread.
-function execute(f,job,dir){
-  if(job.type!=='version')return processFrame(f,job,dir);
+function execute(f,job,dir,engineToggles){
+  if(job.type!=='version')return processFrame(f,job,dir,engineToggles);
   return new Promise((resolve,reject)=>{
-    const w=new Worker(new URL('./worker.js',import.meta.url),{workerData:{f,job,dir},execArgv:[]});
+    const w=new Worker(new URL('./worker.js',import.meta.url),{workerData:{f,job,dir,engineToggles},execArgv:[]});
     w.once('message',m=>m.error?reject(Object.assign(Error(m.error),{code:m.code})):resolve(m.value));
     w.once('exit',()=>reject(Error('处理进程已退出')));
     w.once('error',reject);
   });
+}
+
+function loadBookData(filePath,backupPath){
+  const tryRead=p=>{
+    const parsed=JSON.parse(readFileSync(p,'utf8'));
+    if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new SyntaxError('Invalid store root object');
+    return parsed;
+  };
+  if(existsSync(filePath)){
+    try{return tryRead(filePath);}
+    catch(err){
+      if(err instanceof SyntaxError&&existsSync(backupPath)){
+        try{
+          const recovered=tryRead(backupPath);
+          const temp=filePath+'.tmp';
+          writeFileSync(temp,JSON.stringify(recovered),{flush:true});
+          renameSync(temp,filePath);
+          return recovered;
+        }catch{/* both corrupt */}
+      }
+      throw err;
+    }
+  }
+  if(existsSync(backupPath)){
+    try{return tryRead(backupPath);}catch{/* fall through */}
+  }
+  return {schema:2,projects:[],paused:false,rev:0};
 }
 
 export class Book {
@@ -90,8 +117,10 @@ export class Book {
     this.watermarks=new WatermarkStore(root);
     this.path=join(root,'studio.json');
     this.backupPath=join(root,'studio.json.bak');
-    this.data=existsSync(this.path)?JSON.parse(readFileSync(this.path,'utf8')):{schema:2,projects:[],paused:false,rev:0};
+    this.data=loadBookData(this.path,this.backupPath);
     if(!this.data.schema)this.data.schema=2;
+    if(!Array.isArray(this.data.projects))this.data.projects=[];
+    if(!Number.isFinite(this.data.rev))this.data.rev=0;
     // Keep legacy renders intact, but never report unaligned measurements as a match.
     for(const p of this.data.projects)for(const f of p.items)for(const {qa} of Object.values(f.versions??{})){
       if(qa&&(qa.cropped||hasCrop(qa.grade?.params)))Object.assign(qa,{cropped:true,delta:null,retained:null});
@@ -109,7 +138,8 @@ export class Book {
     renameSync(temp,this.path);
   }
   create(name,meta){
-    const p={id:randomUUID(),name:name.trim().slice(0,80)||'未命名项目',items:[],jobs:[],created:Date.now(),batches:[],meta:normalizeProjectMeta(meta)};
+    const safeName=(typeof name==='string'?name.trim().slice(0,80):'')||'未命名项目';
+    const p={id:randomUUID(),name:safeName,items:[],jobs:[],created:Date.now(),batches:[],meta:normalizeProjectMeta(meta)};
     mkdirSync(join(this.root,p.id));
     this.data.projects.unshift(p);
     this.save();
@@ -117,7 +147,15 @@ export class Book {
   }
   updateProjectMeta(p,patch){
     this.assertEditable(p);
-    p.meta=normalizeProjectMeta({...normalizeProjectMeta(p.meta),...(patch&&typeof patch==='object'?patch:{})});
+    const cleanPatch={};
+    if(patch&&typeof patch==='object'&&!Array.isArray(patch)){
+      for(const [k,v] of Object.entries(patch)){
+        if(v===undefined)continue;
+        if(k==='status'&&(v===''||v===null))continue;
+        cleanPatch[k]=v;
+      }
+    }
+    p.meta=normalizeProjectMeta({...normalizeProjectMeta(p.meta),...cleanPatch});
     this.save();
     return p.meta;
   }
@@ -260,7 +298,7 @@ export class Book {
     if(this.cleaning.has(p))throw Error('正在清理该项目缓存，请稍后重试 / Cache cleanup in progress');
   }
   requirePhotoshop(){
-    if(!this.photoshopAllowed)throw Error('请先配置 RETOUCH_PHOTOSHOP=1（仅 Windows）');
+    if(!this.photoshopAllowed)throw Error('请先配置 RETOUCH_PHOTOSHOP=1（支持 Windows 与 macOS）');
   }
   async deleteProject(id){
     const p=this.project(id);
@@ -516,6 +554,8 @@ export class Book {
     const map=this.stems(p);
     const result=new Map();
     for(const row of rows){
+      if(!row||typeof row!=='object'||typeof row.stem!=='string'||!row.stem.trim())
+        throw Error('选单有重名、缺图或状态无效，请核对来源');
       const f=map.get(row.stem.normalize('NFC').toLowerCase());
       const mark={要修:'edit',待定:'hold',跳过:'skip'}[row.status];
       if(!f||!f.analysis||result.has(f)||typeof mark!=='string')throw Error('选单有重名、缺图或状态无效，请核对来源');

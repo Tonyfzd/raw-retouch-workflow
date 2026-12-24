@@ -109,7 +109,7 @@ export function group(items){
 async function sample(file,width,height,point){
   const left=clamp(Math.round(width*point[0])-53,0,width-106);
   const top=clamp(Math.round(height*point[1])-53,0,height-106);
-  const rgb=await sharp(file).extract({left,top,width:106,height:106})
+  const rgb=await sharp(file,{ignoreIcc:true}).extract({left,top,width:106,height:106})
     .removeAlpha().toColourspace('srgb').raw().toBuffer();
   const len=106*106, p=new Uint8Array(len), cb=new Float32Array(len), cr=new Float32Array(len);
   for(let j=0;j<len;j++){

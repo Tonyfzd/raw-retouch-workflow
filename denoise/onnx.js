@@ -3,9 +3,8 @@
 // CoreML on macOS, multi-threaded CPU on Linux) with seamless fallback to
 // subject/node_modules/onnxruntime-web (WASM CPU).
 import { readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
-import sharp from 'sharp';
 import { DENOISE_MODELS, hasNativeOrt, hasWebOrt, isModelInstalled, verifyModelBytes } from './models.js';
+import { readSrgb16Raw, writeSrgb16Tiff } from '../src/icc16.js';
 
 // Smooth 1D raised-cosine taper weight for overlap-add tile blending (eliminates seams).
 export function tileWeights1D(length, overlap, touchStart, touchEnd) {
@@ -75,10 +74,9 @@ async function createSession(spec, bytes, pixelCount = 0) {
       : process.platform === 'darwin'
         ? ['coreml', 'cpu']
         : ['cpu'];
-    const modelPath = fileURLToPath(spec.file);
     for (const ep of providers) {
       try {
-        const session = await ort.InferenceSession.create(modelPath, { executionProviders: [ep] });
+        const session = await ort.InferenceSession.create(bytes, { executionProviders: [ep] });
         return { ort, session, backend: ep, native: true };
       } catch { /* Fall through to next execution provider. */ }
     }
@@ -177,32 +175,38 @@ export async function runOnnxDenoise(id, inputFile, outputFile, opts = {}) {
   if (!isModelInstalled(id)) {
     throw Error(`请先运行 npm run setup:denoise${id === 'scunet_onnx' ? ' -- scunet' : ''} 安装 ${spec.name}`);
   }
-  const bytes = await readFile(spec.file);
+  let bytes = await readFile(spec.file);
   verifyModelBytes(id, bytes);
 
-  const { data, info: { width, height, channels } } = await sharp(inputFile)
-    .toColourspace('rgb16').raw({ depth: 'ushort' }).toBuffer({ resolveWithObject: true });
+  const { pixels, width, height, channels } = await readSrgb16Raw(inputFile);
   if (channels !== 3) throw Error('ONNX denoise requires 3-channel 16-bit RGB');
-  const pixels = new Uint16Array(data.buffer, data.byteOffset, data.byteLength / 2);
 
   const envSigma = Number(process.env.RETOUCH_DRUNET_SIGMA);
   const sigma = Number.isFinite(opts.sigma) ? opts.sigma
     : (Number.isFinite(envSigma) && envSigma > 0 && envSigma <= 50 ? envSigma : estimateSigma(pixels, width, height));
 
   const runtime = await createSession(spec, bytes, width * height);
+  bytes = null;
   try {
     const inName = runtime.session.inputNames[0];
     const outName = runtime.session.outputNames[0];
     const tileSize = opts.tileSize ?? (runtime.native ? spec.tileSizeNative : spec.tileSizeCpu);
     const out16 = await runTiled16(pixels, width, height, spec, async (tensorData, c, h, w) => {
       const feed = new runtime.ort.Tensor('float32', tensorData, [1, c, h, w]);
-      const outputs = await runtime.session.run({ [inName]: feed }, [outName]);
-      return outputs[outName].data;
+      let outputs;
+      try {
+        outputs = await runtime.session.run({ [inName]: feed }, [outName]);
+        const outTensor = outputs[outName];
+        return outTensor?.data ? new Float32Array(outTensor.data) : null;
+      } finally {
+        feed.dispose?.();
+        if (outputs) {
+          for (const t of Object.values(outputs)) t?.dispose?.();
+        }
+      }
     }, { tileSize, sigma });
 
-    await sharp(out16, { raw: { width, height, channels: 3 } })
-      .toColourspace('rgb16').withIccProfile('srgb')
-      .tiff({ compression: 'lzw' }).toFile(outputFile);
+    await writeSrgb16Tiff(out16, width, height, outputFile);
 
     return {
       file: outputFile,

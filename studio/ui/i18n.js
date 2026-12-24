@@ -248,7 +248,7 @@ export const dict = {
     deleteConfirm: '确定删除项目「{name}」？\n项目内的导入副本、预览、版本、交付批次和记录都将删除。外部原片不受影响。',
     keepBestConfirm: '将该相似组内的最佳帧标为「要修」，其余标为「跳过」？\n仅更新选片状态，不会删除任何原片。',
     shortcutsTitle: '选片快捷键',
-    shortcutsBody: '<p>← / →　切换照片</p><p>P　要修　 X　跳过　 U　待定</p><p>0 – 5　设置星级</p><p>空格　大图预览　　 Esc　关闭弹窗</p><p>选片与星级自动保存到本机。AI 仅给出建议，不会删除照片。</p>',
+    shortcutsBody: '<p>← / →　切换照片</p><p>P　要修　 X　跳过　 U　待定</p><p>0 – 5　设置星级</p><p>Ctrl+Z / Cmd+Z　撤销上一步选片</p><p>空格　大图预览　　 Esc　关闭弹窗</p><p>选片与星级自动保存到本机。AI 仅给出建议，不会删除照片。</p>',
     // Color editor
     gradePrefix: '调色 {n} · {base}',
     protectedName: '局部保护 {n} · {base}',
@@ -589,7 +589,14 @@ export const dict = {
     openFolderGo: '直读打开',
     openFolderOpened: '已只读直读文件夹「{name}」（{n} 张照片）',
     dropImportTitle: '松开鼠标即可导入 RAW / 照片',
-    dropImportSub: '支持 NEF / ARW / CR2 / CR3 / RAF / DNG / TIFF / JPEG，全程本地处理'
+    dropImportSub: '支持 NEF / ARW / CR2 / CR3 / RAF / DNG / TIFF / JPEG，全程本地处理',
+    notifyDenied: '浏览器已阻止桌面通知，请在站点权限中允许通知后再开启',
+    dropFolderHint: '拖拽暂不支持直接导入文件夹，请点击「直读本地文件夹」打开目录',
+    starRatingLabel: '设为 {n} 星',
+    sortLabel: '排序方式',
+    prevPhoto: '上一张',
+    nextPhoto: '下一张',
+    deleteProfileBtn: '删除审美档案「{name}」'
   },
   en: {
     genre_general:'General', genre_airshow:'Airshow', genre_portrait:'Group portraits', genre_overcast:'Overcast',
@@ -829,7 +836,7 @@ export const dict = {
     deleteConfirm: 'Delete project "{name}"?\nAll imported copies, previews, versions, delivery batches and records in this project will be deleted. External originals are untouched.',
     keepBestConfirm: 'Mark the best frame in this burst as Pick and mark the rest as Skip?\nOnly selection flags change; no originals are deleted.',
     shortcutsTitle: 'Culling Shortcuts',
-    shortcutsBody: '<p>← / →　Previous / Next frame</p><p>P　Pick　 X　Skip　 U　Hold</p><p>0 – 5　Star rating</p><p>Space　Large preview　　 Esc　Close dialog</p><p>Selections save locally in real time. AI suggestions never delete files.</p>',
+    shortcutsBody: '<p>← / →　Previous / Next frame</p><p>P　Pick　 X　Skip　 U　Hold</p><p>0 – 5　Star rating</p><p>Ctrl+Z / Cmd+Z　Undo last culling change</p><p>Space　Large preview　　 Esc　Close dialog</p><p>Selections save locally in real time. AI suggestions never delete files.</p>',
     gradePrefix: 'Grade {n} · {base}',
     protectedName: 'Protected {n} · {base}',
     protectTitle: 'Preserve subject detail',
@@ -1167,11 +1174,19 @@ export const dict = {
     openFolderGo: 'Open Read-Only',
     openFolderOpened: 'Opened folder "{name}" read-only ({n} photo(s))',
     dropImportTitle: 'Drop RAW or photos here to import',
-    dropImportSub: 'Supports NEF / ARW / CR2 / CR3 / RAF / DNG / TIFF / JPEG · 100% local'
+    dropImportSub: 'Supports NEF / ARW / CR2 / CR3 / RAF / DNG / TIFF / JPEG · 100% local',
+    notifyDenied: 'Browser notifications are blocked — allow notifications in site settings first',
+    dropFolderHint: 'Folders cannot be dropped directly — use "Open Local Folder" to open a folder read-only',
+    starRatingLabel: 'Rate {n} stars',
+    sortLabel: 'Sort order',
+    prevPhoto: 'Previous photo',
+    nextPhoto: 'Next photo',
+    deleteProfileBtn: 'Delete style profile "{name}"'
   }
 };
 
 let current = (typeof localStorage !== 'undefined' && localStorage.lang === 'en') ? 'en' : 'zh';
+if (typeof document !== 'undefined') document.documentElement.lang = current === 'en' ? 'en' : 'zh-CN';
 
 export function getLang() {
   return current;

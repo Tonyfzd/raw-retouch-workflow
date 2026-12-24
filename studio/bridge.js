@@ -47,7 +47,9 @@ export async function startBridge(server,root){
   });
   return token;
 }
-export function handleStudio(book,{op,args}){
+export function handleStudio(book,body){
+  if(!body||typeof body!=='object'||Array.isArray(body))throw Error('Invalid Studio request');
+  const {op,args={}}=body;
   if(typeof op!=='string'||!Object.hasOwn(operations,op))throw Error('Unknown Studio operation');
   const a=operations[op].parse(args);
   const slice=list=>list.slice(a.offset,a.offset+a.limit);
@@ -78,7 +80,13 @@ export function handleStudio(book,{op,args}){
       withRating:plan.withRating,
       existingCount:plan.existingCount,
       conflictCount:plan.conflictCount,
-      items:slice(plan.items)
+      items:slice(plan.items).map(item=>({
+        ...item,
+        conflicts:(item.conflicts||[]).map(c=>({
+          ...c,
+          existing:typeof c.existing==='string'&&c.existing.length>120?c.existing.slice(0,117)+'...':c.existing
+        }))
+      }))
     }));
   }
   const f=p.items.find(i=>i.id===a.frame);
@@ -111,12 +119,16 @@ export async function callStudio(root,op,args){
   catch{throw Error('Start ShibaRAW Studio with --agent in this installation');}
   const origin='http://127.0.0.1:'+info.port;
   let response,data;
+  const timeoutMs=op==='sidecar_plan'?30_000:7_000;
   try{
-    response=await fetch(origin+'/agent',{method:'POST',redirect:'error',signal:AbortSignal.timeout(7000),
+    response=await fetch(origin+'/agent',{method:'POST',redirect:'error',signal:AbortSignal.timeout(timeoutMs),
       headers:{origin,'X-Studio':'local','X-Studio-Session':info.token,'Content-Type':'application/json'},
-      body:JSON.stringify({op,args})});
+      body:JSON.stringify({op,args:args??{}})});
     data=await response.json();
-  }catch{
+  }catch(err){
+    if(err?.name==='TimeoutError'||err?.name==='AbortError'){
+      throw Error(`ShibaRAW Studio request timed out after ${Math.round(timeoutMs/1000)}s.`);
+    }
     throw Error('Unable to reach ShibaRAW Studio. Start it with --agent and retry.');
   }
   if(!response.ok)throw Error(data.error||'Studio request failed');
