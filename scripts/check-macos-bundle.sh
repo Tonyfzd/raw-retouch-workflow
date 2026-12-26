@@ -22,6 +22,7 @@ check_bundle() {
 check_disk() (
   local dmg="$1" arch="$2" mount mounted=0
   mount=$(mktemp -d "${TMPDIR:-/tmp}/shibaraw.XXXXXX")
+  mount=$(cd "$mount" && pwd -P)
   cleanup() {
     if [[ $mounted == 1 ]]; then hdiutil detach "$mount" -quiet; fi
     rmdir "$mount"
@@ -34,6 +35,7 @@ check_disk() (
   set -- "$mount"/*.app
   [[ $# == 1 && "$1" == "$mount/ShibaRAW.app" ]]
   check_bundle "$1" "$arch"
+  echo "Read-only disk image checked: $dmg"
 )
 for target in "$@"; do
   case "$target" in

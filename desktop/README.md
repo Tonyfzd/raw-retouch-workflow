@@ -14,7 +14,7 @@ Open **Models & Runtime → Verify offline package**. Keep the original installe
 
 - Desktop build scripts compile the Studio SVG into Windows ICO and macOS ICNS assets.
 - Windows builds can use the repository secrets `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`. The release workflow checks the application, NSIS installer and portable executable with Authenticode. Unsigned test builds produce a warning. Stable Windows artifacts require valid signatures.
-- macOS CI builds the host architecture and runs the packaged service. The release job mounts each DMG read-only to check the bundle, architecture and version. Only the matching architecture runs inference-library loading checks. Desktop interaction, signing and notarization require separate acceptance.
+- macOS CI builds the host architecture and checks the packaged service both before and after mounting the DMG read-only. The release job checks both disk images for bundle identity, architecture and version. Only the matching architecture runs inference-library loading checks. Desktop interaction, signing and notarization require separate acceptance.
 
 ## Principles
 - **Zero-CLI Launch**: Boots a single local `127.0.0.1` Studio server in-process on an ephemeral port, reuses it across macOS window reactivations, and tears it down cleanly on exit (`close()` + `closeAllConnections()`).

@@ -60,8 +60,18 @@ jobs:
             *) exit 1 ;;
           esac
           npm --prefix desktop ci --no-fund --no-audit
-          npm --prefix desktop run build:dir -- "$arch_flag"
+          (cd desktop && node icons.js && ./node_modules/.bin/electron-builder --mac dmg "$arch_flag")
           shopt -s nullglob
           set -- work/dist-desktop/mac*/ShibaRAW.app
           [[ $# == 1 ]]
+          bash scripts/check-macos-bundle.sh "$1"
+      - name: Mount and verify native macOS DMG
+        if: matrix.os == 'macos-latest' && matrix.node == 24
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          set -- work/dist-desktop/ShibaRAW-*.dmg
+          [[ $# == 1 ]]
+          hdiutil verify "$1"
           bash scripts/check-macos-bundle.sh "$1"
