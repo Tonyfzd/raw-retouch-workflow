@@ -33,6 +33,9 @@ try {
   assert.equal(env.models.length,3);
   assert.ok(env.models.every(m=>m.runtimeReady && !m.filePresent));
   assert.equal((await fetch(started.url+'/app.js')).status,200);
+  const icon = await fetch(started.url+'/shibaraw.svg');
+  assert.equal(icon.status,200);
+  assert.match(icon.headers.get('content-type'), /^image\/svg\+xml/);
   console.log('Packaged Studio and ONNX runtimes ready',pkg.version);
 } finally {
   if (server) {

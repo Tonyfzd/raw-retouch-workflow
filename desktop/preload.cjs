@@ -9,10 +9,6 @@ contextBridge.exposeInMainWorld('shibaDesktop', Object.freeze({
   pickFolder: () => ipcRenderer.invoke('shiba:pickFolder'),
   notify: (title, body) => ipcRenderer.invoke('shiba:notify', { title: String(title || 'ShibaRAW'), body: String(body || '') }),
   getRuntimeInfo: () => ipcRenderer.invoke('shiba:runtimeInfo'),
-  verifyOfflineUpdate: (packagePath, manifestPath, options = {}) =>
-    ipcRenderer.invoke('shiba:verifyOfflineUpdate', {
-      packagePath,
-      manifestPath,
-      allowRollback: Boolean(options?.allowRollback)
-    })
+  verifyOfflineUpdate: (allowRollback = false) =>
+    ipcRenderer.invoke('shiba:verifyOfflineUpdate', allowRollback === true)
 }));

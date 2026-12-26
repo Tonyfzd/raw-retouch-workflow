@@ -47,3 +47,21 @@ jobs:
         run: |
           $p = Start-Process -FilePath 'work/dist-desktop/win-unpacked/ShibaRAW.exe' -ArgumentList 'scripts/check-desktop-package.js' -WindowStyle Hidden -Wait -PassThru
           exit $p.ExitCode
+      - name: Build and check native macOS desktop
+        if: matrix.os == 'macos-latest' && matrix.node == 24
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            arm64) arch_flag=--arm64 ;;
+            x86_64) arch_flag=--x64 ;;
+            *) exit 1 ;;
+          esac
+          npm --prefix desktop ci --no-fund --no-audit
+          npm --prefix desktop run build:dir -- "$arch_flag"
+          shopt -s nullglob
+          set -- work/dist-desktop/mac*/ShibaRAW.app
+          [[ $# == 1 ]]
+          bash scripts/check-macos-bundle.sh "$1"

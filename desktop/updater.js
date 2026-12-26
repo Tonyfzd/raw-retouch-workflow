@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 export const UPDATE_SCHEMA = 'ShibaRAW-update-manifest';
 export const UPDATE_SCHEMA_VERSION = 1;
@@ -231,6 +231,22 @@ export function planUpdate({
     artifact,
     reason: `可升级至 v${manifest.version}（需先通过 SHA-256 校验）/ Upgrade to v${manifest.version} available after SHA-256 verification`
   };
+}
+
+// Verification never executes the installer or changes the catalog.
+export async function checkLocalInstaller(file, currentVersion, {
+  platform = process.platform, arch = process.arch, allowRollback = false
+} = {}) {
+  const manifestPath = join(dirname(file), 'update-manifest.json');
+  const st = await lstat(manifestPath);
+  if (!st.isFile() || st.size > MAX_MANIFEST_BYTES) throw Error('Invalid update-manifest.json');
+  const manifest = JSON.parse(await readFile(manifestPath,'utf8'));
+  if (manifest.app !== 'ShibaRAW') throw Error('Not a ShibaRAW manifest');
+  const plan = planUpdate({currentVersion,manifest,platform,arch,filename:file,allowRollback});
+  if (!plan.artifact || plan.artifact.filename !== basename(file)) throw Error('No matching installer');
+  if (plan.status === 'downgrade-blocked') return {verified:false,status:plan.status};
+  const verified = await verifyOfflinePackage(file,manifest,{platform,arch});
+  return {...verified,status:plan.status};
 }
 
 export async function verifyOfflinePackage(packagePath, manifest, {

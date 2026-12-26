@@ -2,10 +2,9 @@
 // Boots the local 127.0.0.1 Studio server in-process once, enforces strict loopback-only navigation,
 // and bridges native folder direct-read, completion notifications, and offline update verification.
 import { app, BrowserWindow, dialog, ipcMain, Notification } from 'electron';
-import { lstat, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { MAX_MANIFEST_BYTES, planUpdate, verifyOfflinePackage } from './updater.js';
+import { checkLocalInstaller } from './updater.js';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 let mainWindow = null;
@@ -144,31 +143,17 @@ function registerIpc() {
     updatePolicy: 'offline-first'
   }));
 
-  ipcMain.handle('shiba:verifyOfflineUpdate', async (_event, { packagePath, manifestPath, allowRollback = false } = {}) => {
-    if (typeof packagePath !== 'string' || !packagePath.trim() || typeof manifestPath !== 'string' || !manifestPath.trim()) {
-      throw Error('请同时提供离线安装包与更新清单路径');
+  ipcMain.handle('shiba:verifyOfflineUpdate', async (event, allowRollback) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || !isAllowedOrigin(event.senderFrame?.url)) {
+      throw Error('Inactive Studio window');
     }
-    const absManifest = resolve(manifestPath);
-    const mStat = await lstat(absManifest);
-    if (mStat.isSymbolicLink() || !mStat.isFile()) {
-      throw Error('更新清单必须是常规文件且不能为符号链接 / Update manifest must be a regular file');
-    }
-    if (mStat.size > MAX_MANIFEST_BYTES) {
-      throw Error(`更新清单文件过大（上限 ${MAX_MANIFEST_BYTES} B）/ Update manifest exceeds size limit`);
-    }
-    const manifest = JSON.parse(await readFile(absManifest, 'utf8'));
-    const absPkg = resolve(packagePath);
-    const plan = planUpdate({
-      currentVersion: app.getVersion(),
-      manifest,
-      filename: absPkg,
-      allowRollback: Boolean(allowRollback)
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: '选择 ShibaRAW 安装包 / Select ShibaRAW package',
+      properties: ['openFile'],
+      filters: [{name:'ShibaRAW',extensions:process.platform === 'darwin' ? ['dmg','zip'] : ['exe']}]
     });
-    if (plan.status === 'downgrade-blocked' || plan.status === 'unsupported-platform') {
-      throw Error(plan.reason);
-    }
-    const verified = await verifyOfflinePackage(absPkg, manifest);
-    return { ...verified, plan };
+    if (result.canceled || !result.filePaths.length) return {cancelled:true};
+    return checkLocalInstaller(result.filePaths[0], app.getVersion(), {allowRollback:allowRollback === true});
   });
 }
 

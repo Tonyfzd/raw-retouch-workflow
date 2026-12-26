@@ -1,6 +1,6 @@
 {
   "name": "shibaraw-desktop",
-  "version": "2.0.0-beta.1",
+  "version": "2.0.0-beta.2",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -8,6 +8,9 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
+    "prebuild:win": "node icons.js",
+    "prebuild:mac": "node icons.js",
+    "prebuild:dir": "node icons.js",
     "build:win": "electron-builder --win nsis portable --x64",
     "build:mac": "electron-builder --mac dmg zip --arm64 --x64",
     "build:dir": "electron-builder --dir"
@@ -84,6 +87,7 @@
       }
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         { "target": "nsis", "arch": ["x64"] },
         { "target": "portable", "arch": ["x64"] }
@@ -100,6 +104,7 @@
       "artifactName": "ShibaRAW-Portable-${version}-${arch}.${ext}"
     },
     "mac": {
+      "icon": "build/icon.icns",
       "category": "public.app-category.photography",
       "target": [
         { "target": "dmg", "arch": ["arm64", "x64"] },

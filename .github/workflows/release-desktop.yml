@@ -6,7 +6,7 @@ on:
       version:
         description: 'Release version tag (e.g. 2.0.0)'
         required: false
-        default: '2.0.0-beta.1'
+        default: '2.0.0-beta.2'
   push:
     tags:
       - 'v2.*'
@@ -64,7 +64,40 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm --prefix desktop ci --no-fund --no-audit
-      - run: ${{ matrix.build_cmd }}
+      - name: Build Windows package
+        if: matrix.platform == 'win32'
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: ${{ matrix.build_cmd }}
+      - name: Check Windows publisher signatures
+        if: matrix.platform == 'win32'
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem work/dist-desktop -Filter '*.exe' -File)
+          if ($files.Count -ne 2) { throw 'Expected installer and portable executable' }
+          $files += Get-Item work/dist-desktop/win-unpacked/ShibaRAW.exe
+          foreach ($file in $files) {
+            $s = Get-AuthenticodeSignature -FilePath $file.FullName
+            if ($s.Status -eq 'Valid') { continue }
+            if ($s.Status -ne 'NotSigned' -or '${{ steps.meta.outputs.channel }}' -eq 'stable') {
+              throw "Invalid publisher signature for $($file.Name) ($($s.Status))"
+            }
+            Write-Warning "Unsigned test build $($file.Name)"
+          }
+      - name: Build macOS packages
+        if: matrix.platform == 'darwin'
+        run: ${{ matrix.build_cmd }}
+      - name: Verify mounted macOS disk images
+        if: matrix.platform == 'darwin'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          arm=(work/dist-desktop/*-arm64.dmg)
+          intel=(work/dist-desktop/*-x64.dmg)
+          [[ ${#arm[@]} == 1 && ${#intel[@]} == 1 ]]
+          bash scripts/check-macos-bundle.sh "${arm[0]}" "${intel[0]}"
       - name: Check packaged Windows Studio and native dependencies
         if: matrix.os == 'windows-latest'
         shell: pwsh

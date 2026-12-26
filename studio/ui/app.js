@@ -599,6 +599,38 @@ async function dispatch(op,value){
   dialog.close();reset(res.id);await refresh(true)
   return toast(t('openFolderOpened',{name:res.name,n:res.count}))
  }
+ if(op==='desktopUpdate' && window.shibaDesktop?.verifyOfflineUpdate){
+  const {appVersion,platform,arch}=await api('/models')
+  modal(`<div class="update-pane">
+   <div class="update-heading"><img src="/shibaraw.svg" alt="" width="54" height="54"><div>
+    <small>SHIBARAW · ${esc(platform==='win32'?'Windows':platform==='darwin'?'macOS':platform)} / ${esc(arch)}</small><h2>${t('offlineCheck')}</h2>
+   </div></div>
+   <div class="update-version"><span>${t('installedVersion')}</span><b>v${esc(appVersion)}</b></div>
+   <p>${t('offlineHint')}</p>
+   <label><input type="checkbox" id="rollbackCheck">${t('offlineRollback')}</label>
+   <div id="installerResult" role="status" aria-live="polite"></div>
+   <div class="row">${btn('modelManager',t('modelMgrBtn'),'link')}${btn('checkInstaller',t('offlineChoose'),'primary')}</div>
+   <div class="sub">${t('offlineNote')}</div></div>`)
+  return
+ }
+ if(op==='checkInstaller' && window.shibaDesktop?.verifyOfflineUpdate){
+  const output=$('#installerResult'),button=$('[data-do="checkInstaller"]'),rollback=$('#rollbackCheck')
+  if(!output||!button||button.disabled)return
+  button.disabled=rollback.disabled=true
+  output.className=''
+  output.textContent=t('offlinePending')
+  try{
+   const result=await window.shibaDesktop.verifyOfflineUpdate(rollback.checked)
+   if(result.cancelled){output.textContent='';return}
+   if(!result.verified){output.className='warn';output.textContent=t('offlineBlocked');return}
+   const kind={'update-available':'offlineNew','up-to-date':'offlineSame','rollback-available':'offlineOld'}[result.status]
+   output.innerHTML=`<b>${esc(t(kind,{v:result.version}))}</b><div>${esc(result.filename)} · ${fmtBytes(result.size)}</div><code>SHA-256 · ${esc(result.sha256)}</code>`
+  }catch{
+   output.className='warn'
+   output.textContent=t('offlineFailed')
+  }finally{button.disabled=rollback.disabled=false;rollback.checked=false}
+  return
+ }
  if(op==='modelManager'){
   const renderModelModal=env=>{
    const modeLabel=window.shibaDesktop?.isDesktop||env.desktopMode?t('envModeDesktop'):t('envModeBrowser')
@@ -621,7 +653,8 @@ async function dispatch(op,value){
      </div>
     </div>`
    }).join('')
-   modal(`<div id="modelMgrModal"><small>RUNTIME &amp; LOCAL MODELS · v${esc(env.appVersion)} · ${esc(modeLabel)}</small><h2>${t('modelMgrTitle')}</h2>
+   modal(`<div id="modelMgrModal"><small>RUNTIME &amp; LOCAL MODELS · v${esc(env.appVersion)} · ${esc(modeLabel)}</small>
+    <div class="model-head"><h2>${t('modelMgrTitle')}</h2>${window.shibaDesktop?.verifyOfflineUpdate?btn('desktopUpdate',t('offlineCheck')):''}</div>
     <p>${t('modelMgrDesc')}</p>
     <div class="env-grid">
      <div class="env-card"><small>${t('envAccel')}</small><b>${esc(env.acceleration.label)}</b></div>
