@@ -11,7 +11,7 @@ assert.ok(process.versions.electron && process.resourcesPath, 'Use ELECTRON_RUN_
 const load = createRequire(join(root, 'package.json'));
 const pkg = load('./package.json');
 assert.equal(pkg.version, JSON.parse(await readFile(new URL('../desktop/package.json',import.meta.url))).version);
-for (const file of ['main.js','preload.cjs','studio/server.js','agent/grades.json','scripts/setup-subject.js','scripts/setup-denoise.js']) {
+for (const file of ['main.js','preload.cjs','studio/server.js','studio/worker.js','studio/onnx-child.js','studio/onnx-runner.js','agent/grades.json','scripts/setup-subject.js','scripts/setup-denoise.js']) {
   assert.ok((await readFile(join(root,file))).length, file);
 }
 for (const lib of ['sharp','onnxruntime-node','onnxruntime-web']) {

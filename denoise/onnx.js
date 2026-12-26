@@ -76,7 +76,15 @@ async function createSession(spec, bytes, pixelCount = 0) {
         : ['cpu'];
     for (const ep of providers) {
       try {
-        const session = await ort.InferenceSession.create(bytes, { executionProviders: [ep] });
+        // DirectML requires sequential execution without memory-pattern reuse.
+        // Limit the CPU pools to a single thread in this per-image GPU session.
+        const session = await ort.InferenceSession.create(bytes, {
+          executionProviders: [ep],
+          ...(ep === 'dml' && {
+            enableMemPattern: false, executionMode: 'sequential',
+            intraOpNumThreads: 1, interOpNumThreads: 1,
+          }),
+        });
         return { ort, session, backend: ep, native: true };
       } catch { /* Fall through to next execution provider. */ }
     }

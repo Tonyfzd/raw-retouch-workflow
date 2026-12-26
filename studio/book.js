@@ -5,6 +5,7 @@ import { genres } from './ui/genres.js';
 import { settings, hasTone, hasCrop } from './ui/color.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
+import { canRetryOnnxCrash, executeInChildProcess, shouldIsolateOnnxJob } from './onnx-runner.js';
 import { isRaw } from '../src/raw.js';
 import { validateDelivery, deliverBatch } from './delivery.js';
 import { WatermarkStore } from './watermark.js';
@@ -71,6 +72,7 @@ function filename(f) {
 // Keep synchronous pixel loops and external model calls off the HTTP thread.
 function execute(f,job,dir,engineToggles){
   if(job.type!=='version')return processFrame(f,job,dir,engineToggles);
+  if(shouldIsolateOnnxJob(job))return executeInChildProcess(f,job,dir,engineToggles);
   return new Promise((resolve,reject)=>{
     const w=new Worker(new URL('./worker.js',import.meta.url),{workerData:{f,job,dir,engineToggles},execArgv:[]});
     let settled=false;
@@ -656,7 +658,14 @@ export class Book {
     }catch(e){
       if(typeof e.code==='string')j.code=e.code;
       j.error=String(e.message).replaceAll(f.source,()=>f.name).slice(0,350);
-      const retryable=['EBUSY','EMFILE','ENFILE'].includes(e.code)&&j.attempt===1&&!['pack','delivery','photoshop'].includes(j.type);
+        // Reuse the queue's single retry and new UUID folder. processFrame
+        // verifies the source again before creating that folder.
+        const retryInference=await canRetryOnnxCrash(e,j,dir);
+        if(retryInference){
+          j.retryReason='ONNX_CHILD_CRASH';
+          console.warn('[inference] '+j.engine+' child crashed before output, retrying once');
+        }
+        const retryable=retryInference||(['EBUSY','EMFILE','ENFILE'].includes(e.code)&&j.attempt===1&&!['pack','delivery','photoshop'].includes(j.type));
       j.status=retryable?'queued':'failed';
       if(!retryable&&baseline(j))for(const task of p.jobs){
         if(task.frame===f.id&&downstream(task)&&task.status==='queued')task.status='blocked';
