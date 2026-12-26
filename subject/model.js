@@ -1,17 +1,31 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import sharp from 'sharp';
 
-export const model = new URL('../work/models/u2netp.onnx', import.meta.url);
+export function modelFile(env = process.env) {
+  const override = typeof env?.SHIBA_MODELS_DIR === 'string' ? env.SHIBA_MODELS_DIR.trim() : '';
+  return override
+    ? pathToFileURL(join(resolve(override), 'u2netp.onnx'))
+    : new URL('../work/models/u2netp.onnx', import.meta.url);
+}
+
+export const model = modelFile();
 export const size = 4574861;
 export const digest = '309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8';
 const missing = '请先运行 npm run setup:subject / Run npm run setup:subject first';
 const uncertain = '未找到可靠主体，请手动选区 / Uncertain subject. Pick a manual region.';
 
+export function hasSubjectOrt() {
+  return existsSync(new URL('node_modules/onnxruntime-web/package.json', import.meta.url)) ||
+    existsSync(new URL('../node_modules/onnxruntime-web/package.json', import.meta.url));
+}
+
 export function installed() {
-  const st = lstatSync(model,{throwIfNoEntry:false});
-  return !!st?.isFile() && st.size===size && existsSync(new URL('node_modules/onnxruntime-web/package.json',import.meta.url));
+  const st = lstatSync(modelFile(),{throwIfNoEntry:false});
+  return !!st?.isFile() && st.size===size && hasSubjectOrt();
 }
 
 export function verify(bytes) {
@@ -46,7 +60,7 @@ export function probabilityMask(scores) {
 // Only the setup command has a network path. No user-supplied model or URLs.
 export async function detectSubject(file) {
   if(!installed())throw Error(missing);
-  const bytes=await readFile(model);
+  const bytes=await readFile(modelFile());
   verify(bytes);
   const rgb=await sharp(file).resize(side,side,{fit:'fill'}).removeAlpha().toColourspace('srgb').raw().toBuffer();
   const input=new Float32Array(count*3);

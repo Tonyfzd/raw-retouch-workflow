@@ -162,3 +162,9 @@ npm.cmd run studio:agent -- --open
 [适配器表](../studio/engines.js) 管理三种本地滤镜、两种 Z Process 配方与 waifu2x。适配器实现 `id`、`provider`、`available` 和 `run({input,dir,model})`，返回 `{file,warnings}`。输出须保持原尺寸和 16 位 RGB。新增引擎还需补齐界面翻译、配方允许列表和测试。社区文件不能注册可执行程序。
 
 Lightroom Classic 15.2.1 实测可导入 ShibaRAW 航展预设。导入后按预设组与名称重新查询 UUID，再用 `get_develop_preset` 核对设置。反向导入以 Lightroom 实际保存的支持字段为准。参数一致不保证显影效果相同。
+
+## 独立桌面模式与可视化模型管理（v2.0）
+
+- **零命令行桌面窗口**：运行 `npm run desktop`（或 `node scripts/launch-desktop.js --shortcut` 生成桌面一键快捷方式）即可无浏览器地址栏启动独立工作台；如需打包 Windows `.exe` / macOS `.dmg` 客户端，请参见 [desktop/README.md](../desktop/README.md)。
+- **原生文件夹直读与全局拖拽**：在欢迎页或「新建项目」弹窗点击「直读本地文件夹」（或粘贴本地绝对路径）即可只读扫描整个 RAW 目录而不复制原片；也可将 RAW / JPEG / TIFF 照片直接拖入工作台任意位置导入。
+- **可视化模型与环境管理**：点击左侧边栏底部的「模型与环境」，可实时查看硬件加速后端（DirectML / CoreML / CPU / WASM）、本机内存与磁盘余量，并对 U²-NetP、DRUNet Color、SCUNet-PSNR 一键下载安装、复验 SHA-256 或安全卸载释放空间；还可勾选后台批处理完成时的本地桌面通知。更新策略默认遵循「离线优先、SHA-256 校验、绝不强制联网」，支持离线回滚快照（`desktop/updater.js`）。

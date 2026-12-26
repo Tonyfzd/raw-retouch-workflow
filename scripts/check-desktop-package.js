@@ -1,0 +1,46 @@
+// Run with the packaged Electron executable in Node mode, before publishing installers.
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const root = join(process.resourcesPath ?? '', 'app');
+assert.ok(process.versions.electron && process.resourcesPath, 'Use ELECTRON_RUN_AS_NODE=1 with the packaged executable');
+const load = createRequire(join(root, 'package.json'));
+const pkg = load('./package.json');
+assert.equal(pkg.version, JSON.parse(await readFile(new URL('../desktop/package.json',import.meta.url))).version);
+for (const file of ['main.js','preload.cjs','studio/server.js','agent/grades.json','scripts/setup-subject.js','scripts/setup-denoise.js']) {
+  assert.ok((await readFile(join(root,file))).length, file);
+}
+for (const lib of ['sharp','onnxruntime-node','onnxruntime-web']) {
+  assert.ok(load.resolve(lib).startsWith(resolve(root,'node_modules')+sep), 'Missing packaged dependency '+lib);
+  load(lib);
+}
+
+const dir = await mkdtemp(join(tmpdir(),'shibaraw-package-'));
+process.env.SHIBA_MODELS_DIR = join(dir,'models');
+let server;
+try {
+  const {serve} = await import(pathToFileURL(join(root,'studio/server.js')));
+  const started = await serve(join(dir,'studio'),{port:0, open:false});
+  server = started.server;
+  const response = await fetch(started.url+'/models');
+  assert.equal(response.status,200);
+  const env = await response.json();
+  assert.equal(env.appVersion,pkg.version);
+  assert.equal(env.models.length,3);
+  assert.ok(env.models.every(m=>m.runtimeReady && !m.filePresent));
+  assert.equal((await fetch(started.url+'/app.js')).status,200);
+  const icon = await fetch(started.url+'/shibaraw.svg');
+  assert.equal(icon.status,200);
+  assert.match(icon.headers.get('content-type'), /^image\/svg\+xml/);
+  console.log('Packaged Studio and ONNX runtimes ready',pkg.version);
+} finally {
+  if (server) {
+    server.closeAllConnections();
+    await new Promise(done=>server.close(done));
+  }
+  await rm(dir,{recursive:true,force:true,maxRetries:4});
+}

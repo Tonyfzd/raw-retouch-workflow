@@ -46,9 +46,12 @@ function protectedVersions(p, f) {
     add(j.grade?.mask?.version);
     add(j.protection?.base);
   }
-  // Recursively keep every version referenced by the choice or pending jobs
+  // Recursively keep every version referenced by the choice, pending jobs, or psReturn
   // (grade base/mask, protection base, and Photoshop return base).
   const versions = f.versions || {};
+  for (const [key, version] of Object.entries(versions)) {
+    if (version?.qa?.psReturn) add(key);
+  }
   for (const key of keep) {
     const qa = Object.hasOwn(versions, key) ? versions[key]?.qa : null;
     if (!qa) continue;

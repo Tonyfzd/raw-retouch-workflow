@@ -16,6 +16,38 @@ const cleanName = (raw) =>
 
 const sha256Buf = (buf) => createHash('sha256').update(buf).digest('hex');
 
+function loadJsonWithBackup(filePath, backupPath, fallback) {
+  const tryRead = (p) => {
+    const parsed = JSON.parse(readFileSync(p, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new SyntaxError('Invalid store root object');
+    }
+    return parsed;
+  };
+  if (existsSync(filePath)) {
+    try {
+      return tryRead(filePath);
+    } catch (err) {
+      if (err instanceof SyntaxError && existsSync(backupPath)) {
+        try {
+          const recovered = tryRead(backupPath);
+          const temp = filePath + '.tmp';
+          writeFileSync(temp, JSON.stringify(recovered, null, 2), { flush: true });
+          renameSync(temp, filePath);
+          return recovered;
+        } catch { /* both corrupt */ }
+      }
+      throw err;
+    }
+  }
+  if (existsSync(backupPath)) {
+    try {
+      return tryRead(backupPath);
+    } catch { /* fall through */ }
+  }
+  return fallback;
+}
+
 export class WatermarkStore {
   constructor(root) {
     this.root = root;
@@ -23,9 +55,7 @@ export class WatermarkStore {
     mkdirSync(this.dir, { recursive: true });
     this.path = join(this.dir, 'watermarks.json');
     this.backupPath = join(this.dir, 'watermarks.json.bak');
-    this.data = existsSync(this.path)
-      ? JSON.parse(readFileSync(this.path, 'utf8'))
-      : { schema: 1, items: [] };
+    this.data = loadJsonWithBackup(this.path, this.backupPath, { schema: 1, items: [] });
     if (!Array.isArray(this.data.items)) this.data.items = [];
   }
 

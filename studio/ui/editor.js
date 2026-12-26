@@ -22,7 +22,8 @@ const fmt=(k,v)=>{
 }
 const drafts=new Map()
 const maskCache=new Map()
-let tasteCache={key:'',data:null,loading:false}
+const MAX_MASK_CACHE=12
+let tasteCache={key:'',data:null,loading:false,promise:null}
 let editor,clipboard,frameRequest,point
 
 function grades(f){return Object.keys(f.versions).filter(k=>f.versions[k].grade)}
@@ -195,13 +196,13 @@ function gradePage(opts){
  const scopeHtml=subs.length||missingMask?`<div class="scope-box">
   <div class="scope-head"><small>${t('gradeScope')}</small></div>
   <div class="seg scope-seg">${['full','subject','background'].map(sc=>
-    button('maskScope',t('scope_'+sc),d.maskScope===sc?'active':'',sc)
+    button('maskScope',`<span class="ellipsis">${t('scope_'+sc)}</span>`,d.maskScope===sc?'active':'',sc)
   ).join('')}</div>
   ${missingMask?`<p class="warn">${t('missingGradeMask')}</p>`:''}
   ${subs.length&&(subs.length>1||missingMask)&&d.maskScope!=='full'?`<div class="row" style="margin-top:6px"><small>${t('maskSource')}</small><select id="maskVersion" name="maskVersion" aria-label="${t('maskSource')}">${missingMask?'<option selected disabled>—</option>':''}${subs.map(k=>`<option value="${k}" ${d.maskVersion===k?'selected':''}>${esc(titleOf(f,k,engines))}</option>`).join('')}</select></div>`:''}
  </div>`:''
  return `<div class="color-layout"><div class="color-main">
- <div class="toolbar">${btn('walk','‹','','data-value="-1"')}<b class="ellipsis">${esc(f.name)}</b>${btn('walk','›','','data-value="1"')}
+ <div class="toolbar">${btn('walk','‹','',`data-value="-1" aria-label="${esc(t('prevPhoto'))}"`)}<b class="ellipsis">${esc(f.name)}</b>${btn('walk','›','',`data-value="1" aria-label="${esc(t('nextPhoto'))}"`)}
  <div class="spacer"></div>${button('undo',t('undo'))}${button('redo',t('redo'))}${button('reset',t('reset'))}</div>
  <div class="color-view" id="colorView">
  <canvas id="after"></canvas><canvas id="before"></canvas>
@@ -217,12 +218,12 @@ function gradePage(opts){
  <div class="color-history color-files">${button('ref',t('matchRef'))}${button('download',t('exportRecipe'))}${button('xmp',t('exportXmp'))}${button('upload',t('importRecipeXmp'))}<input type="file" id="recipeInput" name="recipeInput" accept=".json,.xmp,application/json,application/xml,text/xml" hidden><input type="file" id="refInput" name="refInput" accept="image/*" hidden><span>${noteText?esc(noteText):t('recipeMeta')}</span></div>
  ${refControls}
  <div class="color-history"><small>${t('styleProfiles')}</small>${button('saveProfile',t('saveProfile'))}${button('importBatchXmp',t('importBatchXmp'))}<input type="file" id="batchXmpInput" name="batchXmpInput" accept=".xmp,application/xml,text/xml" multiple hidden>
- ${(opts.state.profiles||[]).length?(opts.state.profiles||[]).map(p=>`<span class="chip">${button('applyProfile',esc(p.name),'',p.id)}${button('delProfile','×','icon',p.id)}</span>`).join(''):`<span>${t('noProfiles')}</span>`}</div>
+ ${(opts.state.profiles||[]).length?(opts.state.profiles||[]).map(p=>`<span class="chip">${button('applyProfile',esc(p.name),'',p.id)}${btn('tone-delProfile','×','icon',`data-value="${esc(p.id)}" aria-label="${esc(t('deleteProfileBtn',{name:p.name}))}"`)}</span>`).join(''):`<span>${t('noProfiles')}</span>`}</div>
  <div class="color-history"><small>${t('savedVersions')}</small>
  ${grades(f).length?grades(f).map(k=>button('restore',titleOf(f,k,engines)+(f.choice===k?' ✓':''),'',k)).join(''):`<span>${t('noSavedVersions')}</span>`}</div>
  </div><section class="color-panel">
  <div class="row base-row"><small>${t('baseLayer')}</small><select id="base" name="base" aria-label="${t('baseLayer')}">${options.map(k=>`<option value="${k}" ${base===k?'selected':''}>${esc(titleOf(f,k,engines))}</option>`).join('')}</select></div>
- <div class="quick-start">${button('auto',t('autoLight'))}${button('myStyle',t('applyMyStyle'))}</div>
+ <div class="quick-start">${button('auto',`<span class="ellipsis">${t('autoLight')}</span>`)}${button('myStyle',`<span class="ellipsis">${t('applyMyStyle')}</span>`)}</div>
  <div id="tasteInfo">${tasteSummaryHtml(genre)}</div>
  ${scopeHtml}
  <canvas id="hist" width="512" height="112" aria-label="RGB Histogram"></canvas><div id="readout"></div>
@@ -332,7 +333,14 @@ async function ensureMaskAlpha(target){
  const m=activeMask(d,f)
  if(!m||!target.input||!f.versions[m.version]?.subject||f.versions[d.base]?.cropped){target.maskAlpha=null;return}
  const cacheKey=target.key+':'+m.version+':'+target.input.width+'x'+target.input.height
- if(maskCache.has(cacheKey)){target.maskAlpha=maskCache.get(cacheKey);paint();return}
+ if(maskCache.has(cacheKey)){
+  const cached=maskCache.get(cacheKey)
+  maskCache.delete(cacheKey)
+  maskCache.set(cacheKey,cached)
+  target.maskAlpha=cached
+  paint()
+  return
+ }
  const img=new Image()
  await new Promise((ok,fail)=>{img.onload=ok;img.onerror=fail;img.src=photo(f,'mask',m.version)})
  if(editor!==target)return
@@ -343,6 +351,10 @@ async function ensureMaskAlpha(target){
  const rgba=ctx.getImageData(0,0,c.width,c.height).data
  const alpha=new Uint8Array(c.width*c.height)
  for(let p=0;p<alpha.length;p++)alpha[p]=rgba[p*4]
+ if(maskCache.size>=MAX_MASK_CACHE){
+  const oldest=maskCache.keys().next().value
+  if(oldest!==undefined)maskCache.delete(oldest)
+ }
  maskCache.set(cacheKey,alpha)
  target.maskAlpha=alpha
  paint()
@@ -401,19 +413,25 @@ function divider(d){
 async function ensureTaste(target){
  const genre=target.d.genre??target.state.genre??'general'
  const cacheKey=String(target.state.rev||0)+':'+genre
- if(tasteCache.key===cacheKey&&(tasteCache.data||tasteCache.loading))return tasteCache.data
- tasteCache={key:cacheKey,data:null,loading:true}
- try{
-  const res=await fetch('/taste?genre='+encodeURIComponent(genre),{cache:'no-store'})
-  const data=await res.json()
-  if(tasteCache.key===cacheKey)tasteCache={key:cacheKey,data,loading:false}
-  const el=$('#tasteInfo')
-  if(el&&editor===target)el.innerHTML=tasteSummaryHtml(genre)
-  return data
- }catch{
-  tasteCache={key:'',data:null,loading:false}
-  return null
+ if(tasteCache.key===cacheKey){
+  if(tasteCache.data)return tasteCache.data
+  if(tasteCache.promise)return tasteCache.promise
  }
+ const promise=(async()=>{
+  try{
+   const res=await fetch('/taste?genre='+encodeURIComponent(genre),{cache:'no-store'})
+   const data=await res.json()
+   if(tasteCache.key===cacheKey)tasteCache={key:cacheKey,data,loading:false,promise:null}
+   const el=$('#tasteInfo')
+   if(el&&editor===target)el.innerHTML=tasteSummaryHtml(genre)
+   return data
+  }catch{
+   if(tasteCache.key===cacheKey)tasteCache={key:'',data:null,loading:false,promise:null}
+   return null
+  }
+ })()
+ tasteCache={key:cacheKey,data:null,loading:true,promise}
+ return promise
 }
 function applyRefMatch(target,recordUndo=true){
  const {d,input}=target

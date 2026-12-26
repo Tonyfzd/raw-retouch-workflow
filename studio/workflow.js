@@ -2,7 +2,7 @@
 // Persists custom presets atomically in work/studio/workflows.json (+ .bak).
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { genres, reviewQa } from './ui/genres.js';
 import { settings, hasTone } from './ui/color.js';
 import { engines } from './engines.js';
@@ -10,6 +10,38 @@ import { learnTaste } from './taste.js';
 
 const clean = (v, max) => (typeof v === 'string' ? v.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, max) : '');
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+function loadJsonWithBackup(filePath, backupPath, fallback) {
+  const tryRead = (p) => {
+    const parsed = JSON.parse(readFileSync(p, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new SyntaxError('Invalid store root object');
+    }
+    return parsed;
+  };
+  if (existsSync(filePath)) {
+    try {
+      return tryRead(filePath);
+    } catch (err) {
+      if (err instanceof SyntaxError && existsSync(backupPath)) {
+        try {
+          const recovered = tryRead(backupPath);
+          const temp = filePath + '.tmp';
+          writeFileSync(temp, JSON.stringify(recovered, null, 2), { flush: true });
+          renameSync(temp, filePath);
+          return recovered;
+        } catch { /* both corrupt */ }
+      }
+      throw err;
+    }
+  }
+  if (existsSync(backupPath)) {
+    try {
+      return tryRead(backupPath);
+    } catch { /* fall through */ }
+  }
+  return fallback;
+}
 
 const ALLOWED_ENGINES = engines.filter(e => e !== 'original');
 const ADAPTIVE_LEVELS = ['off', 'light', 'balanced', 'strong'];
@@ -110,9 +142,7 @@ export class WorkflowStore {
     mkdirSync(root, { recursive: true });
     this.path = join(root, 'workflows.json');
     this.backupPath = join(root, 'workflows.json.bak');
-    this.data = existsSync(this.path)
-      ? JSON.parse(readFileSync(this.path, 'utf8'))
-      : { schema: 1, workflows: [] };
+    this.data = loadJsonWithBackup(this.path, this.backupPath, { schema: 1, workflows: [] });
     if (!Array.isArray(this.data.workflows)) this.data.workflows = [];
   }
 
@@ -194,18 +224,33 @@ export function detectAnomalies(project) {
 function resolveGradeParams(workflow, project, profilesList, projectsList) {
   const mode = workflow.grade?.mode || 'none';
   if (mode === 'none') return null;
-  if (mode === 'params') return settings(workflow.grade.params);
+  if (mode === 'params') {
+    const p = settings(workflow.grade.params);
+    return Object.values(p).some(Boolean) ? p : null;
+  }
   if (mode === 'profile') {
     const found = (profilesList || []).find(p => p.id === workflow.grade.profileId);
     if (!found) throw Error('工作流关联的审美档案不存在');
-    return settings(found.params);
+    const p = settings(found.params);
+    return Object.values(p).some(Boolean) ? p : null;
   }
   if (mode === 'myStyle') {
     const genre = workflow.genre === 'inherit' ? (project.genre ?? 'general') : workflow.genre;
     const taste = learnTaste(projectsList || [], profilesList || [], genre);
-    return taste.sampleCount > 0 && hasTone(taste.params) ? settings(taste.params) : null;
+    return taste.samples > 0 && hasTone(taste.params) ? settings(taste.params) : null;
   }
   return null;
+}
+
+function resolveDenoiseEngines(workflow) {
+  const req = Array.isArray(workflow.denoise?.engines) ? workflow.denoise.engines : [];
+  return [...new Set(req.filter(e => ALLOWED_ENGINES.includes(e)))];
+}
+
+function resolveAdaptiveLevel(workflow, denoiseEngines) {
+  const lvl = workflow.denoise?.adaptiveLevel;
+  if (!denoiseEngines.length || !ADAPTIVE_LEVELS.includes(lvl) || lvl === 'off') return 'off';
+  return lvl;
 }
 
 export function planWorkflow(book, project, workflow, profilesList = []) {
@@ -218,6 +263,7 @@ export function planWorkflow(book, project, workflow, profilesList = []) {
   const willPromote = [];
   const willSkip = [];
   if (workflow.cull?.enabled) {
+    const touched = new Set();
     const eligible = f => (!workflow.cull.onlyHold || f.mark === 'hold');
     if (workflow.cull.keepBestBurst) {
       const byGroup = new Map();
@@ -231,19 +277,19 @@ export function planWorkflow(book, project, workflow, profilesList = []) {
         const best = members.find(f => f.best) ||
           members.reduce((x, y) => (x.analysis.score ?? -1) >= (y.analysis.score ?? -1) ? x : y);
         for (const f of members) {
-          if (f === best && (f.analysis.score ?? 0) >= workflow.cull.minScore) {
-            simMarks.set(f.id, 'edit');
-            willPromote.push(f.id);
-          } else {
-            simMarks.set(f.id, 'skip');
-            willSkip.push(f.id);
+          touched.add(f.id);
+          const next = f === best && (f.analysis.score ?? 0) >= workflow.cull.minScore ? 'edit' : 'skip';
+          if (f.mark !== next) {
+            simMarks.set(f.id, next);
+            if (next === 'edit') willPromote.push(f.id);
+            else willSkip.push(f.id);
           }
         }
       }
     }
     for (const f of scanned) {
-      if (!eligible(f) || willPromote.includes(f.id) || willSkip.includes(f.id)) continue;
-      if ((f.analysis.score ?? 0) >= workflow.cull.minScore) {
+      if (touched.has(f.id) || !eligible(f)) continue;
+      if ((f.analysis.score ?? 0) >= workflow.cull.minScore && f.mark !== 'edit') {
         simMarks.set(f.id, 'edit');
         willPromote.push(f.id);
       }
@@ -252,7 +298,8 @@ export function planWorkflow(book, project, workflow, profilesList = []) {
 
   const targetPicks = scanned.filter(f => simMarks.get(f.id) === 'edit');
   const gradeParams = resolveGradeParams(workflow, project, profilesList, book.data.projects);
-  const denoiseEngines = workflow.denoise?.engines || [];
+  const denoiseEngines = resolveDenoiseEngines(workflow);
+  const adaptiveLevel = resolveAdaptiveLevel(workflow, denoiseEngines);
   const anomalies = detectAnomalies(project);
 
   return {
@@ -266,6 +313,7 @@ export function planWorkflow(book, project, workflow, profilesList = []) {
     willSkipCount: willSkip.length,
     targetPickCount: targetPicks.length,
     denoiseEngines,
+    adaptiveLevel,
     willGrade: Boolean(gradeParams),
     gradeMode: workflow.grade?.mode || 'none',
     anomalyCount: anomalies.length,
@@ -275,7 +323,12 @@ export function planWorkflow(book, project, workflow, profilesList = []) {
 
 export function executeWorkflow(book, project, workflow, profilesList = []) {
   book.assertEditable(project);
+  // Resolve & validate all parameters BEFORE mutating project genre, marks, or job queue.
   const effectiveGenre = workflow.genre === 'inherit' ? (project.genre ?? 'general') : workflow.genre;
+  const gradeParams = resolveGradeParams(workflow, project, profilesList, book.data.projects);
+  const denoiseEngines = resolveDenoiseEngines(workflow);
+  const adaptiveLevel = resolveAdaptiveLevel(workflow, denoiseEngines);
+
   if (workflow.genre !== 'inherit' && Object.hasOwn(genres, workflow.genre)) {
     project.genre = workflow.genre;
   }
@@ -316,27 +369,38 @@ export function executeWorkflow(book, project, workflow, profilesList = []) {
   }
 
   const targetPicks = scanned.filter(f => f.mark === 'edit');
-  const denoiseEngines = workflow.denoise?.engines || [];
   let queuedDenoise = 0;
+  let queuedAdaptive = 0;
   let queuedGrade = 0;
 
   if (targetPicks.length && denoiseEngines.length) {
+    const adaptiveProtection = adaptiveLevel !== 'off'
+      ? { base: denoiseEngines[0], adaptive: { genre: effectiveGenre, level: adaptiveLevel }, mode: 'frame' }
+      : null;
+    const adaptiveEngine = adaptiveProtection
+      ? 'protect-' + createHash('sha256').update(JSON.stringify(adaptiveProtection)).digest('hex').slice(0, 16)
+      : null;
     for (const f of targetPicks) {
       for (const eng of new Set(['original', ...denoiseEngines])) {
         if (!f.versions[eng]) {
+          const before = project.jobs.length;
           book.enqueue(project, f, 'version', eng);
-          queuedDenoise++;
+          if (project.jobs.length > before) queuedDenoise++;
         }
+      }
+      if (adaptiveEngine && !f.versions[adaptiveEngine]) {
+        const before = project.jobs.length;
+        book.enqueue(project, f, 'version', adaptiveEngine, undefined, adaptiveProtection);
+        if (project.jobs.length > before) queuedAdaptive++;
       }
     }
   }
 
-  const gradeParams = resolveGradeParams(workflow, project, profilesList, book.data.projects);
   if (targetPicks.length && gradeParams) {
     // Queue non-destructive 16-bit grade candidates without altering existing delivery choice.
     const beforeCount = project.jobs.length;
     book.action(project, { op: 'gradeBatch', params: gradeParams });
-    queuedGrade = Math.max(0, project.jobs.length - beforeCount);
+    queuedGrade = project.jobs.slice(beforeCount).filter(j => j.type === 'version' && j.grade).length;
   }
 
   const anomalies = detectAnomalies(project);
@@ -349,6 +413,8 @@ export function executeWorkflow(book, project, workflow, profilesList = []) {
     targetPicks: targetPicks.length,
     cullChanged: cullChanges.length,
     queuedDenoise,
+    queuedAdaptive,
+    adaptiveLevel,
     queuedGrade,
     anomalyCount: anomalies.length,
     pauseOnAnomaly: Boolean(workflow.review?.pauseOnAnomaly),

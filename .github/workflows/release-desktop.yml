@@ -1,0 +1,164 @@
+name: Build Desktop Installers (v2.0)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version tag (e.g. 2.0.0)'
+        required: false
+        default: '2.0.0-beta.2'
+  push:
+    tags:
+      - 'v2.*'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win32
+            build_cmd: npm --prefix desktop run build:win
+          - os: macos-latest
+            platform: darwin
+            build_cmd: npm --prefix desktop run build:mac
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Resolve and validate release version
+        id: meta
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          node -e "
+            import { readFile, writeFile } from 'node:fs/promises';
+            import { parseSemver } from './desktop/updater.js';
+            const desktopPkg = JSON.parse(await readFile('desktop/package.json', 'utf8'));
+            const rootPkg = JSON.parse(await readFile('package.json', 'utf8'));
+            const raw = (process.env.INPUT_VERSION || (process.env.REF_TYPE === 'tag' ? process.env.REF_NAME : '') || desktopPkg.version).trim();
+            const version = raw.replace(/^v/, '');
+            parseSemver(version);
+            const channel = version.includes('-alpha') ? 'alpha' : version.includes('-beta') ? 'beta' : 'stable';
+            desktopPkg.version = version;
+            rootPkg.version = version;
+            await writeFile('desktop/package.json', JSON.stringify(desktopPkg, null, 2) + '\n');
+            await writeFile('package.json', JSON.stringify(rootPkg, null, 2) + '\n');
+            const out = process.env.GITHUB_OUTPUT;
+            if (out) {
+              const { appendFile } = await import('node:fs/promises');
+              await appendFile(out, 'version=' + version + '\nchannel=' + channel + '\n');
+            }
+            console.log('Release version:', version, 'channel:', channel);
+          "
+      - run: npm ci
+      - run: npm test
+      - run: npm --prefix desktop ci --no-fund --no-audit
+      - name: Build Windows package
+        if: matrix.platform == 'win32'
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: ${{ matrix.build_cmd }}
+      - name: Check Windows publisher signatures
+        if: matrix.platform == 'win32'
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem work/dist-desktop -Filter '*.exe' -File)
+          if ($files.Count -ne 2) { throw 'Expected installer and portable executable' }
+          $files += Get-Item work/dist-desktop/win-unpacked/ShibaRAW.exe
+          foreach ($file in $files) {
+            $s = Get-AuthenticodeSignature -FilePath $file.FullName
+            if ($s.Status -eq 'Valid') { continue }
+            if ($s.Status -ne 'NotSigned' -or '${{ steps.meta.outputs.channel }}' -eq 'stable') {
+              throw "Invalid publisher signature for $($file.Name) ($($s.Status))"
+            }
+            Write-Warning "Unsigned test build $($file.Name)"
+          }
+      - name: Build macOS packages
+        if: matrix.platform == 'darwin'
+        run: ${{ matrix.build_cmd }}
+      - name: Verify mounted macOS disk images
+        if: matrix.platform == 'darwin'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          arm=(work/dist-desktop/*-arm64.dmg)
+          intel=(work/dist-desktop/*-x64.dmg)
+          [[ ${#arm[@]} == 1 && ${#intel[@]} == 1 ]]
+          bash scripts/check-macos-bundle.sh "${arm[0]}" "${intel[0]}"
+      - name: Check packaged Windows Studio and native dependencies
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        env:
+          ELECTRON_RUN_AS_NODE: '1'
+        run: |
+          $p = Start-Process -FilePath 'work/dist-desktop/win-unpacked/ShibaRAW.exe' -ArgumentList 'scripts/check-desktop-package.js' -WindowStyle Hidden -Wait -PassThru
+          exit $p.ExitCode
+      - name: Generate SHA256SUMS.txt and verifiable update-manifest.json
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          RELEASE_CHANNEL: ${{ steps.meta.outputs.channel }}
+          TARGET_PLATFORM: ${{ matrix.platform }}
+        run: |
+          node -e "
+            import { readdir, writeFile } from 'node:fs/promises';
+            import { join } from 'node:path';
+            import { buildUpdateManifest, sha256File } from './desktop/updater.js';
+
+            const dir = 'work/dist-desktop';
+            const platform = process.env.TARGET_PLATFORM;
+            const version = process.env.RELEASE_VERSION;
+            const channel = process.env.RELEASE_CHANNEL || 'stable';
+            const entries = (await readdir(dir, { withFileTypes: true }))
+              .filter(e => e.isFile() && /\.(exe|dmg|zip)$/i.test(e.name))
+              .sort((a, b) => a.name.localeCompare(b.name, 'en'));
+
+            if (!entries.length) {
+              throw new Error('No distributable installer files found in ' + dir);
+            }
+
+            const lines = [];
+            const artifacts = [];
+            for (const e of entries) {
+              const { sha256, size } = await sha256File(join(dir, e.name));
+              lines.push(sha256 + '  ' + e.name);
+              const lower = e.name.toLowerCase();
+              const arch = lower.includes('arm64') ? 'arm64' : lower.includes('universal') ? 'universal' : 'x64';
+              const format = lower.endsWith('.dmg')
+                ? 'dmg'
+                : lower.endsWith('.zip')
+                  ? 'zip'
+                  : lower.includes('portable')
+                    ? 'portable'
+                    : 'nsis-exe';
+              artifacts.push({ platform, arch, format, filename: e.name, size, sha256 });
+            }
+
+            await writeFile(join(dir, 'SHA256SUMS.txt'), lines.join('\n') + '\n', 'utf8');
+            const manifest = buildUpdateManifest({ version, channel, artifacts });
+            await writeFile(join(dir, 'update-manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+            console.log(lines.join('\n'));
+          "
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shibaraw-desktop-${{ matrix.os }}
+          path: |
+            work/dist-desktop/*.exe
+            work/dist-desktop/*.dmg
+            work/dist-desktop/*.zip
+            work/dist-desktop/SHA256SUMS.txt
+            work/dist-desktop/update-manifest.json
+          if-no-files-found: error

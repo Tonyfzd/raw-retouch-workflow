@@ -26,9 +26,100 @@ const cleanText = (v, max = 120) => {
 const xmlEsc = s => String(s).replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;'
 }[c]));
-const xmlUnesc = s => String(s).replace(/&(amp|lt|gt|quot|apos);/g, (_, k) => ({
-  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'"
-}[k]));
+const xmlUnesc = s => String(s).replace(/&(amp|lt|gt|quot|apos|#(\d+)|#x([0-9a-fA-F]+));/g, (m, k, dec, hex) => {
+  if (dec !== undefined || hex !== undefined) {
+    const cp = dec !== undefined ? Number.parseInt(dec, 10) : Number.parseInt(hex, 16);
+    if (Number.isInteger(cp) && cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff)) {
+      return String.fromCodePoint(cp);
+    }
+    return m;
+  }
+  return ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" })[k];
+});
+
+// Scan an XML start tag respecting single/double-quoted attribute values (may contain '>').
+function findOpenTag(xml, tagRegex, startFrom = 0) {
+  tagRegex.lastIndex = startFrom;
+  const m = tagRegex.exec(xml);
+  if (!m) return null;
+  let i = m.index + m[0].length;
+  let quote = null;
+  while (i < xml.length) {
+    const ch = xml[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      const selfClosing = xml[i - 1] === '/';
+      const bodyEnd = selfClosing ? i - 1 : i;
+      return {
+        index: m.index,
+        end: i + 1,
+        body: xml.slice(m.index + m[0].length, bodyEnd),
+        selfClosing
+      };
+    }
+    i++;
+  }
+  return null;
+}
+
+function parseTagAttrs(tagBody) {
+  const list = [];
+  const re = /(\s+)([A-Za-z_][\w.-]*(?::[A-Za-z_][\w.-]*)?)(\s*=\s*)(["'])([\s\S]*?)\4/g;
+  let m;
+  while ((m = re.exec(tagBody)) !== null) {
+    list.push({
+      index: m.index,
+      end: m.index + m[0].length,
+      prefix: m[1] + m[2] + m[3],
+      name: m[2],
+      quote: m[4],
+      value: m[5]
+    });
+  }
+  return list;
+}
+
+function findMatchingRdfClose(xml, startFrom = 0) {
+  let pos = startFrom;
+  let depth = 1;
+  const tokenRe = /<(\/?)rdf:Description(?=[\s/>])/gi;
+  while (pos < xml.length) {
+    tokenRe.lastIndex = pos;
+    const m = tokenRe.exec(xml);
+    if (!m) return -1;
+    if (m[1] === '/') {
+      const closeEnd = xml.indexOf('>', m.index + m[0].length);
+      if (closeEnd < 0) return -1;
+      depth--;
+      if (depth === 0) return m.index;
+      pos = closeEnd + 1;
+    } else {
+      const nested = findOpenTag(xml, /<rdf:Description(?=[\s/>])/gi, m.index);
+      if (!nested) return -1;
+      if (!nested.selfClosing) depth++;
+      pos = nested.end;
+    }
+  }
+  return -1;
+}
+
+function sameAttrValue(key, prev, incoming) {
+  if (prev === incoming) return true;
+  if (key === 'crs:ConvertToGrayscale' || key === 'crs:HasSettings') {
+    return prev.toLowerCase() === incoming.toLowerCase();
+  }
+  if (key === 'shiba:sourceSha256' || key === 'shiba:version' || key === 'shiba:mark' || key === 'xmp:Label') {
+    return false;
+  }
+  const numRe = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
+  if (numRe.test(prev) && numRe.test(incoming)) {
+    return Math.abs(Number(prev) - Number(incoming)) < 1e-6;
+  }
+  return false;
+}
 
 function deterministicUuid(seedText) {
   let h1 = 0x811c9dc5, h2 = 0x01000193, h3 = 0x9e3779b1, h4 = 0x85ebca77;
@@ -152,17 +243,20 @@ export function mergeSidecarXmp(existingXml, inputParams, meta = {}) {
   if (typeof existingXml !== 'string' || !existingXml.trim() || existingXml.length > 262144)
     throw Error('现有 XMP Sidecar 无效或过大');
   if (/<!DOCTYPE|<!ENTITY/i.test(existingXml)) throw Error('不允许包含 DTD/实体声明的 XMP');
-  const openMatch = /<rdf:Description\b([\s\S]*?)(\/?)>/i.exec(existingXml);
-  if (!openMatch) throw Error('现有 XMP 缺少 rdf:Description 节点');
+  const openDesc = findOpenTag(existingXml, /<rdf:Description(?=[\s/>])/gi, 0);
+  if (!openDesc) throw Error('现有 XMP 缺少 rdf:Description 节点');
 
   const { attrs, hasCrs, hasShiba, fadeLift } = buildSidecarEntries(inputParams, meta);
-  let tagBody = openMatch[1];
-  const selfClosing = openMatch[2] === '/';
+  const before = existingXml.slice(0, openDesc.index);
+  let tagBody = openDesc.body;
+  const selfClosing = openDesc.selfClosing;
+  let after = existingXml.slice(openDesc.end);
   const conflicts = [];
   const appliedKeys = [];
 
   const ensureNs = (prefix, uri) => {
-    if (!new RegExp(`\\bxmlns:${prefix}\\s*=`, 'i').test(tagBody)) {
+    const target = `xmlns:${prefix}`.toLowerCase();
+    if (!parseTagAttrs(tagBody).some(a => a.name.toLowerCase() === target)) {
       tagBody += `\n    xmlns:${prefix}="${uri}"`;
     }
   };
@@ -172,26 +266,36 @@ export function mergeSidecarXmp(existingXml, inputParams, meta = {}) {
 
   for (const [key, value] of attrs) {
     const escaped = xmlEsc(value);
-    const attrRe = new RegExp(`(\\s${key.replace(':', '\\:')}\\s*=\\s*)(["'])([\\s\\S]*?)\\2`);
-    const existing = attrRe.exec(tagBody);
-    if (existing) {
-      const prev = xmlUnesc(existing[3]).trim();
-      if (prev !== value) {
+    const existingAttr = parseTagAttrs(tagBody).find(a => a.name === key);
+    if (existingAttr) {
+      const prev = xmlUnesc(existingAttr.value).trim();
+      if (!sameAttrValue(key, prev, value)) {
         if (!key.startsWith('shiba:') && key !== 'crs:ProcessVersion' && key !== 'crs:HasSettings') {
           conflicts.push({ key, existing: prev, incoming: value });
         }
-        tagBody = tagBody.slice(0, existing.index) + `${existing[1]}"${escaped}"` + tagBody.slice(existing.index + existing[0].length);
+        tagBody = tagBody.slice(0, existingAttr.index) + `${existingAttr.prefix}"${escaped}"` + tagBody.slice(existingAttr.end);
       }
     } else {
-      tagBody += `\n    ${key}="${escaped}"`;
+      const escKey = key.replace(':', '\\:');
+      const elemRe = new RegExp(`(<${escKey}(?:\\s(?:[^>"']|"[^"]*"|'[^']*')*)?>)([^<]*)(</${escKey}\\s*>)`);
+      const existingElem = elemRe.exec(after);
+      if (existingElem) {
+        const prev = xmlUnesc(existingElem[2]).trim();
+        if (!sameAttrValue(key, prev, value)) {
+          if (!key.startsWith('shiba:') && key !== 'crs:ProcessVersion' && key !== 'crs:HasSettings') {
+            conflicts.push({ key, existing: prev, incoming: value });
+          }
+          after = after.slice(0, existingElem.index) + existingElem[1] + escaped + existingElem[3] +
+            after.slice(existingElem.index + existingElem[0].length);
+        }
+      } else {
+        tagBody += `\n    ${key}="${escaped}"`;
+      }
     }
     appliedKeys.push(key);
   }
 
-  let out = existingXml.slice(0, openMatch.index) +
-    `<rdf:Description${tagBody}${selfClosing && !fadeLift ? '/>' : '>'}` +
-    existingXml.slice(openMatch.index + openMatch[0].length);
-
+  let expandedCurve = null;
   if (fadeLift > 0) {
     const newCurve = [
       '   <crs:ToneCurvePV2012>',
@@ -201,22 +305,30 @@ export function mergeSidecarXmp(existingXml, inputParams, meta = {}) {
       '    </rdf:Seq>',
       '   </crs:ToneCurvePV2012>'
     ].join('\n');
-    const curveRe = /<crs:ToneCurvePV2012>[\s\S]*?<\/crs:ToneCurvePV2012>/i;
-    const prevCurve = curveRe.exec(out);
+    const curveRe = /<crs:ToneCurvePV2012(?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?>[\s\S]*?<\/crs:ToneCurvePV2012>/i;
+    const prevCurve = curveRe.exec(after);
     if (prevCurve) {
-      const prevLift = /<rdf:li[^>]*>\s*0\s*,\s*(\d+)\s*<\/rdf:li>/i.exec(prevCurve[0])?.[1] ?? 'custom';
+      const prevLift = /<rdf:li(?:\s[^>]*)?>\s*0\s*,\s*(\d+)\s*<\/rdf:li>/i.exec(prevCurve[0])?.[1] ?? 'custom';
       if (String(prevLift) !== String(fadeLift)) {
         conflicts.push({ key: 'crs:ToneCurvePV2012', existing: `0, ${prevLift}`, incoming: `0, ${fadeLift}` });
       }
-      out = out.slice(0, prevCurve.index) + newCurve + out.slice(prevCurve.index + prevCurve[0].length);
+      after = after.slice(0, prevCurve.index) + newCurve + after.slice(prevCurve.index + prevCurve[0].length);
     } else if (selfClosing) {
-      const insertAt = openMatch.index + `<rdf:Description${tagBody}>`.length;
-      out = out.slice(0, insertAt) + '\n' + newCurve + '\n  </rdf:Description>' + out.slice(insertAt);
+      expandedCurve = newCurve;
     } else {
-      out = out.replace(/<\/rdf:Description>/i, newCurve + '\n  </rdf:Description>');
+      const closePos = findMatchingRdfClose(after, 0);
+      if (closePos >= 0) {
+        after = after.slice(0, closePos) + newCurve + '\n  ' + after.slice(closePos);
+      } else {
+        after = after.replace(/<\/rdf:Description>/i, newCurve + '\n  </rdf:Description>');
+      }
     }
     appliedKeys.push('crs:ToneCurvePV2012');
   }
+
+  const out = expandedCurve
+    ? before + `<rdf:Description${tagBody}>\n${expandedCurve}\n  </rdf:Description>` + after
+    : before + `<rdf:Description${tagBody}${selfClosing ? '/>' : '>'}` + after;
   return { xml: out, conflicts, appliedKeys };
 }
 
@@ -287,13 +399,34 @@ export function fromXmp(xmlText) {
   if (typeof xmlText !== 'string' || !xmlText.trim() || xmlText.length > 262144)
     throw Error('XMP 文件无效或过大');
   if (/<!DOCTYPE|<!ENTITY/i.test(xmlText)) throw Error('不允许包含 DTD/实体声明的 XMP');
-  if (!/camera-raw-settings\/1\.0\/|crs:/i.test(xmlText)) throw Error('未检测到 Camera Raw / Lightroom 设置');
+
+  let ancestorShibaNs = false;
+  for (const tagRe of [/<x:xmpmeta(?=[\s/>])/gi, /<rdf:RDF(?=[\s/>])/gi]) {
+    const t = findOpenTag(xmlText, tagRe, 0);
+    if (!t) continue;
+    const decl = parseTagAttrs(t.body).find(a => a.name === 'xmlns:shiba');
+    if (decl) ancestorShibaNs = xmlUnesc(decl.value) === studioNamespace;
+  }
+  const descs = [];
+  let scanPos = 0;
+  while (scanPos < xmlText.length) {
+    const d = findOpenTag(xmlText, /<rdf:Description(?=[\s/>])/gi, scanPos);
+    if (!d) break;
+    const attrs = parseTagAttrs(d.body);
+    const decl = attrs.find(a => a.name === 'xmlns:shiba');
+    const hasShiba = decl ? xmlUnesc(decl.value) === studioNamespace : ancestorShibaNs;
+    descs.push({ ...d, attrs, hasShiba });
+    scanPos = d.end;
+  }
+  const hasShibaNs = ancestorShibaNs || descs.some(d => d.hasShiba);
+  if (!/camera-raw-settings\/1\.0\/|crs:/i.test(xmlText) && !hasShibaNs)
+    throw Error('未检测到 Camera Raw / Lightroom 设置');
 
   const readField = tag => {
-    const attrRe = new RegExp(`\\bcrs:${tag}\\s*=\\s*(["'])(.*?)\\1`, 'i');
+    const attrRe = new RegExp(`\\bcrs:${tag}\\s*=\\s*(["'])([\\s\\S]*?)\\1`, 'i');
     const am = attrRe.exec(xmlText);
     if (am) return xmlUnesc(am[2]).trim();
-    const elemRe = new RegExp(`<crs:${tag}[^>]*>([^<]*)</crs:${tag}>`, 'i');
+    const elemRe = new RegExp(`<crs:${tag}(?:\\s(?:[^>"']|"[^"]*"|'[^']*')*)?>([^<]*)</crs:${tag}\\s*>`, 'i');
     const em = elemRe.exec(xmlText);
     return em ? xmlUnesc(em[1]).trim() : null;
   };
@@ -343,29 +476,41 @@ export function fromXmp(xmlText) {
     if (lv !== null) out['lum' + cap(key)] = lv;
   }
 
-  const curveBlock = /<crs:ToneCurvePV2012>[\s\S]*?<rdf:li[^>]*>\s*0\s*,\s*(\d+)\s*<\/rdf:li>/i.exec(xmlText);
-  if (curveBlock) {
-    const liftPx = Number(curveBlock[1]);
+  const curveElem = /<crs:ToneCurvePV2012(?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?>([\s\S]*?)<\/crs:ToneCurvePV2012>/i.exec(xmlText);
+  const curveLiftMatch = curveElem ? /<rdf:li(?:\s[^>]*)?>\s*0\s*,\s*(\d+)\s*<\/rdf:li>/i.exec(curveElem[1]) : null;
+  if (curveLiftMatch) {
+    const liftPx = Number(curveLiftMatch[1]);
     if (Number.isFinite(liftPx) && liftPx > 0) {
       out.fade = Math.round(clamp(liftPx / (0.0028 * 255), 1, 60));
     }
   }
 
   // Only restore finer precision when the corresponding Adobe value was not changed.
-  const desc=/<rdf:Description\b[^>]*>/i.exec(xmlText)?.[0]||'';
-  if(desc.includes(`xmlns:shiba="${studioNamespace}"`)){
-    for(const k of [...framing,'mono','fade']){
-      const match=new RegExp('\\sshiba:'+k+'="(-?[0-9]{1,3})"').exec(desc);
-      if(!match)continue;
-      const n=Number(match[1]),[lo,hi]=limits(k);
-      if(n<lo||n>hi)continue;
-      if(k==='mono'&&out.mono!==(n>=50?100:0))continue;
-      if(k==='fade'&&(!n||Number(curveBlock?.[1])!==fadeCode(n)))continue;
-      out[k]=n;
+  for (const d of descs) {
+    if (!d.hasShiba) continue;
+    let inner = '';
+    if (!d.selfClosing) {
+      const closePos = findMatchingRdfClose(xmlText, d.end);
+      if (closePos >= d.end) inner = xmlText.slice(d.end, closePos);
+    }
+    for (const k of [...framing, 'mono', 'fade']) {
+      const attr = d.attrs.find(a => a.name === 'shiba:' + k);
+      let raw = attr ? xmlUnesc(attr.value).trim() : null;
+      if (raw === null && inner) {
+        const em = new RegExp(`<shiba:${k}(?:\\s(?:[^>"']|"[^"]*"|'[^']*')*)?>([^<]*)</shiba:${k}\\s*>`).exec(inner);
+        if (em) raw = xmlUnesc(em[1]).trim();
+      }
+      if (raw === null || !/^-?[0-9]{1,3}$/.test(raw)) continue;
+      const n = Number(raw), [lo, hi] = limits(k);
+      if (n < lo || n > hi) continue;
+      if (k === 'mono' && out.mono !== (n >= 50 ? 100 : 0)) continue;
+      if (k === 'fade' && (!n || Number(curveLiftMatch?.[1]) !== fadeCode(n))) continue;
+      out[k] = n;
     }
   }
   if (!Object.keys(out).length) throw Error('XMP 未包含支持的调色参数');
-  const nameMatch = /<crs:Name>[\s\S]*?<rdf:li[^>]*>([^<]+)<\/rdf:li>/i.exec(xmlText);
+  const nameElem = /<crs:Name(?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?>([\s\S]*?)<\/crs:Name>/i.exec(xmlText);
+  const nameMatch = nameElem ? /<rdf:li(?:\s[^>]*)?>([^<]+)<\/rdf:li>/i.exec(nameElem[1]) : null;
   const name = nameMatch ? cleanText(xmlUnesc(nameMatch[1]), 80) : '';
   return { name, params: settings(out) };
 }
