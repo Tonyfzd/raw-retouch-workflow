@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
+import { isValidOnnxPhase, MAX_ONNX_PHASE_EVENTS } from '../denoise/onnx-phases.js';
 
 const WORKER_MODULE=fileURLToPath(new URL('./worker.js',import.meta.url));
 
@@ -42,12 +43,15 @@ function onMessage(msg){
   active=true;
   activeId=msg.id??null;
   process.off('message',onMessage);
+  const isolated=msg.isolated===true;
   let report=null;
   let workerErr=null;
+  let phaseCount=0;
+  let lastPhase=null;
   let worker;
   try{
     worker=new Worker(WORKER_MODULE,{
-      workerData:{f:msg.f,job:msg.job,dir:msg.dir,engineToggles:msg.engineToggles},
+      workerData:{f:msg.f,job:msg.job,dir:msg.dir,engineToggles:msg.engineToggles,isolated},
       execArgv:[],
     });
   }catch(err){
@@ -55,7 +59,20 @@ function onMessage(msg){
     return;
   }
   activeWorker=worker;
-  worker.on('message',m=>{if(report===null)report=m;});
+  worker.on('message',m=>{
+    if(!m||typeof m!=='object')return;
+    if(m.type==='phase'){
+      if(!isolated||finished||phaseCount>=MAX_ONNX_PHASE_EVENTS)return;
+      if(!isValidOnnxPhase(m.phase)||m.phase===lastPhase)return;
+      phaseCount++;
+      lastPhase=m.phase;
+      if(typeof process.send==='function'&&process.connected){
+        try{process.send({type:'phase',id:activeId,phase:m.phase});}catch{}
+      }
+      return;
+    }
+    if(report===null&&('value' in m||'error' in m))report=m;
+  });
   worker.on('error',err=>{if(!workerErr)workerErr=err;});
   worker.on('messageerror',err=>{if(!workerErr)workerErr=err;});
   worker.once('exit',code=>{

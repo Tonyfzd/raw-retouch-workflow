@@ -1,4 +1,4 @@
-# ShibaRAW Desktop (v2.0.0-rc.1)
+# ShibaRAW Desktop (v2.0.0-rc.2)
 
 Windows x64 builds target a per-user NSIS installer and a portable executable. Both include Electron, Sharp and the ONNX runtimes. Choose **Models & Environment** to download individual model weights and verify their SHA-256 digests. The portable app also stores state in the user profile. Code signing and macOS acceptance are pending.
 

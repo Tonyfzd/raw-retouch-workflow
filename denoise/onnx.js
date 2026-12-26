@@ -4,6 +4,7 @@
 // subject/node_modules/onnxruntime-web (WASM CPU).
 import { readFile } from 'node:fs/promises';
 import { DENOISE_MODELS, hasNativeOrt, hasWebOrt, isModelInstalled, verifyModelBytes } from './models.js';
+import { emitOnnxPhase } from './onnx-phases.js';
 import { readSrgb16Raw, writeSrgb16Tiff } from '../src/icc16.js';
 
 // Smooth 1D raised-cosine taper weight for overlap-add tile blending (eliminates seams).
@@ -66,7 +67,7 @@ function reflectIndex(i, max) {
 
 export const MAX_WASM_PIXELS = 2_000_000;
 
-async function createSession(spec, bytes, pixelCount = 0) {
+async function createSession(spec, bytes, pixelCount = 0, emitPhase = () => {}) {
   if (hasNativeOrt()) {
     const ort = await import('onnxruntime-node');
     const providers = process.platform === 'win32'
@@ -76,6 +77,7 @@ async function createSession(spec, bytes, pixelCount = 0) {
         : ['cpu'];
     for (const ep of providers) {
       try {
+        emitPhase('onnx_session_create_' + ep);
         // DirectML requires sequential execution without memory-pattern reuse.
         // Limit the CPU pools to a single thread in this per-image GPU session.
         const session = await ort.InferenceSession.create(bytes, {
@@ -85,6 +87,7 @@ async function createSession(spec, bytes, pixelCount = 0) {
             intraOpNumThreads: 1, interOpNumThreads: 1,
           }),
         });
+        emitPhase('onnx_session_ready');
         return { ort, session, backend: ep, native: true };
       } catch { /* Fall through to next execution provider. */ }
     }
@@ -96,7 +99,9 @@ async function createSession(spec, bytes, pixelCount = 0) {
     const ort = await import('../subject/node_modules/onnxruntime-web/dist/ort.node.min.mjs')
       .catch(() => import('onnxruntime-web'));
     ort.env.wasm.numThreads = 1;
+    emitPhase('onnx_session_create_wasm');
     const session = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] });
+    emitPhase('onnx_session_ready');
     return { ort, session, backend: 'wasm', native: false };
   }
   throw Error('未安装 ONNX Runtime，请先运行 npm run setup:denoise:gpu / Run npm run setup:denoise:gpu first');
@@ -183,9 +188,12 @@ export async function runOnnxDenoise(id, inputFile, outputFile, opts = {}) {
   if (!isModelInstalled(id)) {
     throw Error(`请先运行 npm run setup:denoise${id === 'scunet_onnx' ? ' -- scunet' : ''} 安装 ${spec.name}`);
   }
+  const emitPhase = phase => emitOnnxPhase(phase, opts.onPhase);
+  emitPhase('onnx_load_model');
   let bytes = await readFile(spec.file);
   verifyModelBytes(id, bytes);
 
+  emitPhase('onnx_read_input');
   const { pixels, width, height, channels } = await readSrgb16Raw(inputFile);
   if (channels !== 3) throw Error('ONNX denoise requires 3-channel 16-bit RGB');
 
@@ -193,17 +201,25 @@ export async function runOnnxDenoise(id, inputFile, outputFile, opts = {}) {
   const sigma = Number.isFinite(opts.sigma) ? opts.sigma
     : (Number.isFinite(envSigma) && envSigma > 0 && envSigma <= 50 ? envSigma : estimateSigma(pixels, width, height));
 
-  const runtime = await createSession(spec, bytes, width * height);
+  const runtime = await createSession(spec, bytes, width * height, emitPhase);
   bytes = null;
   try {
     const inName = runtime.session.inputNames[0];
     const outName = runtime.session.outputNames[0];
     const tileSize = opts.tileSize ?? (runtime.native ? spec.tileSizeNative : spec.tileSizeCpu);
+    let firstTile = true;
+    const firstRunPhase = 'onnx_first_run_' + runtime.backend;
     const out16 = await runTiled16(pixels, width, height, spec, async (tensorData, c, h, w) => {
       const feed = new runtime.ort.Tensor('float32', tensorData, [1, c, h, w]);
       let outputs;
+      const isFirst = firstTile;
+      if (isFirst) {
+        firstTile = false;
+        emitPhase(firstRunPhase);
+      }
       try {
         outputs = await runtime.session.run({ [inName]: feed }, [outName]);
+        if (isFirst) emitPhase('onnx_first_run_done');
         const outTensor = outputs[outName];
         return outTensor?.data ? new Float32Array(outTensor.data) : null;
       } finally {
@@ -214,6 +230,7 @@ export async function runOnnxDenoise(id, inputFile, outputFile, opts = {}) {
       }
     }, { tileSize, sigma });
 
+    emitPhase('onnx_write_output');
     await writeSrgb16Tiff(out16, width, height, outputFile);
 
     return {
@@ -222,6 +239,8 @@ export async function runOnnxDenoise(id, inputFile, outputFile, opts = {}) {
       denoise: { method: `${id}(${runtime.backend}${id === 'drunet' ? ',σ=' + sigma : ''})`, region: 'image', subjectConfirmed: false }
     };
   } finally {
+    emitPhase('onnx_session_release');
     await runtime.session.release();
+    emitPhase('onnx_session_released');
   }
 }

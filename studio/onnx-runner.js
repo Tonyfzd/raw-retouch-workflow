@@ -2,12 +2,15 @@ import { fork } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { lstat, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { isValidOnnxPhase, MAX_ONNX_PHASE_EVENTS } from '../denoise/onnx-phases.js';
 
 const NATIVE_ONNX_ENGINES=new Set(['drunet','scunet_onnx']);
 const DEFAULT_CHILD_MODULE=fileURLToPath(new URL('./onnx-child.js',import.meta.url));
 const DEFAULT_STARTUP_TIMEOUT_MS=30_000;
 const DEFAULT_EXIT_TIMEOUT_MS=15_000;
 const CRASH_BEFORE_RESULT=Symbol('onnxChildCrashBeforeResult');
+const EXIT_DIAG=Symbol('onnxChildExitDiag');
+const SIGNAL_RE=/^SIG[A-Z0-9_]{1,16}$/;
 
 export function isNativeOnnxVersionJob(job){
   if(!job||job.type!=='version')return false;
@@ -39,6 +42,19 @@ function makeError(message,code){
   return err;
 }
 
+function attachExitDiag(err,phase,exitCode,signal){
+  err[EXIT_DIAG]=Object.freeze({
+    phase:isValidOnnxPhase(phase)?phase:null,
+    exitCode:typeof exitCode==='number'&&Number.isSafeInteger(exitCode)?exitCode:null,
+    signal:typeof signal==='string'&&SIGNAL_RE.test(signal)?signal:null,
+  });
+  return err;
+}
+
+export function getOnnxExitDiag(err){
+  return err?.[EXIT_DIAG]??null;
+}
+
 export function executeInChildProcess(f,job,dir,engineToggles,opts={}){
   const{
     modulePath=DEFAULT_CHILD_MODULE,
@@ -46,13 +62,17 @@ export function executeInChildProcess(f,job,dir,engineToggles,opts={}){
     env,
     startupTimeoutMs=DEFAULT_STARTUP_TIMEOUT_MS,
     exitTimeoutMs=DEFAULT_EXIT_TIMEOUT_MS,
+    runtime=process,
   }=opts;
+  const capturePhases=runtime.platform==='win32';
 
   return new Promise((resolve,reject)=>{
     const id=randomUUID();
     let settled=false;
     let dispatched=false;
     let outcome=null;
+    let lastPhase=null;
+    let phaseCount=0;
 
     let startupTimer=null;
     let exitTimer=null;
@@ -98,7 +118,7 @@ export function executeInChildProcess(f,job,dir,engineToggles,opts={}){
       if(exitTimer||exitTimeoutMs<=0)return;
       exitTimer=setTimeout(()=>{
         terminateChild();
-        settle(reject,makeError(msg,code));
+        settle(reject,attachExitDiag(makeError(msg,code),lastPhase,null,null));
       },exitTimeoutMs);
       exitTimer.unref?.();
     };
@@ -122,7 +142,7 @@ export function executeInChildProcess(f,job,dir,engineToggles,opts={}){
           return;
         }
         try{
-          child.send({type:'run',id,f,job,dir,engineToggles},err=>{
+          child.send({type:'run',id,f,job,dir,engineToggles,isolated:capturePhases},err=>{
             if(err&&!settled&&!outcome){
               terminateChild();
               settle(reject,makeError(`ONNX 子进程 IPC 发送失败: ${err.message}`,err.code||'ONNX_CHILD_IPC_SEND'));
@@ -131,6 +151,17 @@ export function executeInChildProcess(f,job,dir,engineToggles,opts={}){
         }catch(err){
           terminateChild();
           settle(reject,makeError(`ONNX 子进程 IPC 发送失败: ${err.message}`,err.code||'ONNX_CHILD_IPC_SEND'));
+        }
+        return;
+      }
+      if(msg.type==='phase'){
+        if(capturePhases&&dispatched&&!outcome&&msg.id===id&&
+           phaseCount<MAX_ONNX_PHASE_EVENTS&&isValidOnnxPhase(msg.phase)){
+          phaseCount++;
+          if(msg.phase!==lastPhase){
+            lastPhase=msg.phase;
+            diag('phase '+msg.phase);
+          }
         }
         return;
       }
@@ -165,12 +196,12 @@ export function executeInChildProcess(f,job,dir,engineToggles,opts={}){
       if(outcome?.ok){
         if(code===0&&signal===null)return settle(resolve,outcome.value);
         const status=signal?`signal ${signal}`:`code ${code}`;
-        return settle(reject,makeError(`ONNX 子进程退出异常 (${status})`,'ONNX_CHILD_UNCLEAN_EXIT'));
+        return settle(reject,attachExitDiag(makeError(`ONNX 子进程退出异常 (${status})`,'ONNX_CHILD_UNCLEAN_EXIT'),lastPhase,code,signal));
       }
-      if(outcome&&!outcome.ok)return settle(reject,outcome.error);
-      if(code===0&&signal===null)return settle(reject,makeError('ONNX 子进程已退出但未返回结果','ONNX_CHILD_NO_RESULT'));
+      if(outcome&&!outcome.ok)return settle(reject,attachExitDiag(outcome.error,lastPhase,code,signal));
+      if(code===0&&signal===null)return settle(reject,attachExitDiag(makeError('ONNX 子进程已退出但未返回结果','ONNX_CHILD_NO_RESULT'),lastPhase,code,signal));
       const status=signal?`signal ${signal}`:`code ${code}`;
-      const err=makeError(`ONNX 子进程异常退出 (${status})`,'ONNX_CHILD_CRASH');
+      const err=attachExitDiag(makeError(`ONNX 子进程异常退出 (${status})`,'ONNX_CHILD_CRASH'),lastPhase,code,signal);
       err[CRASH_BEFORE_RESULT]=dispatched;
       settle(reject,err);
     }

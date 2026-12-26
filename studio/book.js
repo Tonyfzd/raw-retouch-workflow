@@ -5,7 +5,7 @@ import { genres } from './ui/genres.js';
 import { settings, hasTone, hasCrop } from './ui/color.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
-import { canRetryOnnxCrash, executeInChildProcess, shouldIsolateOnnxJob } from './onnx-runner.js';
+import { canRetryOnnxCrash, executeInChildProcess, getOnnxExitDiag, shouldIsolateOnnxJob } from './onnx-runner.js';
 import { isRaw } from '../src/raw.js';
 import { validateDelivery, deliverBatch } from './delivery.js';
 import { WatermarkStore } from './watermark.js';
@@ -70,13 +70,18 @@ function filename(f) {
 }
 
 // Keep synchronous pixel loops and external model calls off the HTTP thread.
-function execute(f,job,dir,engineToggles){
+function execute(f,job,dir,engineToggles,runtime=process){
   if(job.type!=='version')return processFrame(f,job,dir,engineToggles);
-  if(shouldIsolateOnnxJob(job))return executeInChildProcess(f,job,dir,engineToggles);
+  if(shouldIsolateOnnxJob(job,runtime))return executeInChildProcess(f,job,dir,engineToggles,{runtime});
   return new Promise((resolve,reject)=>{
     const w=new Worker(new URL('./worker.js',import.meta.url),{workerData:{f,job,dir,engineToggles},execArgv:[]});
     let settled=false;
-    const onMessage=m=>finish(m.error?reject:resolve,m.error?Object.assign(Error(m.error),{code:m.code}):m.value);
+    const onMessage=m=>{
+      if(!m||typeof m!=='object'||m.type==='phase')return;
+      if(!('value' in m)&&!('error' in m))return;
+      const failed='error' in m;
+      finish(failed?reject:resolve,failed?Object.assign(Error(String(m.error||'处理失败')),{code:m.code}):m.value);
+    };
     const onExit=()=>finish(reject,Error('处理进程已退出'));
     const onError=err=>finish(reject,err);
     function finish(fn,val){
@@ -90,7 +95,7 @@ function execute(f,job,dir,engineToggles){
       w.unref();
       fn(val);
     }
-    w.once('message',onMessage);
+    w.on('message',onMessage);
     w.once('exit',onExit);
     w.once('error',onError);
   });
@@ -124,9 +129,10 @@ function loadBookData(filePath,backupPath){
 }
 
 export class Book {
-  constructor(root,run=execute,opts={}){
+  constructor(root,run,opts={}){
     this.root=root;
-    this.run=run;
+    this.runtime=opts.runtime??process;
+    this.run=run??((f,job,dir,toggles)=>execute(f,job,dir,toggles,this.runtime));
     this.photoshopAllowed=opts.photoshop??photoshopEnabled();
     this.psRunner=opts.psRunner;
     this.cleaning=new Set();
@@ -593,7 +599,8 @@ export class Book {
       j.status='blocked';this.save();return true;
     }
     this.busy=true;
-    j.status='running';j.started=Date.now();j.attempt++;delete j.error;delete j.duration;delete j.code;
+    j.status='running';j.started=Date.now();j.attempt++;
+    delete j.error;delete j.duration;delete j.code;delete j.lastPhase;delete j.exitCode;delete j.exitSignal;
     const dir=join(this.root,p.id,randomUUID());
     j.folder=dir;
     this.save();
@@ -658,14 +665,22 @@ export class Book {
     }catch(e){
       if(typeof e.code==='string')j.code=e.code;
       j.error=String(e.message).replaceAll(f.source,()=>f.name).slice(0,350);
-        // Reuse the queue's single retry and new UUID folder. processFrame
-        // verifies the source again before creating that folder.
-        const retryInference=await canRetryOnnxCrash(e,j,dir);
-        if(retryInference){
-          j.retryReason='ONNX_CHILD_CRASH';
-          console.warn('[inference] '+j.engine+' child crashed before output, retrying once');
-        }
-        const retryable=retryInference||(['EBUSY','EMFILE','ENFILE'].includes(e.code)&&j.attempt===1&&!['pack','delivery','photoshop'].includes(j.type));
+      const diag=getOnnxExitDiag(e);
+      if(diag?.phase)j.lastPhase=diag.phase;
+      if(typeof diag?.exitCode==='number'&&diag.exitCode!==0)j.exitCode=diag.exitCode;
+      if(diag?.signal)j.exitSignal=diag.signal;
+      // Reuse the queue's single retry and new UUID folder. processFrame
+      // verifies the source again before creating that folder.
+      const retryInference=await canRetryOnnxCrash(e,j,dir,this.runtime);
+      if(retryInference){
+        j.retryReason='ONNX_CHILD_CRASH';
+        if(typeof e.code==='string')j.retryCode=e.code;
+        if(diag?.phase)j.retryPhase=diag.phase;
+        if(typeof diag?.exitCode==='number'&&diag.exitCode!==0)j.retryExitCode=diag.exitCode;
+        if(diag?.signal)j.retrySignal=diag.signal;
+        console.warn('[inference] '+j.engine+' child crashed before output, retrying once'+(diag?.phase?' phase='+diag.phase:'')+(typeof diag?.exitCode==='number'&&diag.exitCode!==0?' code='+diag.exitCode:''));
+      }
+      const retryable=retryInference||(['EBUSY','EMFILE','ENFILE'].includes(e.code)&&j.attempt===1&&!['pack','delivery','photoshop'].includes(j.type));
       j.status=retryable?'queued':'failed';
       if(!retryable&&baseline(j))for(const task of p.jobs){
         if(task.frame===f.id&&downstream(task)&&task.status==='queued')task.status='blocked';
