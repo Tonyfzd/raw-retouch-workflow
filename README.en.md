@@ -10,6 +10,8 @@ Cull a shoot, develop a selected RAW file, and compare the finished photo with t
 
 ## ShibaRAW desktop workspace
 
+**[Desktop v2.0 RC1](desktop/README.md)** distinguishes embedded RAW previews, native development and DNG conversion. Check the preview and baseline dimensions in photo details and review project totals in the queue. JPEG quality is marked unknown when a supported quality tag is missing. This is a release candidate under evaluation.
+
 [Edit FINE JPEGs](docs/studio.en.md#editing-fine-jpegs) · Cull, grade, apply genre-aware denoising and export separate photos without matching RAW files.
 
 **v1.1.0** · [AI subject protection and adaptive sharpening](docs/studio.en.md#ai-subject-protection-and-adaptive-sharpening) now supports mask previews, up to 24 ordered add or erase strokes, undo and further edits. After `npm ci`, optionally run `npm run setup:subject` and restart Studio. Manual protection and sharpening work without a model. Sharpening defaults to off. Protected areas also retain baseline noise, so inspect edges at 100% before delivery.

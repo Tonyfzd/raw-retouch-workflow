@@ -33,6 +33,11 @@ try {
   assert.equal(env.models.length,3);
   assert.ok(env.models.every(m=>m.runtimeReady && !m.filePresent));
   assert.equal((await fetch(started.url+'/app.js')).status,200);
+  const source = await fetch(started.url+'/source.js');
+  assert.equal(source.status,200);
+  assert.match(source.headers.get('content-type'), /javascript/);
+  assert.match(await source.text(), /export function renderSourceMeta/);
+  assert.equal((await fetch(started.url+'/cull-preview.js')).status,200);
   const icon = await fetch(started.url+'/shibaraw.svg');
   assert.equal(icon.status,200);
   assert.match(icon.headers.get('content-type'), /^image\/svg\+xml/);

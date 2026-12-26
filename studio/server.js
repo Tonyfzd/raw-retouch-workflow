@@ -128,7 +128,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         res.setHeader('Content-Type','image/svg+xml');
         return res.end(await readFile(join(ui,'shibaraw.svg')));
       }
-      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/delivery.js','/brands.js','/xmp.js','/quad.js'].includes(path)){
+      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/delivery.js','/brands.js','/xmp.js','/quad.js','/source.js','/cull-preview.js'].includes(path)){
         res.setHeader('Content-Type',(path==='/'?'text/html':path.endsWith('.css')?'text/css':'text/javascript')+'; charset=utf-8');
         return res.end(await readFile(join(ui,path==='/'?'index.htm':path.slice(1))));
       }

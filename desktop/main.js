@@ -179,11 +179,20 @@ if (!app.requestSingleInstanceLock()) {
     app.quit();
   });
 
+  const diagExit = process.env.SHIBARAW_EXIT_DIAG === '1';
+  let exitDiagTimer = null;
+  const logExitDiag = (stage) => {
+    if (!diagExit) return;
+    const res = process.getActiveResourcesInfo?.() ?? [];
+    console.error(`[exit-diag] ${new Date().toISOString()} ${stage} pid=${process.pid} resources=${JSON.stringify(res)}`);
+  };
+
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();
   });
 
   app.on('before-quit', () => {
+    logExitDiag('before-quit:start');
     if (studioServer) {
       try { studioServer.close(); } catch {}
       try { studioServer.closeAllConnections?.(); } catch {}
@@ -192,5 +201,12 @@ if (!app.requestSingleInstanceLock()) {
       studioOrigin = '';
       studioBootPromise = null;
     }
+    logExitDiag('before-quit:end');
+    if (diagExit && !exitDiagTimer) {
+      exitDiagTimer = setTimeout(() => logExitDiag('still-alive:+5s'), 5000).unref();
+    }
   });
+
+  app.on('will-quit', () => logExitDiag('will-quit'));
+  app.on('quit', (_e, code) => logExitDiag(`quit:${code}`));
 }

@@ -10,10 +10,13 @@ export const UPDATE_SCHEMA = 'ShibaRAW-update-manifest';
 export const UPDATE_SCHEMA_VERSION = 1;
 export const ROLLBACK_SCHEMA = 'ShibaRAW-rollback-snapshot';
 export const MAX_MANIFEST_BYTES = 256 * 1024;
+export const RELEASE_CHANNELS = Object.freeze(['stable', 'rc', 'beta', 'alpha']);
 
 const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const SAFE_FILENAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const PRERELEASE_CHANNEL_RE = /^(alpha|beta|rc)(?:-\d+|\d+)?$/i;
+const RELEASE_CHANNEL_SET = new Set(RELEASE_CHANNELS);
 const PLATFORMS = new Set(['win32', 'darwin', 'linux']);
 const ARCHES = new Set(['x64', 'arm64', 'universal']);
 const FORMATS = new Set(['nsis-exe', 'portable', 'msi', 'dmg', 'zip', 'tar.gz', 'appimage']);
@@ -28,6 +31,27 @@ export function parseSemver(input) {
     patch: Number(m[3]),
     pre: m[4] ? m[4].split('.') : []
   };
+}
+
+export function inferReleaseChannel(version) {
+  const parsed = parseSemver(version);
+  if (!parsed.pre.length) return 'stable';
+  const match = PRERELEASE_CHANNEL_RE.exec(parsed.pre[0]);
+  if (!match) return null;
+  const channel = match[1].toLowerCase();
+  for (let i = 1; i < parsed.pre.length; i++) {
+    const extra = PRERELEASE_CHANNEL_RE.exec(parsed.pre[i]);
+    if (extra && extra[1].toLowerCase() !== channel) return null;
+  }
+  return channel;
+}
+
+export function resolveReleaseChannel(version) {
+  const channel = inferReleaseChannel(version);
+  if (!channel) {
+    throw Error(`不支持的预发布通道 / Unsupported prerelease channel: ${version}`);
+  }
+  return channel;
 }
 
 export function compareSemver(a, b) {
@@ -73,13 +97,22 @@ export function verifyUpdateManifest(manifest) {
   if (manifest.schema !== UPDATE_SCHEMA || manifest.schemaVersion !== UPDATE_SCHEMA_VERSION) {
     throw Error('不支持的更新清单格式 / Unsupported update manifest schema');
   }
-  parseSemver(manifest.version);
+  const parsedVersion = parseSemver(manifest.version);
   if (manifest.previousVersion !== undefined && manifest.previousVersion !== '') {
     parseSemver(manifest.previousVersion);
   }
   const channel = manifest.channel === undefined ? 'stable' : manifest.channel;
-  if (typeof channel !== 'string' || !['stable', 'beta', 'alpha'].includes(channel)) {
+  if (typeof channel !== 'string' || !RELEASE_CHANNEL_SET.has(channel)) {
     throw Error('无效的发布通道 / Invalid release channel');
+  }
+  if (parsedVersion.pre.length > 0) {
+    if (channel === 'stable') {
+      throw Error(`预发布版本不能使用 stable 通道 / Prerelease version cannot use stable channel: ${manifest.version}`);
+    }
+    const inferredChannel = inferReleaseChannel(manifest.version);
+    if (inferredChannel && inferredChannel !== channel) {
+      throw Error(`版本号与发布通道不匹配 / Version channel mismatch: ${manifest.version} requires ${inferredChannel}, got ${channel}`);
+    }
   }
   if (manifest.notes !== undefined && (typeof manifest.notes !== 'string' || manifest.notes.length > 4000)) {
     throw Error('更新说明超长或格式错误 / Invalid release notes');
@@ -122,18 +155,22 @@ export function verifyUpdateManifest(manifest) {
 export function buildUpdateManifest({
   version,
   releaseDate = new Date().toISOString().slice(0, 10),
-  channel = 'stable',
+  channel,
   notes = '',
   previousVersion = '',
   rollbackSupported = true,
   artifacts = []
 }) {
+  const normalizedVersion = String(version).trim().replace(/^v/, '');
+  const resolvedChannel = channel === undefined
+    ? (inferReleaseChannel(normalizedVersion) ?? 'stable')
+    : channel;
   const manifest = {
     schema: UPDATE_SCHEMA,
     schemaVersion: UPDATE_SCHEMA_VERSION,
     app: 'ShibaRAW',
-    version: String(version).replace(/^v/, ''),
-    channel,
+    version: normalizedVersion,
+    channel: resolvedChannel,
     releaseDate: String(releaseDate),
     offlineFirst: true,
     rollbackSupported: Boolean(rollbackSupported),

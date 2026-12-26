@@ -73,9 +73,24 @@ function execute(f,job,dir,engineToggles){
   if(job.type!=='version')return processFrame(f,job,dir,engineToggles);
   return new Promise((resolve,reject)=>{
     const w=new Worker(new URL('./worker.js',import.meta.url),{workerData:{f,job,dir,engineToggles},execArgv:[]});
-    w.once('message',m=>m.error?reject(Object.assign(Error(m.error),{code:m.code})):resolve(m.value));
-    w.once('exit',()=>reject(Error('处理进程已退出')));
-    w.once('error',reject);
+    let settled=false;
+    const onMessage=m=>finish(m.error?reject:resolve,m.error?Object.assign(Error(m.error),{code:m.code}):m.value);
+    const onExit=()=>finish(reject,Error('处理进程已退出'));
+    const onError=err=>finish(reject,err);
+    function finish(fn,val){
+      if(settled)return;
+      settled=true;
+      w.off('message',onMessage);
+      w.off('exit',onExit);
+      w.off('error',onError);
+      // Native worker teardown can report an error after a completed result.
+      w.once('error',()=>{});
+      w.unref();
+      fn(val);
+    }
+    w.once('message',onMessage);
+    w.once('exit',onExit);
+    w.once('error',onError);
   });
 }
 

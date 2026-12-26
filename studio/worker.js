@@ -6,4 +6,6 @@ try{
   parentPort.postMessage({value:await processFrame(f,job,dir,engineToggles)});
 }catch(e){
   parentPort.postMessage({error:String(e.message),code:e.code});
+}finally{
+  parentPort.close();
 }

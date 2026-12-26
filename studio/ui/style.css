@@ -349,3 +349,33 @@ dialog:has(.env-grid){max-width:min(94vw,660px)}
 .drop-box b{display:block;font-size:18px;color:var(--accent);margin-bottom:8px}
 .drop-box span{font-size:12.5px;color:var(--dim)}
 @media (max-width:600px){.env-grid{grid-template-columns:1fr}}
+/* RC1 photo source & full-size development status */
+[data-cull-preview-bar]{margin-top:6px}
+.details [data-cull-preview-bar]+.seg{margin-top:5px;grid-template-columns:1fr 1fr}
+[data-cull-preview]{flex-wrap:wrap;padding-inline-end:36px}
+[data-cull-preview] .seg{margin:0}
+.source-meta{display:flex;flex-direction:column;gap:6px;margin:4px 0 8px;min-width:0}
+.source-badges,.source-specs,.source-summary-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.source-specs{gap:4px 10px;font-size:12px;line-height:1.4;color:var(--muted,#9aa3b2)}
+.src-spec{min-width:0;overflow-wrap:anywhere}
+.src-dim-muted{opacity:.76}
+.src-badge{
+  display:inline-flex;align-items:center;max-width:100%;padding:2px 8px;border-radius:999px;
+  font-size:11px;font-weight:500;line-height:1.35;letter-spacing:.01em;
+  border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:var(--text,#e6ebf2);
+  overflow-wrap:anywhere
+}
+.src-format{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.16)}
+.src-ok{background:rgba(52,211,153,.13);border-color:rgba(52,211,153,.34);color:#6ee7b7}
+.src-bridge{background:rgba(96,165,250,.14);border-color:rgba(96,165,250,.36);color:#93c5fd}
+.src-warn{background:rgba(251,191,36,.13);border-color:rgba(251,191,36,.36);color:#fcd34d}
+.src-preview,.src-muted{background:rgba(148,163,184,.12);border-color:rgba(148,163,184,.28);color:#cbd5e1}
+.source-summary{
+  display:flex;flex-direction:column;gap:6px;margin:8px 0;padding:8px 10px;border-radius:8px;
+  background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.08)
+}
+.source-summary-label{font-size:12px;color:var(--muted,#9aa3b2);margin-right:2px;white-space:nowrap}
+@media (max-width:640px){
+  .source-summary-label{flex-basis:100%}
+  .source-badges,.source-specs{gap:5px}
+}

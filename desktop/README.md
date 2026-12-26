@@ -1,10 +1,14 @@
-# ShibaRAW Desktop (v2.0.0-beta.2)
+# ShibaRAW Desktop (v2.0.0-rc.1)
 
-Windows x64 beta builds are available as a per-user NSIS installer and a portable executable. Both include Electron, Sharp and the ONNX runtimes. Choose **Models & Environment** to download individual model weights and verify their SHA-256 digests. The portable app also stores state in the user profile. Code signing and macOS acceptance are pending.
+Windows x64 builds target a per-user NSIS installer and a portable executable. Both include Electron, Sharp and the ONNX runtimes. Choose **Models & Environment** to download individual model weights and verify their SHA-256 digests. The portable app also stores state in the user profile. Code signing and macOS acceptance are pending.
 
 Windows x64 测试版提供安装版和便携版。两者均自带运行环境，可从「模型与环境」按需下载模型并校验。便携版也会把工作状态保存在用户配置目录。当前构建未签名，macOS 仍待验收。
 
 ## Verify a desktop update
+
+RC1 adds the `rc` manifest channel. Beta 2 and earlier builds do not recognize it. For the first upgrade, verify the installer against a trusted copy of `SHA256SUMS.txt` before running it manually. RC1 can verify older Beta packages locally. The release workflow rejects unknown prerelease channels and requires signed stable Windows builds.
+
+RC1 引入 `rc` 清单通道。Beta 2 及更早版本无法识别该通道，首次升级请先对照可信的 `SHA256SUMS.txt` 校验安装包，再手动安装。RC1 可以离线校验旧版 Beta 安装包。发布流程会拒绝未知的预发布通道，并要求 Windows 正式版通过签名校验。
 
 Open **Models & Runtime → Verify offline package**. Keep the original installer and its trusted `update-manifest.json` together. Select the installer. ShibaRAW checks the filename, platform, architecture, byte count and SHA-256 locally. The checkbox allows one older-version check if the manifest supports rollback. Verification does not install anything. Back up your project data and models, close the app and run the installer manually. A checksum alone cannot establish publisher identity.
 
@@ -15,6 +19,16 @@ Open **Models & Runtime → Verify offline package**. Keep the original installe
 - Desktop build scripts compile the Studio SVG into Windows ICO and macOS ICNS assets.
 - Windows builds can use the repository secrets `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`. The release workflow checks the application, NSIS installer and portable executable with Authenticode. Unsigned test builds produce a warning. Stable Windows artifacts require valid signatures.
 - macOS CI builds the host architecture and checks the packaged service both before and after mounting the DMG read-only. The release job checks both disk images for bundle identity, architecture and version. Only the matching architecture runs inference-library loading checks. Desktop interaction, signing and notarization require separate acceptance.
+
+### Windows RC1 release gate
+
+- Manually verify NSIS installer and portable build against `SHA256SUMS.txt` and `update-manifest.json`, then install and launch locally.
+- With synthetic input only, run full U2NetP + DRUNet DirectML + SCUNet DirectML export and close normally across five consecutive runs (manual or scripted). Optionally set `SHIBARAW_EXIT_DIAG=1` to log `quit:0`, `still-alive:+5s`, and active resources.
+- Each run exits on its own without forced termination, leaves no lingering process, and allows NSIS uninstall without manual intervention. Do not publish if any check fails.
+
+- 手动对照 `SHA256SUMS.txt` 与 `update-manifest.json` 校验安装版和便携版，并在本地验证安装与启动。
+- 仅用合成图完成 U2NetP + DRUNet DirectML + SCUNet DirectML 导出后正常关闭，连续五轮手动或脚本复测。可选用 `SHIBARAW_EXIT_DIAG=1` 记录退出阶段与活动资源。
+- 每轮自主退出、无残留进程，无需强制结束即可完成 NSIS 卸载。任一项失败不得发布。
 
 ## Principles
 - **Zero-CLI Launch**: Boots a single local `127.0.0.1` Studio server in-process on an ephemeral port, reuses it across macOS window reactivations, and tears it down cleanly on exit (`close()` + `closeAllConnections()`).

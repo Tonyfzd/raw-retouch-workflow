@@ -4,6 +4,8 @@ import {genres,reviewQa} from './genres.js'
 import {gradePage,mountEditor,toneCommand,toneInput,titleOf} from './editor.js'
 import {pickQuadVersions,swapQuadSlot,panPoint,quadGridHtml,baselineBadges} from './quad.js'
 import {t,getLang,setLang,dict} from './i18n.js'
+import {renderSourceMeta,renderQueueSourceSummary} from './source.js'
+import {createCullPreviewPref,hasOriginalBaseline,renderCullPreviewSwitch,resolveCullPreview} from './cull-preview.js'
 let gradeBase=''
 const $=q=>document.querySelector(q), main=$('#main'), dialog=$('#dialog')
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
@@ -31,7 +33,7 @@ const tasks=()=>mapOf(['scan','version','export','pack','delivery','photoshop'],
 const stages=()=>mapOf(stageKeys,'stage_')
 const btn=(op,title,cls='',attr='')=>`<button class="${cls}" data-do="${op}" ${attr}>${title}</button>`
 let state={},id=localStorage.project||'',tab='select',focus=1,filter='all',page=0,sort='name',search='',currentGroup=0
-let health={},zoom=0,region='detail',blind=false,variant='',split=50,jobFilter='all',uploading=false,showFocus=false,labLayout='split',quadSlots=null
+let health={},zoom=0,region='detail',blind=false,variant='',cullPreview=null,split=50,jobFilter='all',uploading=false,showFocus=false,labLayout='split',quadSlots=null
 let manualPoint=null,customQa=null,qaTicket=0,cullUndo=[]
 let protection=null,protectRadius=0.2,sharpLevel=0
 let mixDraft=null,pendingGenre=null
@@ -142,7 +144,7 @@ function reset(project){
  cullUndo=[]
  prevWorking=0
  deferredRender=false
- id=project;focus=1;tab='select';page=0;search='';filter='all';currentGroup=0;variant='';zoom=0;state={};main.scrollTop=0
+ id=project;focus=1;tab='select';page=0;search='';filter='all';currentGroup=0;variant='';cullPreview=null;zoom=0;state={};main.scrollTop=0
 }
 function photo(f,type='thumb',v='',pt=null){
  return path('photo')+`&f=${f.id}&type=${encodeURIComponent(type)}&v=${encodeURIComponent(v)}`+(pt?`&x=${pt[0]}&y=${pt[1]}`:'')+(type==='final'?'&rev='+state.rev:'')
@@ -212,19 +214,26 @@ function exifHints(e){
  if(e.focal&&e.shutter&&e.shutter>1/(e.focal*1.2))hints.push(t('slowShutterHint'))
  return hints
 }
-function hotspotOverlay(f){
- if(!showFocus||!f?.analysis?.hotspots?.length)return ''
+function hotspotOverlay(f,allow=true){
+ if(!allow||!showFocus||!f?.analysis?.hotspots?.length)return ''
  return f.analysis.hotspots.map((h,i)=>`<i class="hotspot${i===0?' primary':''}" style="left:${h.x*100}%;top:${h.y*100}%;width:${h.w*100}%;height:${h.h*100}%" title="${h.focus}">${h.focus}</i>`).join('')
+}
+function previewModal(f,focusSel=''){
+ const pv=resolveCullPreview(f,cullPreview,id,photo,t)
+ modal(`<div class="row" data-cull-preview="1"><h3>${esc(f.name)} · ${t('previewSuffix')}</h3><small data-cull-preview-label>${esc(pv.label)}</small><div class="spacer"></div>${renderCullPreviewSwitch(pv,t,esc)}${pv.allowHotspots?btn('hotspots',showFocus?t('hideHotspots'):t('showHotspots'),showFocus?'active':'',`aria-pressed="${showFocus}"`):''}</div><div class="large-wrap"><span class="stage" style="aspect-ratio:${pv.width}/${pv.height}"><img class="large" alt="${esc(f.name)} · ${esc(pv.label)}" src="${pv.src}">${hotspotOverlay(f,pv.allowHotspots)}</span></div>`)
+ if(focusSel)dialog.querySelector(focusSel)?.focus()
 }
 function detail(f){
  if(!f?.analysis)return `<div class="blank">${t('pickPhotoPrompt')}</div>`
- const a=f.analysis, exifText=formatExif(f.exif), hints=exifHints(f.exif), M=marks(), L=labels()
+ const a=f.analysis, pv=resolveCullPreview(f,cullPreview,id,photo,t), exifText=formatExif(f.exif), hints=exifHints(f.exif), M=marks(), L=labels()
  const metric=(k,v,n)=>`<div class="metric"><span>${k}</span><b>${v}</b></div><div class="track"><div style="width:${n}%"></div></div>`
  return `<section class="details">
  <div class="row"><small>${t('photoDetail')} &nbsp;/&nbsp; ${String(f.id).padStart(3,'0')}</small><div class="spacer"></div>
- ${a.hotspots?.length?btn('hotspots',showFocus?t('hideHotspots'):t('showHotspots'),showFocus?'active':''):''}${btn('expand',icon('eye'),'icon',`aria-label="${esc(t('previewSuffix'))}"`)}</div>
- <button class="preview" data-do="expand" aria-label="${esc(f.name)} ${esc(t('previewSuffix'))}"><span class="stage" style="aspect-ratio:${f.width}/${f.height}"><img src="${photo(f,'view')}" alt="${esc(f.name)}">${hotspotOverlay(f)}</span></button>
- <h3 title="${esc(f.name)}">${esc(f.name)}</h3><span>${esc(f.camera)} ${['sensor','embedded'].includes(f.kind)?t('rawPreview')+(f.rawCompression?.label?esc(f.rawCompression.label)+' · ':''):''}${f.kind==='jpeg'?'JPEG '+esc(f.jpegQuality||'')+' · ':''}${f.width} × ${f.height}</span>
+ ${pv.allowHotspots?btn('hotspots',showFocus?t('hideHotspots'):t('showHotspots'),showFocus?'active':'',`aria-pressed="${showFocus}"`):''}${btn('expand',icon('eye'),'icon',`aria-label="${esc(t('previewSuffix'))}"`)}</div>
+ <button class="preview" data-do="expand" aria-label="${esc(f.name)} · ${esc(pv.label)} · ${esc(t('previewSuffix'))}"><span class="stage" style="aspect-ratio:${pv.width}/${pv.height}"><img src="${pv.src}" alt="${esc(f.name)} · ${esc(pv.label)}">${hotspotOverlay(f,pv.allowHotspots)}</span></button>
+ <div class="row" data-cull-preview-bar><small data-cull-preview-label>${esc(pv.label)}</small></div>
+ ${renderCullPreviewSwitch(pv,t,esc)}
+ <h3 title="${esc(f.name)}">${esc(f.name)}</h3>${renderSourceMeta(f,t,esc)}
  ${exifText?`<div class="exif-bar">${esc(exifText)}</div>`:''}
  ${hints.map(h=>`<p class="warn">${esc(h)}</p>`).join('')}
  <div class="stars">${[1,2,3,4,5].map(i=>btn('star','★',i<=f.stars?'lit':'',`data-value="${i}" aria-label="${esc(t('starRatingLabel',{n:i}))}" aria-pressed="${i<=f.stars}"`)).join('')}</div>
@@ -239,7 +248,7 @@ function detail(f){
 function sheet(){
  const all=state.items, data=list(),pages=Math.max(1,Math.ceil(data.length/pageSize)), L=labels()
  page=Math.min(page,pages-1)
- if(data.length&&!data.some(f=>f.id===focus))focus=data[0].id
+ if(data.length&&!data.some(f=>f.id===focus)){focus=data[0].id;cullPreview=null}
  const filters={all:t('filter_all'),pick:t('filter_pick'),edit:t('filter_edit'),hold:t('filter_hold'),skip:t('filter_skip'),soft:t('filter_soft'),pairs:t('filter_pairs'),star:t('filter_star')}
  if(currentGroup)filters.group=t('filter_group')
  return `<div class="workspace"><div class="library">
@@ -424,8 +433,6 @@ function queue(){
  }
  const rows=jobs.filter(j=>jobFilter==='all'||j.status===jobFilter)
  const rank={running:0,failed:1,blocked:2,queued:3,done:4,cancelled:5}
- const raw=state.items.filter(f=>f.raw&&f.versions.original)
- const fallback=raw.filter(f=>f.recovery).length
  rows.sort((a,b)=>rank[a.status]-rank[b.status]||(a.status==='done'?b.started-a.started:0))
  const total=jobs.filter(j=>j.status!=='cancelled').length
  const finished=jobs.filter(j=>['done','cancelled'].includes(j.status)).length
@@ -433,7 +440,7 @@ function queue(){
  ${failed?btn('retryAll',t('retryAllFailed',{n:failed})):''}
  ${finished?btn('clearJobs',t('clearFinished')):''}
  ${btn('pause',state.paused?t('resumeAll'):t('pauseAll'),'primary')}</div>
- ${raw.length?'<p>'+t('dngStats',{native:raw.length-fallback,fallback})+'</p>':''}
+ ${renderQueueSourceSummary(state.items,t,esc)}
  <p>${t('queueSummary',{done,total,failed})}${eta?t('queueEta',{sec:Math.ceil(eta/1000)}):''}${t('queueFooter')}</p>
  <div class="track"><div style="width:${total?done/total*100:0}%"></div></div></div>
  ${state.cache?`<div class="panel"><div class="row"><b>${t('cacheTitle')} · ${fmtBytes(state.cache.totalBytes)}</b><div class="spacer"></div>
@@ -518,7 +525,7 @@ function walk(n){
  const l=['lab','grade'].includes(tab)?state.items.filter(f=>f.analysis):list()
  if(!l.length)return
  const idx=Math.max(0,Math.min(l.length-1,l.findIndex(f=>f.id===focus)+n))
- focus=l[idx].id;variant='';page=Math.floor(idx/pageSize);render()
+ focus=l[idx].id;variant='';cullPreview=null;page=Math.floor(idx/pageSize);render()
  main.querySelector('.selected')?.scrollIntoView({block:'nearest'})
 }
 async function dispatch(op,value){
@@ -821,22 +828,37 @@ async function dispatch(op,value){
  if(op==='help')return modal(`<small>ShibaRAW — AI Photography Workflow</small><h2>${t('shortcutsTitle')}</h2>${t('shortcutsBody')}`)
  if(op==='health')return check()
  if(op==='upload')return $('#files').click()
- if(op==='demo'||op==='source'){dialog.close();toast('…');return action(op)}
+ if(op==='demo'||op==='source'){dialog.close();cullPreview=null;toast('…');return action(op)}
  if(!id)return newProject()
  if(op.startsWith('tone-'))return toneCommand(op.slice(5),value)
  if(op==='tograde'){gradeBase=variant;op='grade'}
  if(tabKeys.includes(op)){tab=op;main.scrollTop=0;render();return}
- if(op==='filter'){filter=value;page=0;focus=list()[0]?.id||1}
+ if(op==='filter'){filter=value;page=0;focus=list()[0]?.id||1;cullPreview=null}
  if(op==='group'){currentGroup=f.group;filter='group';page=0}
- if(op==='focus'||op==='edit'){focus=Number(value);variant='';if(op==='edit')tab='lab'}
- if(op==='hotspots'){showFocus=!showFocus;if(dialog.open&&f?.analysis)modal(`<div class="row"><h3>${esc(f.name)} · ${t('previewSuffix')}</h3><div class="spacer"></div>${btn('hotspots',showFocus?t('hideHotspots'):t('showHotspots'),showFocus?'active':'')}</div><div class="large-wrap"><span class="stage" style="aspect-ratio:${f.width}/${f.height}"><img class="large" alt="${esc(f.name)}" src="${photo(f,'view')}">${hotspotOverlay(f)}</span></div>`);return render()}
+ if(op==='focus'||op==='edit'){focus=Number(value);variant='';cullPreview=null;if(op==='edit')tab='lab'}
+ if(op==='cullView'&&f?.analysis){
+  const next=value==='original'&&hasOriginalBaseline(f)?'original':'scan'
+  cullPreview=createCullPreviewPref(id,f.id,next)
+  const target=`[data-do="cullView"][data-value="${next}"]`
+  if(dialog.open&&dialog.querySelector('[data-cull-preview]'))previewModal(f,target)
+  render()
+  if(!dialog.open)main.querySelector(target)?.focus({preventScroll:true})
+  return
+ }
+ if(op==='hotspots'){
+  const pv=f?.analysis?resolveCullPreview(f,cullPreview,id,photo,t):null
+  if(pv&&pv.mode!=='scan')return
+  showFocus=!showFocus
+  if(dialog.open&&f?.analysis&&dialog.querySelector('[data-cull-preview]'))previewModal(f,'[data-do="hotspots"]')
+  return render()
+ }
  if(op==='keepBest'){
   const gid=Number(value)
   if(!await ask(t('keepBestConfirm')))return
   pushCullUndo(state.items.filter(x=>x.analysis&&x.group===gid))
   await action('keepBest',{group:gid});return toast(t('keepBest'))
  }
- if(op==='expand'&&f?.analysis)return modal(`<div class="row"><h3>${esc(f.name)} · ${t('previewSuffix')}</h3><div class="spacer"></div>${f.analysis.hotspots?.length?btn('hotspots',showFocus?t('hideHotspots'):t('showHotspots'),showFocus?'active':''):''}</div><div class="large-wrap"><span class="stage" style="aspect-ratio:${f.width}/${f.height}"><img class="large" alt="${esc(f.name)}" src="${photo(f,'view')}">${hotspotOverlay(f)}</span></div>`)
+ if(op==='expand'&&f?.analysis)return previewModal(f)
  if(op==='star'){pushCullUndo([f]);return action('mark',{frame:focus,stars:Number(value)})}
  if(op==='mark'){pushCullUndo([f]);return action('mark',{frame:focus,mark:value})}
  if(op==='toggle'){
@@ -851,7 +873,7 @@ async function dispatch(op,value){
  if(op==='walk')return walk(Number(value))
  if(op==='prev'||op==='next'){
   page=Math.max(0,Math.min(page+(op==='next'?1:-1),Math.floor((list().length-1)/pageSize)))
-  focus=list()[page*pageSize]?.id;main.scrollTop=0
+  focus=list()[page*pageSize]?.id;cullPreview=null;main.scrollTop=0
  }
  if(op==='import')return $('#selection').click()
  if(op==='save'||op==='inventory'){
@@ -1156,7 +1178,7 @@ main.addEventListener('input',e=>{
  }
  if(el.id==='split'){split=el.value;$('#proof').style.setProperty('--split',split+'%')}
  if(el.id==='search'){if(e.isComposing||composing)return;search=el.value;page=0;render()}
- if(el.id==='sort'){sort=el.value;page=0;focus=list()[0]?.id||1;render()}
+ if(el.id==='sort'){sort=el.value;page=0;focus=list()[0]?.id||1;cullPreview=null;render()}
  if(el.id==='genre')return safe(async()=>{
   // Rendering and submission must agree even while the project save is pending.
   const request=pendingGenre={value:el.value}

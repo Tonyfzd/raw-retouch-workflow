@@ -6,7 +6,7 @@ on:
       version:
         description: 'Release version tag (e.g. 2.0.0)'
         required: false
-        default: '2.0.0-beta.2'
+        default: '2.0.0-rc.1'
   push:
     tags:
       - 'v2.*'
@@ -43,13 +43,12 @@ jobs:
         run: |
           node -e "
             import { readFile, writeFile } from 'node:fs/promises';
-            import { parseSemver } from './desktop/updater.js';
+            import { resolveReleaseChannel } from './desktop/updater.js';
             const desktopPkg = JSON.parse(await readFile('desktop/package.json', 'utf8'));
             const rootPkg = JSON.parse(await readFile('package.json', 'utf8'));
             const raw = (process.env.INPUT_VERSION || (process.env.REF_TYPE === 'tag' ? process.env.REF_NAME : '') || desktopPkg.version).trim();
             const version = raw.replace(/^v/, '');
-            parseSemver(version);
-            const channel = version.includes('-alpha') ? 'alpha' : version.includes('-beta') ? 'beta' : 'stable';
+            const channel = resolveReleaseChannel(version);
             desktopPkg.version = version;
             rootPkg.version = version;
             await writeFile('desktop/package.json', JSON.stringify(desktopPkg, null, 2) + '\n');
@@ -80,7 +79,7 @@ jobs:
           foreach ($file in $files) {
             $s = Get-AuthenticodeSignature -FilePath $file.FullName
             if ($s.Status -eq 'Valid') { continue }
-            if ($s.Status -ne 'NotSigned' -or '${{ steps.meta.outputs.channel }}' -eq 'stable') {
+            if ($s.Status -ne 'NotSigned' -or '${{ steps.meta.outputs.channel }}' -notin @('alpha', 'beta', 'rc')) {
               throw "Invalid publisher signature for $($file.Name) ($($s.Status))"
             }
             Write-Warning "Unsigned test build $($file.Name)"
