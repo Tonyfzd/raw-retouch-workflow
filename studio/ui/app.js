@@ -607,14 +607,15 @@ async function dispatch(op,value){
    const notifyChecked=localStorage.shibaNotify==='1'?'checked':''
    const rows=env.models.map(m=>{
     const pct=m.total>0?Math.min(99,Math.round(m.received*100/m.total)):0
-    const statusText=m.installing?`${t('modelInstalling')} ${pct}%`:m.installed?t('modelInstalled'):t('modelMissing')
+    const statusText=m.installing?`${t('modelInstalling')} ${pct}%`:!m.runtimeReady?t('modelRuntimeMissing'):m.installed?t('modelInstalled'):t('modelMissing')
     return `<div class="model-row">
      <div class="model-info"><b>${esc(m.name)}</b>
       <div class="model-meta"><em class="${m.installed?'done':m.installing?'running':'pending'}">${esc(statusText)}</em><span>${fmtBytes(m.size)}</span><span>${esc(m.license)}</span><span>${t('modelRamHint',{mb:m.ramHintMb})}</span></div>
+      ${!m.runtimeReady?`<div class="model-meta warn">${esc(t('modelRuntimeSetup',{cmd:m.setupCmd}))}</div>`:''}
       ${m.error?`<div class="model-meta warn">${esc(m.error)}</div>`:''}
      </div>
      <div class="model-actions">
-      ${!m.filePresent?btn('installManagedModel',t('modelInstallBtn'),'primary',`data-value="${m.id}" ${m.installing?'disabled':''}`):''}
+      ${!m.filePresent&&m.runtimeReady?btn('installManagedModel',t('modelInstallBtn'),'primary',`data-value="${m.id}" ${m.installing?'disabled':''}`):''}
       ${m.filePresent?btn('verifyManagedModel',t('modelVerifyBtn'),'',`data-value="${m.id}" ${m.installing?'disabled':''}`):''}
       ${m.filePresent?btn('removeManagedModel',t('modelRemoveBtn'),'danger',`data-value="${m.id}" ${m.installing?'disabled':''}`):''}
      </div>
@@ -654,7 +655,7 @@ async function dispatch(op,value){
   const target=env.models.find(x=>x.id===value)
   const label=target?.name||value
   const res=await api(path('action'),{op:'installModel',model:value})
-  toast(res.installed?t('modelInstalled'):t('modelInstallStarted',{name:label}))
+  toast(res.error||(res.installed?t('modelInstalled'):t('modelInstallStarted',{name:label})))
   await check()
   return dispatch('modelManager')
  }

@@ -3,14 +3,14 @@
 // reports hardware acceleration (DirectML / CoreML / native CPU / WASM), memory & disk headroom,
 // and performs safe install, integrity verification, and disk reclamation without touching photos.
 import { createHash } from 'node:crypto';
-import { createReadStream, existsSync, lstatSync } from 'node:fs';
+import { createReadStream, lstatSync } from 'node:fs';
 import { readFile, statfs, unlink } from 'node:fs/promises';
 import { cpus, freemem, totalmem } from 'node:os';
 import { isAbsolute, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { DENOISE_MODELS, hasNativeOrt, hasOrtRuntime, hasWebOrt, isModelInstalled, modelsDir } from '../denoise/models.js';
-import { digest as U2NET_DIGEST, installed as u2netInstalled, modelFile as u2netModelFile, size as U2NET_SIZE } from '../subject/model.js';
+import { digest as U2NET_DIGEST, hasSubjectOrt, installed as u2netInstalled, modelFile as u2netModelFile, size as U2NET_SIZE } from '../subject/model.js';
 import { buildProxyEnv } from '../scripts/setup-denoise.js';
 
 async function loadAppVersion() {
@@ -81,10 +81,6 @@ function getManagedSpec(id) {
   return MANAGED_MODELS[id];
 }
 
-function hasSubjectOrt() {
-  return existsSync(new URL('../subject/node_modules/onnxruntime-web/package.json', import.meta.url));
-}
-
 function isRuntimeReady(spec) {
   return spec.runtimeNeed === 'subject' ? hasSubjectOrt() : hasOrtRuntime();
 }
@@ -97,13 +93,13 @@ export function detectAcceleration({
 } = {}) {
   if (native) {
     if (platform === 'win32') {
-      return { backend: 'directml', label: 'DirectML GPU (Native ONNX)', hasNativeOrt: true, hasWebOrt: web, gpuAccelerated: true };
+      return { backend: 'directml', label: 'DirectML / CPU (auto)', hasNativeOrt: true, hasWebOrt: web, gpuAccelerated: null };
     }
     if (platform === 'darwin') {
       const label = arch === 'arm64'
         ? 'CoreML / Apple Silicon (Native ONNX)'
         : 'CoreML / macOS Intel (Native ONNX)';
-      return { backend: 'coreml', label, hasNativeOrt: true, hasWebOrt: web, gpuAccelerated: true };
+      return { backend: 'coreml', label: label + ' / CPU (auto)', hasNativeOrt: true, hasWebOrt: web, gpuAccelerated: null };
     }
     return { backend: 'cpu-native', label: 'Multi-Thread Native CPU (ONNX)', hasNativeOrt: true, hasWebOrt: web, gpuAccelerated: false };
   }
@@ -275,11 +271,10 @@ export function startModelInstall(id, stateMap, { onDone } = {}) {
   }
   if (entry.active) return { id, installed: false, started: true };
 
-  const existingStat = lstatSync(spec.file, { throwIfNoEntry: false });
-  if (existingStat?.isFile() && existingStat.size === spec.size && !isRuntimeReady(spec)) {
-    entry.received = spec.size;
+  if (!isRuntimeReady(spec)) {
+    entry.received = modelFileStat(spec).st?.size || 0;
     entry.total = spec.size;
-    entry.error = `模型权重 ${spec.id} 已就绪，但缺少 ONNX Runtime，请在终端运行 ${spec.setupCmd} / Model file present, but ONNX runtime is missing — run ${spec.setupCmd}`;
+    entry.error = `缺少 ONNX Runtime / Missing runtime. Run ${spec.setupCmd}`;
     if (onDone) onDone(false, entry.error);
     return { id, installed: false, started: false, runtimeMissing: true, error: entry.error };
   }

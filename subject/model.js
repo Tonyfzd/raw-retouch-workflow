@@ -18,9 +18,14 @@ export const digest = '309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c7
 const missing = '请先运行 npm run setup:subject / Run npm run setup:subject first';
 const uncertain = '未找到可靠主体，请手动选区 / Uncertain subject. Pick a manual region.';
 
+export function hasSubjectOrt() {
+  return existsSync(new URL('node_modules/onnxruntime-web/package.json', import.meta.url)) ||
+    existsSync(new URL('../node_modules/onnxruntime-web/package.json', import.meta.url));
+}
+
 export function installed() {
   const st = lstatSync(modelFile(),{throwIfNoEntry:false});
-  return !!st?.isFile() && st.size===size && existsSync(new URL('node_modules/onnxruntime-web/package.json',import.meta.url));
+  return !!st?.isFile() && st.size===size && hasSubjectOrt();
 }
 
 export function verify(bytes) {

@@ -51,6 +51,7 @@ export function hasNativeOrt() {
 
 export function hasWebOrt() {
   return existsSync(new URL('../subject/node_modules/onnxruntime-web/package.json', import.meta.url)) ||
+    existsSync(new URL('../node_modules/onnxruntime-web/package.json', import.meta.url)) ||
     existsSync(new URL('node_modules/onnxruntime-web/package.json', import.meta.url));
 }
 

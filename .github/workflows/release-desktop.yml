@@ -6,7 +6,7 @@ on:
       version:
         description: 'Release version tag (e.g. 2.0.0)'
         required: false
-        default: '2.0.0-alpha.1'
+        default: '2.0.0-beta.1'
   push:
     tags:
       - 'v2.*'
@@ -63,8 +63,16 @@ jobs:
           "
       - run: npm ci
       - run: npm test
-      - run: npm --prefix desktop install --no-fund --no-audit
+      - run: npm --prefix desktop ci --no-fund --no-audit
       - run: ${{ matrix.build_cmd }}
+      - name: Check packaged Windows Studio and native dependencies
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        env:
+          ELECTRON_RUN_AS_NODE: '1'
+        run: |
+          $p = Start-Process -FilePath 'work/dist-desktop/win-unpacked/ShibaRAW.exe' -ArgumentList 'scripts/check-desktop-package.js' -WindowStyle Hidden -Wait -PassThru
+          exit $p.ExitCode
       - name: Generate SHA256SUMS.txt and verifiable update-manifest.json
         shell: bash
         env:

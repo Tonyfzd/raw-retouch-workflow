@@ -22,7 +22,7 @@
 | **v1.3** | AI 智能调色、大师色调模仿、个人审美学习与无损构图 | 已合入 `main`（完整 8 分区 HSL 色相/饱和/明度 + 4 区参数曲线/胶片褪色 + 暗/亮部分离色调 + 大师参考图模仿 v2 与肤色保护/实时强度 + 6 套经典大师灵感 + 本机个人审美学习 + AI 主体/背景分区调色 + 无损裁切与自动内接拉直 + XMP 全局参数映射） |
 | **v1.4** | Lightroom、Photoshop 双向协作增强 | 已合入 `main`（Lightroom XMP Sidecar 差异预检与隔离回写包、批量导入 LR `.xmp` 预设为审美档案、macOS Photoshop JXA/JSX 桥接、AI 主体蒙版打包进 PSD 与 SHA-256 来源追踪、MCP `studio_sidecar_plan`） |
 | **v1.5** | 批量自动精修与摄影项目管理 | 已合入 `main`（内置/自定义自动化批处理流水线预设与异常复核队列、同组/多机位曝光与色温一致性对齐、项目客户/日期/标签/状态/机型/星级多维检索、存储占用总览与 SHA-256 冷备归档清单） |
-| **v2.0** | 独立桌面客户端、一键安装、自动更新 | 开发验证中（独立 Electron 桌面壳与零命令行 `npm run desktop` 启动器、原生文件夹只读直读与全局 RAW 拖拽导入、可视化本地模型与硬件加速管理器、桌面完成通知、离线优先 SHA-256 可验证更新与回滚清单引擎） |
+| **v2.0** | 独立桌面客户端、安装与离线更新 | Windows x64 Beta 1 已完成本机安装与卸载、便携启动、中文路径读图和模型推理验证。签名、macOS 实机和跨版本升级验收待完成。 |
 
 ---
 
@@ -79,7 +79,10 @@
 - **同组 / 多机位一致性对齐（`studio/consistency.js`、`GET /consistency-plan`）**：基于本机预览分析同场或双机位（如 Nikon + Sony + Fujifilm）的亮度与白平衡分布，以选定主参考帧为基准在保护高光的前提下计算各帧相对曝光/色温/色调/对比度偏移，排队生成无损 16 位调色候选。
 - **摄影项目管理增强（`studio/book.js`、`GET /projects`、`archiveProject`）**：为每个项目补充客户/拍摄日期/标签/归档状态/备注元数据；支持跨项目按关键词、客户、标签、状态、题材、相机机型与最低星级多维检索，并展示全局磁盘占用与可清理空间；一键冷备归档导出带 SHA-256 校验、零本机路径泄漏的 `archive-manifest.json` 并受缓存治理保护。
 
-### v2.0 — 独立桌面客户端、一键安装、自动更新（开发验证中）
+### v2.0 — 独立桌面客户端、安装与离线更新（Windows Beta 1）
+
+Windows 安装版和便携版自带主体识别与降噪运行库。权重按需获取，首次使用前可在「模型与环境」核对状态。安装包的 SHA-256 用于检查文件完整性，发布者签名仍待完成。详见 [桌面版说明](../desktop/README.md)。
+
 - **独立桌面应用与零命令行启动（`desktop/`、`scripts/launch-desktop.js`、`npm run desktop`）**：提供隔离的 Electron 桌面壳（`contextIsolation: true`、`sandbox: true`、严格锁定本地 `127.0.0.1` 源、单实例锁与优雅退出）及免下载 Electron 即可使用的无边框桌面窗口启动器与快捷方式生成器（`--shortcut`）；工作台支持原生系统文件夹只读直读（`openFolder` / `pickFolder`）、全局 RAW/照片拖拽导入浮层以及可选的后台批处理完成本地桌面通知。
 - **可视化本地模型与运行环境管理器（`studio/models.js`、`GET /models`、`GET /runtime`）**：侧边栏一键打开「模型与环境」，实时展示 DirectML / CoreML / 原生 CPU / WASM 加速后端、内存/磁盘余量与全部 3 个固定来源 AI 模型（U²-NetP、DRUNet Color、SCUNet-PSNR）的许可证、建议内存与磁盘占用，支持一键下载安装、随时复验 SHA-256 完整性与安全卸载释放空间（绝不改动原片与项目）。
 - **一键安装包与离线优先可验证更新（`desktop/updater.js`、`desktop/package.json`、`.github/workflows/release-desktop.yml`）**：配置 Windows NSIS `.exe` / 便携版与 macOS `.dmg` 打包及 `SHA256SUMS.txt` 生成；内置离线优先更新与回滚清单校验引擎（仅允许 HTTPS 远端、强制 SHA-256 核验、默认阻止静默降级、支持零本机路径泄漏的 `rollback-manifest.json` 离线回滚快照）。

@@ -108,7 +108,16 @@ async function main() {
 
   if (values.shortcut) {
     const spec = shortcutSpec({ outDir: values['shortcut-dir'] ? resolve(values['shortcut-dir']) : undefined });
-    await writeFile(spec.file, spec.content, 'utf8');
+    try {
+      await writeFile(spec.file, spec.content, { encoding: 'utf8', flag: 'wx' });
+    } catch (err) {
+      if (err?.code === 'EEXIST') {
+        console.error(`Refusing to overwrite existing ShibaRAW desktop launcher (EEXIST): ${spec.file}`);
+        process.exitCode = 1;
+        return;
+      }
+      throw err;
+    }
     if (spec.executable) await chmod(spec.file, 0o755);
     console.log(`Created ShibaRAW desktop launcher: ${spec.file}`);
     return;

@@ -34,3 +34,16 @@ jobs:
         if: matrix.node == 24
         run: npm run setup:subject
       - run: npm test
+      - name: Build unpacked Windows desktop
+        if: matrix.os == 'windows-latest' && matrix.node == 24
+        run: |
+          npm --prefix desktop ci --no-fund --no-audit
+          npm --prefix desktop run build:dir
+      - name: Check packaged Windows Studio and native dependencies
+        if: matrix.os == 'windows-latest' && matrix.node == 24
+        shell: pwsh
+        env:
+          ELECTRON_RUN_AS_NODE: '1'
+        run: |
+          $p = Start-Process -FilePath 'work/dist-desktop/win-unpacked/ShibaRAW.exe' -ArgumentList 'scripts/check-desktop-package.js' -WindowStyle Hidden -Wait -PassThru
+          exit $p.ExitCode

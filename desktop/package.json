@@ -1,6 +1,6 @@
 {
   "name": "shibaraw-desktop",
-  "version": "2.0.0-alpha.1",
+  "version": "2.0.0-beta.1",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -15,6 +15,8 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "libraw-wasm": "1.6.0",
+    "onnxruntime-node": "1.31.1",
+    "onnxruntime-web": "1.31.1",
     "sharp": "0.35.5",
     "zod": "4.6.7"
   },
@@ -35,14 +37,23 @@
       "updater.js",
       "package.json"
     ],
-    "asarUnpack": [
-      "node_modules/sharp/**/*",
-      "node_modules/@img/**/*"
-    ],
+    "asar": false,
+    "npmRebuild": false,
+    "artifactName": "ShibaRAW-${version}-${arch}.${ext}",
     "extraResources": [
       {
-        "from": "../package.json",
-        "to": "app/package.json"
+        "from": "../agent/grades.json",
+        "to": "app/agent/grades.json"
+      },
+      {
+        "from": "../views",
+        "to": "app/views",
+        "filter": ["*.htm", "*.css"]
+      },
+      {
+        "from": "../workflows/zprocess",
+        "to": "app/workflows/zprocess",
+        "filter": ["*.json"]
       },
       {
         "from": "../studio",
@@ -79,9 +90,14 @@
       ]
     },
     "nsis": {
+      "artifactName": "ShibaRAW-Setup-${version}-${arch}.${ext}",
       "oneClick": false,
+      "runAfterFinish": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true
+    },
+    "portable": {
+      "artifactName": "ShibaRAW-Portable-${version}-${arch}.${ext}"
     },
     "mac": {
       "category": "public.app-category.photography",

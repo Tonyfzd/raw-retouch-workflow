@@ -43,10 +43,10 @@ function pickLocalFolder(){
   if(activeFolderPick)return activeFolderPick;
   activeFolderPick=new Promise((ok,fail)=>{
     if(process.platform==='win32'){
-      const ps="Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='Select photo folder (read-only)'; $d.ShowNewFolderButton=$false; if($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){ Write-Output $d.SelectedPath }";
-      execFile('powershell.exe',['-NoProfile','-STA','-Command',ps],{windowsHide:true,timeout:120_000},(err,out)=>{
+      const ps="$utf8=[System.Text.UTF8Encoding]::new($false); Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='Select photo folder (read-only)'; $d.ShowNewFolderButton=$false; if($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){ $b=$utf8.GetBytes($d.SelectedPath); $s=[Console]::OpenStandardOutput(); $s.Write($b,0,$b.Length); $s.Flush() }";
+      execFile('powershell.exe',['-NoProfile','-STA','-Command',ps],{windowsHide:true,timeout:120_000,encoding:'utf8'},(err,out)=>{
         if(err)return fail(Error('无法打开系统文件夹选择器 / Failed to open folder picker'));
-        const picked=String(out||'').trim();
+        const picked=String(out||'').replace(/^\uFEFF/,'').trim();
         ok({cancelled:!picked,path:picked});
       });
     }else if(process.platform==='darwin'){
