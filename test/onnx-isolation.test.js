@@ -5,8 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import sharp from 'sharp';
-import { DENOISE_MODELS, hasNativeOrt, isModelInstalled } from '../denoise/models.js';
-import { createSession } from '../denoise/onnx.js';
+import { hasNativeOrt, isModelInstalled } from '../denoise/models.js';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { MAX_ONNX_PHASE_EVENTS, isCpuRetry, isValidOnnxPhase, runWithOnnxPhase, emitOnnxPhase } from '../denoise/onnx-phases.js';
 import { Book } from '../studio/book.js';
 import { canRetryOnnxCrash, isNativeOnnxVersionJob, shouldIsolateOnnxJob, executeInChildProcess, getOnnxExitDiag } from '../studio/onnx-runner.js';
@@ -32,26 +34,8 @@ describe('ONNX isolation routing',()=>{
   });
 
   it('uses native CPU only and blocks WASM fallback during CPU retry',async()=>{
-    const retryJob={type:'version',engine:'drunet',attempt:2,retryReason:'ONNX_CHILD_CRASH',retryPhase:'onnx_first_run_dml'};
-    const retryPhases=[];
-    await assert.rejects(
-      runWithOnnxPhase(phase=>retryPhases.push(phase),()=>createSession(DENOISE_MODELS.drunet,new Uint8Array([0,1,2,3]),1000,emitOnnxPhase),retryJob),
-      /Native CPU retry unavailable/,
-    );
-    assert.equal(retryPhases.includes('onnx_session_create_dml'),false);
-    assert.equal(retryPhases.includes('onnx_session_create_wasm'),false);
-    if(hasNativeOrt()){
-      assert.deepEqual(retryPhases,['onnx_session_create_cpu']);
-    }
-
-    if(process.platform==='win32'&&hasNativeOrt()){
-      const normalPhases=[];
-      await assert.rejects(
-        runWithOnnxPhase(phase=>normalPhases.push(phase),()=>createSession(DENOISE_MODELS.drunet,new Uint8Array([0,1,2,3]),1000,emitOnnxPhase),{type:'version',engine:'drunet',attempt:1}),
-      );
-      assert.equal(normalPhases[0],'onnx_session_create_dml');
-      assert.equal(normalPhases[1],'onnx_session_create_cpu');
-    }
+    const fixture=fileURLToPath(new URL('./fixtures/onnx-provider-order.mjs',import.meta.url));
+    await promisify(execFile)(process.execPath,[fixture],{windowsHide:true,timeout:30_000});
   });
   it('isolates drunet, scunet_onnx, and subject protection on Windows Electron only',()=>{
     const isolated=[

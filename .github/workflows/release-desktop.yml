@@ -111,46 +111,7 @@ jobs:
           RELEASE_VERSION: ${{ steps.meta.outputs.version }}
           RELEASE_CHANNEL: ${{ steps.meta.outputs.channel }}
           TARGET_PLATFORM: ${{ matrix.platform }}
-        run: |
-          node -e "
-            import { readdir, writeFile } from 'node:fs/promises';
-            import { join } from 'node:path';
-            import { buildUpdateManifest, sha256File } from './desktop/updater.js';
-
-            const dir = 'work/dist-desktop';
-            const platform = process.env.TARGET_PLATFORM;
-            const version = process.env.RELEASE_VERSION;
-            const channel = process.env.RELEASE_CHANNEL || 'stable';
-            const entries = (await readdir(dir, { withFileTypes: true }))
-              .filter(e => e.isFile() && /\.(exe|dmg|zip)$/i.test(e.name))
-              .sort((a, b) => a.name.localeCompare(b.name, 'en'));
-
-            if (!entries.length) {
-              throw new Error('No distributable installer files found in ' + dir);
-            }
-
-            const lines = [];
-            const artifacts = [];
-            for (const e of entries) {
-              const { sha256, size } = await sha256File(join(dir, e.name));
-              lines.push(sha256 + '  ' + e.name);
-              const lower = e.name.toLowerCase();
-              const arch = lower.includes('arm64') ? 'arm64' : lower.includes('universal') ? 'universal' : 'x64';
-              const format = lower.endsWith('.dmg')
-                ? 'dmg'
-                : lower.endsWith('.zip')
-                  ? 'zip'
-                  : lower.includes('portable')
-                    ? 'portable'
-                    : 'nsis-exe';
-              artifacts.push({ platform, arch, format, filename: e.name, size, sha256 });
-            }
-
-            await writeFile(join(dir, 'SHA256SUMS.txt'), lines.join('\n') + '\n', 'utf8');
-            const manifest = buildUpdateManifest({ version, channel, artifacts });
-            await writeFile(join(dir, 'update-manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
-            console.log(lines.join('\n'));
-          "
+        run: node scripts/prepare-desktop-release.js
       - uses: actions/upload-artifact@v4
         with:
           name: shibaraw-desktop-${{ matrix.os }}

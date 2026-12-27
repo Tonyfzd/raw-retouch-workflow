@@ -55,6 +55,12 @@ Open **Models & Runtime → Verify offline package**. Keep the original installe
 - 仅用合成图完成 U2NetP + DRUNet DirectML + SCUNet DirectML 导出后正常关闭，连续五轮手动或脚本复测。可选用 `SHIBARAW_EXIT_DIAG=1` 记录退出阶段与活动资源。
 - 每轮自主退出、无残留进程，无需强制结束即可完成 NSIS 卸载。任一项失败不得发布。
 
+## Preparing offline updates / 准备离线更新
+
+From the repository root, set `TARGET_PLATFORM` to `win32` or `darwin`, set `RELEASE_VERSION` to the built version and run `node scripts/prepare-desktop-release.js`. If set, `RELEASE_CHANNEL` must match the version. The command checks filenames in `work/dist-desktop` before writing SHA256SUMS.txt and update-manifest.json. Windows requires Setup and Portable x64 executables. macOS requires a DMG and ZIP for both arm64 and x64. Keep other versions and platforms in separate directories. Verify publisher signatures separately.
+
+在仓库根目录设置环境变量 `TARGET_PLATFORM`（`win32` 或 `darwin`）和 `RELEASE_VERSION`（实际构建版本），执行 `node scripts/prepare-desktop-release.js`。如设置了 `RELEASE_CHANNEL`，它必须与版本对应。命令先核对 `work/dist-desktop` 中的文件名，再写出校验值和更新清单。Windows 需要 x64 安装版与便携版，macOS 需要 arm64 和 x64 各一套 DMG 与 ZIP。不同平台和版本请分目录存放。发布者签名需要单独验证。
+
 ## Principles
 - **Zero-CLI Launch**: Boots a single local `127.0.0.1` Studio server in-process on an ephemeral port, reuses it across macOS window reactivations, and tears it down cleanly on exit (`close()` + `closeAllConnections()`).
 - **Hardened Loopback Isolation**: `preload.cjs` (CommonJS under `"type": "module"`), `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, with `will-navigate`, `will-redirect`, `will-attach-webview`, and `setWindowOpenHandler` locked strictly to the local Studio origin.
