@@ -18,9 +18,9 @@ test('parseArgs rejects invalid values and arbitrary paths without leaking input
   for (const argv of bad) assert.throws(() => parseArgs(argv), /^Error: INVALID_ARG$/);
 });
 
-test('buildJob builds DML attempt 1 and forced CPU retry attempt 2', () => {
+test('buildJob selects automatic or session CPU without simulating a crash', () => {
   assert.deepEqual(buildJob({ engine: 'drunet', cpu: false }), { type: 'version', engine: 'drunet', attempt: 1 });
-  assert.deepEqual(buildJob({ engine: 'scunet_onnx', cpu: true }), { type: 'version', engine: 'scunet_onnx', attempt: 2, retryReason: 'ONNX_CHILD_CRASH', retryPhase: 'onnx_first_run_dml' });
+  assert.deepEqual(buildJob({ engine: 'scunet_onnx', cpu: true }), { type: 'version', engine: 'scunet_onnx', attempt: 1, cpuSession: true });
 });
 
 test('summarizeRun parses backend and fails on silent provider fallback', () => {

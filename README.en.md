@@ -10,7 +10,7 @@ Cull a shoot, develop a selected RAW file, and compare the finished photo with t
 
 ## ShibaRAW desktop workspace
 
-**[Desktop v2.0 RC2](desktop/README.md)** lets you select regions manually or apply light full-frame detail preservation when subject detection is inconclusive. The Windows queue reports eligible retries on the CPU using the same model. Photo details distinguish embedded RAW previews, native development and DNG conversion and show preview and baseline dimensions. Missing JPEG quality tags appear as unknown. This candidate is under evaluation.
+**[Desktop v2.0 RC3](desktop/README.md)** lets you select regions manually or apply light full-frame detail preservation when subject detection is inconclusive. On Windows, choose **Models & Runtime → Use CPU this session** for upcoming DRUNet and SCUNet jobs. Restart to restore automatic selection. In automatic mode the queue reports eligible retries on the CPU using the same model. Photo details distinguish embedded RAW previews, native development and DNG conversion and show preview and baseline dimensions. Missing JPEG quality tags appear as unknown. This candidate is under evaluation.
 
 [Edit FINE JPEGs](docs/studio.en.md#editing-fine-jpegs) · Cull, grade, apply genre-aware denoising and export separate photos without matching RAW files.
 

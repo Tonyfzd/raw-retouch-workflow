@@ -197,7 +197,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
             dngAvailable:canConvert(),
             photoshopAvailable:book.photoshopAllowed
           });
-          return send(res,info);
+          return send(res,{...info,onnxCpuSession:book.onnxCpuSessionState()});
         }
         if(path==='/selection'||path==='/inventory'){
           if(!p)throw Error('请先选择项目');
@@ -316,6 +316,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
       if(path!=='/action')throw Error('Unknown route');
       const a=await body(req);
       let project=p, outcome;
+      if(a.op==='setOnnxCpuSession')return send(res,{onnxCpuSession:book.setOnnxCpuSession(a.enabled)});
       if(a.op==='create'){
         project=book.create(a.name);
       }else if(a.op==='demo'){

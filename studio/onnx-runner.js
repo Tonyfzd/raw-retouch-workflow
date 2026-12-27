@@ -2,9 +2,8 @@ import { fork } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { lstat, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { isValidOnnxPhase, MAX_ONNX_PHASE_EVENTS } from '../denoise/onnx-phases.js';
+import { isOnnxDenoiseBaseJob, isValidOnnxPhase, MAX_ONNX_PHASE_EVENTS } from '../denoise/onnx-phases.js';
 
-const NATIVE_ONNX_ENGINES=new Set(['drunet','scunet_onnx']);
 const DEFAULT_CHILD_MODULE=fileURLToPath(new URL('./onnx-child.js',import.meta.url));
 const DEFAULT_STARTUP_TIMEOUT_MS=30_000;
 const DEFAULT_EXIT_TIMEOUT_MS=15_000;
@@ -15,18 +14,21 @@ const SIGNAL_RE=/^SIG[A-Z0-9_]{1,16}$/;
 export function isNativeOnnxVersionJob(job){
   if(!job||job.type!=='version')return false;
   if(job.protection)return job.protection.mode==='subject';
-  if(job.grade)return false;
-  return NATIVE_ONNX_ENGINES.has(job.engine);
+  return isOnnxDenoiseBaseJob(job);
+}
+
+export function isWindowsElectronRuntime(runtime=process){
+  return runtime.platform==='win32'&&Boolean(runtime.versions?.electron);
 }
 
 export function shouldIsolateOnnxJob(job,runtime=process){
-  return runtime.platform==='win32'&&Boolean(runtime.versions?.electron)&&isNativeOnnxVersionJob(job);
+  return isWindowsElectronRuntime(runtime)&&isNativeOnnxVersionJob(job);
 }
 
 // Only the parent can set this symbol. An error code supplied over IPC
 // cannot cause the queue to replay a job or overwrite an existing output.
 export async function canRetryOnnxCrash(err,job,dir,runtime=process){
-  if(!err?.[CRASH_BEFORE_RESULT]||job?.attempt!==1||job.protection||job.grade||
+  if(!err?.[CRASH_BEFORE_RESULT]||job?.attempt!==1||job.cpuSession===true||job.protection||job.grade||
      !shouldIsolateOnnxJob(job,runtime)||!dir)return false;
   let st;
   try{st=await lstat(dir);}

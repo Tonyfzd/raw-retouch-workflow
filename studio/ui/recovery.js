@@ -3,6 +3,8 @@ import { genres } from './genres.js';
 export function retryNotice(j, lang) {
   if (!j || j.type !== 'version' || j.protection || j.grade) return '';
   if (j.engine !== 'drunet' && j.engine !== 'scunet_onnx') return '';
+  if (j.cpuSession === true && j.attempt > 0 && ['running','done','failed'].includes(j.status))
+    return /^zh($|[-_])/i.test(lang) ? '手动指定 CPU（本次会话）' : 'CPU selected manually for this session';
   if (j.retryReason !== 'ONNX_CHILD_CRASH' || j.retryPhase !== 'onnx_first_run_dml') return '';
   const s = j.status;
   const ok = (j.attempt === 1 && s === 'queued') || (j.attempt === 2 && (s === 'running' || s === 'done' || s === 'failed'));

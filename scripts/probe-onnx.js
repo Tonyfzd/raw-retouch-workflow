@@ -33,7 +33,7 @@ export function parseArgs(argv = []) {
 }
 
 export const buildJob = ({ engine, cpu }) => (cpu
-  ? { type: 'version', engine, attempt: 2, retryReason: 'ONNX_CHILD_CRASH', retryPhase: 'onnx_first_run_dml' }
+  ? { type: 'version', engine, attempt: 1, cpuSession: true }
   : { type: 'version', engine, attempt: 1 });
 
 export function parseBackend(method) {

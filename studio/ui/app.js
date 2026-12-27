@@ -651,8 +651,13 @@ async function dispatch(op,value,el=null){
   }finally{button.disabled=rollback.disabled=false;rollback.checked=false}
   return
  }
+ if(op==='toggleOnnxCpuSession'){
+  await api(path('action'),{op:'setOnnxCpuSession',enabled:value==='1'})
+  return dispatch('modelManager')
+ }
  if(op==='modelManager'){
   const renderModelModal=env=>{
+   const cpu=env.onnxCpuSession
    const modeLabel=window.shibaDesktop?.isDesktop||env.desktopMode?t('envModeDesktop'):t('envModeBrowser')
    const memText=`${(env.hardware.freeMemoryBytes/1073741824).toFixed(1)} / ${(env.hardware.totalMemoryBytes/1073741824).toFixed(1)} GB · ${env.hardware.cpuCount} CPU`
    const diskText=env.hardware.diskFreeBytes!=null?fmtBytes(env.hardware.diskFreeBytes):'—'
@@ -677,11 +682,15 @@ async function dispatch(op,value,el=null){
     <div class="model-head"><h2>${t('modelMgrTitle')}</h2>${window.shibaDesktop?.verifyOfflineUpdate?btn('desktopUpdate',t('offlineCheck')):''}</div>
     <p>${t('modelMgrDesc')}</p>
     <div class="env-grid">
-     <div class="env-card"><small>${t('envAccel')}</small><b>${esc(env.acceleration.label)}</b></div>
+     <div class="env-card"><small>${t('envAccel')}</small><b>${cpu?.enabled?t('cpuModeActive'):esc(env.acceleration.label)}</b></div>
      <div class="env-card"><small>${t('envMemory')}</small><b>${esc(memText)}</b></div>
      <div class="env-card"><small>${t('envDisk')}</small><b>${esc(diskText)}</b></div>
      <div class="env-card"><small>${t('envPolicy')}</small><b>${t('envPolicyOffline')}</b></div>
     </div>
+    ${cpu?.supported?`<div class="model-row">
+     <div class="model-info"><b>DRUNet / SCUNet</b><div class="model-meta">${t('cpuModeHint')}</div></div>
+     <div class="model-actions">${btn('toggleOnnxCpuSession',t(cpu.enabled?'cpuModeDisable':'cpuModeEnable'),'',`data-value="${cpu.enabled?'0':'1'}"`)}</div>
+    </div>`:''}
     <p><b>${t('modelFootprint',{used:fmtBytes(env.totalInstalledBytes),total:fmtBytes(env.totalCatalogBytes)})}</b></p>
     <div class="model-list">${rows}</div>
     <label class="dc-opt"><input type="checkbox" id="notifyOpt" name="notifyOpt" ${notifyChecked}><span>${t('notifyToggle')}</span></label></div>`)

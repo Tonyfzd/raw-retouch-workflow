@@ -1,10 +1,25 @@
-# ShibaRAW Desktop (v2.0.0-rc.2)
+# ShibaRAW Desktop (v2.0.0-rc.3)
 
 Windows x64 builds target a per-user NSIS installer and a portable executable. Both include Electron, Sharp and the ONNX runtimes. Choose **Models & Environment** to download individual model weights and verify their SHA-256 digests. The portable app also stores state in the user profile. Code signing and macOS acceptance are pending.
 
 Windows x64 测试版提供安装版和便携版。两者均自带运行环境，可从「模型与环境」按需下载模型并校验。便携版也会把工作状态保存在用户配置目录。当前构建未签名，macOS 仍待验收。
 
-## Recovery in RC2 / RC2 异常恢复
+## Windows CPU mode and diagnostics / Windows CPU 模式与诊断
+
+In **Models & Runtime**, choose **Use CPU this session** if GPU inference keeps failing. This requires the native ONNX runtime and affects subsequent DRUNet and SCUNet base denoise jobs across projects. Running tasks, subject protection and grading are unaffected. CPU runs can be much slower. Choose **Restore automatic selection** or restart to return to the default. The queue distinguishes manual CPU selection from automatic recovery.
+
+如果显卡推理反复中断，请在「模型与环境」中选择「本次仅用 CPU」。该选项需要原生 ONNX 运行库，对所有项目接下来启动的 DRUNet 和 SCUNet 基础降噪任务生效。已经在运行的任务、主体保护和调色保持原样。CPU 处理可能明显变慢。点击「恢复自动选择」或重启即可恢复默认设置。队列分别标明手动选择和自动重试。
+
+From a Windows source checkout with dependencies and weights installed, compare both providers on a synthetic image. The probe requires no private photos or downloads. A missing runtime, provider mismatch, crash or timeout fails the check. Each invocation accepts 1–10 runs.
+
+Windows 源码环境安装依赖与模型后，可用合成图对比两种后端。诊断过程无需私人照片，也不会下载模型。缺少运行库、后端不符合预期、异常退出或超时均视为未通过。每次支持 1–10 轮。
+
+```sh
+node scripts/probe-onnx.js --runtime electron --engine scunet_onnx --runs 3
+node scripts/probe-onnx.js --runtime electron --engine scunet_onnx --runs 3 --cpu
+```
+
+## Automatic recovery / 自动恢复
 
 If subject detection cannot separate foreground and background, Denoise Lab keeps the current selection and creates no mask. Choose manual regions or light full-frame detail preservation on the denoised version. The full-frame option creates a separate version without an AI mask. Review it before selecting it for export.
 

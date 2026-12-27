@@ -230,6 +230,7 @@ describe('executeInChildProcess IPC lifecycle',()=>{
     assert.equal(await retry(),true);
     assert.equal(await retry({engine:'scunet_onnx'}),true);
     assert.equal(await retry({attempt:2}),false);
+    assert.equal(await retry({cpuSession:true}),false);
     assert.equal(await retry({protection:{mode:'subject'}}),false);
     assert.equal(await retry({type:'export'}),false);
     assert.equal(await retry({},WIN_NODE),false);

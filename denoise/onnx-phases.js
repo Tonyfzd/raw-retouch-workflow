@@ -31,6 +31,11 @@ export function isValidOnnxPhase(value) {
   return typeof value === 'string' && ONNX_PHASE_SET.has(value);
 }
 
+export function isOnnxDenoiseBaseJob(job) {
+  return job?.type === 'version' && !job.protection && !job.grade
+    && ['drunet', 'scunet_onnx'].includes(job.engine);
+}
+
 export function runWithOnnxPhase(sink, fn, job) {
   if (typeof sink !== 'function') return fn();
   let count = 0;
@@ -41,12 +46,15 @@ export function runWithOnnxPhase(sink, fn, job) {
     last = phase;
     try { sink(phase); } catch {}
   };
-  // Only the existing, one-time retry of an isolated first-run DML crash.
-  // No global switch: the next image starts with the normal provider order.
-  const cpuRetry = job?.attempt === 2 && job.retryReason === 'ONNX_CHILD_CRASH'
-    && job.retryPhase === 'onnx_first_run_dml' && job.type === 'version'
-    && !job.protection && !job.grade && ['drunet', 'scunet_onnx'].includes(job.engine);
-  return phaseStore.run({emit, cpuRetry}, fn);
+  const base = isOnnxDenoiseBaseJob(job);
+  const cpuSession = base && job.cpuSession === true;
+  const cpuRetry = base && !cpuSession && job.attempt === 2
+    && job.retryReason === 'ONNX_CHILD_CRASH' && job.retryPhase === 'onnx_first_run_dml';
+  return phaseStore.run({emit, cpuRetry, cpuSession}, fn);
+}
+
+export function shouldForceOnnxCpu() {
+  return isCpuRetry() || phaseStore.getStore()?.cpuSession === true;
 }
 
 export function isCpuRetry() {

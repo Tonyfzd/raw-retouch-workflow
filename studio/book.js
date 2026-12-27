@@ -5,7 +5,9 @@ import { genres } from './ui/genres.js';
 import { settings, hasTone, hasCrop } from './ui/color.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
-import { canRetryOnnxCrash, executeInChildProcess, getOnnxExitDiag, shouldIsolateOnnxJob } from './onnx-runner.js';
+import { canRetryOnnxCrash, executeInChildProcess, getOnnxExitDiag, isWindowsElectronRuntime, shouldIsolateOnnxJob } from './onnx-runner.js';
+import { isOnnxDenoiseBaseJob } from '../denoise/onnx-phases.js';
+import { hasNativeOrt } from '../denoise/models.js';
 import { isRaw } from '../src/raw.js';
 import { validateDelivery, deliverBatch } from './delivery.js';
 import { WatermarkStore } from './watermark.js';
@@ -132,6 +134,8 @@ export class Book {
   constructor(root,run,opts={}){
     this.root=root;
     this.runtime=opts.runtime??process;
+    this.cpuSupported=isWindowsElectronRuntime(this.runtime)&&(opts.nativeOrt??hasNativeOrt());
+    this.onnxCpuSession=false;
     this.run=run??((f,job,dir,toggles)=>execute(f,job,dir,toggles,this.runtime));
     this.photoshopAllowed=opts.photoshop??photoshopEnabled();
     this.psRunner=opts.psRunner;
@@ -307,6 +311,14 @@ export class Book {
     return {dir:outDir,manifestSha256,manifest,cleaned};
   }
   project(id){return get(this.data.projects,id);}
+  onnxCpuSessionState(){
+    return {supported:this.cpuSupported,enabled:this.onnxCpuSession};
+  }
+  setOnnxCpuSession(enabled){
+    if(!this.cpuSupported||typeof enabled!=='boolean')throw Error('Invalid or unsupported CPU mode');
+    this.onnxCpuSession=enabled;
+    return this.onnxCpuSessionState();
+  }
   engineToggles(){
     const c=this.data.connectors||{};
     return {scunet_onnx:c.scunet_onnx!==false,waifu2x:c.waifu2x!==false};
@@ -410,7 +422,7 @@ export class Book {
         const f=p.items.find(i=>i.id===j.frame);
         if(!f||baseline(j)&&(this.recovering?.f===f||f.candidate)||(j.type==='scan'&&f.analysis)||(j.type==='version'&&f.versions[j.engine])||
             (j.type==='export'&&(hasOutput(f)||f.choice!==j.engine||f.mark!=='edit')))continue;
-        j.status='queued';delete j.error;delete j.code;delete j.lastPhase;delete j.exitCode;delete j.exitSignal;count++;
+        j.status='queued';delete j.cpuSession;delete j.error;delete j.code;delete j.lastPhase;delete j.exitCode;delete j.exitSignal;count++;
       }
       if(!count)throw Error('没有可重试的失败任务');
     }else if(a.op==='clearJobs'){
@@ -424,7 +436,7 @@ export class Book {
       if(baseline(j)&&(this.recovering?.f===f||f.candidate))throw Error('Review the DNG first');
       if((j.type==='scan'&&f.analysis)||(j.type==='version'&&f.versions[j.engine])||
           (j.type==='export'&&(hasOutput(f)||f.choice!==j.engine||f.mark!=='edit')))throw Error('任务已过期');
-      j.status='queued';delete j.error;delete j.code;delete j.lastPhase;delete j.exitCode;delete j.exitSignal;
+      j.status='queued';delete j.cpuSession;delete j.error;delete j.code;delete j.lastPhase;delete j.exitCode;delete j.exitSignal;
     }else if(a.op==='cancel'){
       const job=get(p.jobs,a.job);
       if(!['queued','blocked'].includes(job.status)||job.type==='scan')throw Error('不可取消');
@@ -600,6 +612,10 @@ export class Book {
     }
     this.busy=true;
     j.status='running';j.started=Date.now();j.attempt++;
+    // Sample at dispatch. Automatic crash recovery owns its own provider policy.
+    const recoveringCrash=j.attempt===2&&j.retryReason==='ONNX_CHILD_CRASH'&&j.retryPhase==='onnx_first_run_dml';
+    if(this.onnxCpuSession&&!recoveringCrash&&isOnnxDenoiseBaseJob(j))j.cpuSession=true;
+    else delete j.cpuSession;
     delete j.error;delete j.duration;delete j.code;delete j.lastPhase;delete j.exitCode;delete j.exitSignal;
     const dir=join(this.root,p.id,randomUUID());
     j.folder=dir;

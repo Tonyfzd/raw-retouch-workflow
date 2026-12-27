@@ -4,7 +4,7 @@
 // subject/node_modules/onnxruntime-web (WASM CPU).
 import { readFile } from 'node:fs/promises';
 import { DENOISE_MODELS, hasNativeOrt, hasWebOrt, isModelInstalled, verifyModelBytes } from './models.js';
-import { emitOnnxPhase, isCpuRetry } from './onnx-phases.js';
+import { emitOnnxPhase, isCpuRetry, shouldForceOnnxCpu } from './onnx-phases.js';
 import { readSrgb16Raw, writeSrgb16Tiff } from '../src/icc16.js';
 
 // Smooth 1D raised-cosine taper weight for overlap-add tile blending (eliminates seams).
@@ -70,7 +70,7 @@ export const MAX_WASM_PIXELS = 2_000_000;
 export async function createSession(spec, bytes, pixelCount = 0, emitPhase = () => {}) {
   if (hasNativeOrt()) {
     const ort = await import('onnxruntime-node');
-    const providers = isCpuRetry() ? ['cpu'] : process.platform === 'win32'
+    const providers = shouldForceOnnxCpu() ? ['cpu'] : process.platform === 'win32'
       ? ['dml', 'cpu']
       : process.platform === 'darwin'
         ? ['coreml', 'cpu']
@@ -93,6 +93,7 @@ export async function createSession(spec, bytes, pixelCount = 0, emitPhase = () 
     }
   }
   if (isCpuRetry()) throw Error('本机 CPU 重试不可用 / Native CPU retry unavailable');
+  if (shouldForceOnnxCpu()) throw Error('本机 CPU 模式不可用 / Native CPU mode unavailable');
   if (hasWebOrt()) {
     if (pixelCount > MAX_WASM_PIXELS && process.env.RETOUCH_ONNX_ALLOW_SLOW !== '1') {
       throw Error('单线程 WASM 处理高像素照片极慢，已自动拦截。请运行 npm run setup:denoise:gpu 启用 DirectML/CoreML 硬件加速，或改用内置零依赖的「色度引导（YCbCr）」/ Z Process 引擎（强制尝试可设 RETOUCH_ONNX_ALLOW_SLOW=1）。');

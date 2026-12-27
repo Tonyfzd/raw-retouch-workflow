@@ -196,6 +196,9 @@ test('v2.0 desktop launcher strategy, shortcut specs and Studio /models + openFo
   assert.equal(env.models.length, 3);
   const rRes = await fetch(url + '/runtime');
   assert.equal(rRes.status, 200);
+  assert.deepEqual(env.onnxCpuSession, {supported:false,enabled:false});
+  assert.deepEqual((await rRes.json()).onnxCpuSession, env.onnxCpuSession);
+  assert.equal((await post('/action',{op:'setOnnxCpuSession',enabled:true})).status,400);
 
   // Reject prototype-chain model names cleanly without polluting Object.prototype
   const protoRes = await post('/action', { op: 'installModel', model: '__proto__' });
