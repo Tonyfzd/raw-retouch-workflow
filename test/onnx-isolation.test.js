@@ -187,6 +187,18 @@ describe('executeInChildProcess IPC lifecycle',()=>{
     assert.equal(existsSync(dir),false);
   });
 
+  it('bounds a stalled synthetic probe and keeps the last safe phase without triggering crash retry',async()=>{
+    const mod=writeChild('stall.mjs',`
+      process.on('message',m=>process.send({type:'phase',phase:'onnx_first_run_dml',id:m.id}));
+      process.send({type:'ready'});
+    `);
+    const job={type:'version',attempt:1,engine:'drunet'};
+    const err=await executeInChildProcess({},job,root,null,{modulePath:mod,runtime:WIN_ELECTRON,runTimeoutMs:500}).catch(e=>e);
+    assert.equal(err.code,'ONNX_CHILD_RUN_TIMEOUT');
+    assert.equal(getOnnxExitDiag(err).phase,'onnx_first_run_dml');
+    assert.equal(await canRetryOnnxCrash(err,job,join(root,'absent'),WIN_ELECTRON),false);
+  });
+
   it('rejects a stalled startup',async()=>{
     const mod=writeChild('no-start.mjs','setInterval(()=>{},1000);');
     await assert.rejects(

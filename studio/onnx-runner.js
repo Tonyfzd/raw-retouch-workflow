@@ -64,6 +64,8 @@ export function executeInChildProcess(f,job,dir,engineToggles,opts={}){
     exitTimeoutMs=DEFAULT_EXIT_TIMEOUT_MS,
     runtime=process,
     onPhase,
+    // Synthetic probe only. A user's full-size render has no fixed deadline.
+    runTimeoutMs=0,
   }=opts;
   const capturePhases=runtime.platform==='win32';
 
@@ -76,6 +78,7 @@ export function executeInChildProcess(f,job,dir,engineToggles,opts={}){
     let phaseCount=0;
 
     let startupTimer=null;
+    let runTimer=null;
     let exitTimer=null;
 
     const child=fork(modulePath,[],{
@@ -93,6 +96,7 @@ export function executeInChildProcess(f,job,dir,engineToggles,opts={}){
         console.error('[inference] pid='+child.pid+' '+stage);
     };
     const clearTimers=()=>{
+      if(runTimer){clearTimeout(runTimer);runTimer=null;}
       if(startupTimer){clearTimeout(startupTimer);startupTimer=null;}
       if(exitTimer){clearTimeout(exitTimer);exitTimer=null;}
     };
@@ -116,6 +120,7 @@ export function executeInChildProcess(f,job,dir,engineToggles,opts={}){
     };
 
     const armExitTimer=(code,msg)=>{
+      if(runTimer){clearTimeout(runTimer);runTimer=null;}
       if(exitTimer||exitTimeoutMs<=0)return;
       exitTimer=setTimeout(()=>{
         terminateChild();
@@ -142,6 +147,13 @@ export function executeInChildProcess(f,job,dir,engineToggles,opts={}){
           armExitTimer('ONNX_CHILD_IPC_DISCONNECT','ONNX 子进程 IPC 通道已断开');
           return;
         }
+        if(Number.isSafeInteger(runTimeoutMs)&&runTimeoutMs>0&&runTimeoutMs<=2147483647){
+          runTimer=setTimeout(()=>{
+            terminateChild();
+            settle(reject,attachExitDiag(makeError('ONNX 诊断推理超时','ONNX_CHILD_RUN_TIMEOUT'),lastPhase,null,null));
+          },runTimeoutMs);
+          runTimer.unref?.();
+        }
         try{
           child.send({type:'run',id,f,job,dir,engineToggles,isolated:capturePhases},err=>{
             if(err&&!settled&&!outcome){
@@ -161,7 +173,7 @@ export function executeInChildProcess(f,job,dir,engineToggles,opts={}){
           phaseCount++;
           if(msg.phase!==lastPhase){
             lastPhase=msg.phase;
-          if(typeof onPhase==='function')try{onPhase(lastPhase);}catch{}
+            if(typeof onPhase==='function')try{onPhase(lastPhase);}catch{}
             diag('phase '+msg.phase);
           }
         }
