@@ -10,7 +10,7 @@ Cull a shoot, develop a selected RAW file, and compare the finished photo with t
 
 ## ShibaRAW desktop workspace
 
-**[Desktop v2.0 RC1](desktop/README.md)** distinguishes embedded RAW previews, native development and DNG conversion. Check the preview and baseline dimensions in photo details and review project totals in the queue. JPEG quality is marked unknown when a supported quality tag is missing. This is a release candidate under evaluation.
+**[Desktop v2.0 RC2](desktop/README.md)** lets you select regions manually or apply light full-frame detail preservation when subject detection is inconclusive. The Windows queue reports eligible retries on the CPU using the same model. Photo details distinguish embedded RAW previews, native development and DNG conversion and show preview and baseline dimensions. Missing JPEG quality tags appear as unknown. This candidate is under evaluation.
 
 [Edit FINE JPEGs](docs/studio.en.md#editing-fine-jpegs) · Cull, grade, apply genre-aware denoising and export separate photos without matching RAW files.
 

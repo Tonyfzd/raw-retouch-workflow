@@ -13,7 +13,7 @@ try{
         const result=await processFrame(f,job,dir,engineToggles);
         emitOnnxPhase('worker_done');
         return result;
-      })
+      },job)
     : await processFrame(f,job,dir,engineToggles);
   parentPort.postMessage({value});
 }catch(e){

@@ -63,6 +63,7 @@ export function executeInChildProcess(f,job,dir,engineToggles,opts={}){
     startupTimeoutMs=DEFAULT_STARTUP_TIMEOUT_MS,
     exitTimeoutMs=DEFAULT_EXIT_TIMEOUT_MS,
     runtime=process,
+    onPhase,
   }=opts;
   const capturePhases=runtime.platform==='win32';
 
@@ -160,6 +161,7 @@ export function executeInChildProcess(f,job,dir,engineToggles,opts={}){
           phaseCount++;
           if(msg.phase!==lastPhase){
             lastPhase=msg.phase;
+          if(typeof onPhase==='function')try{onPhase(lastPhase);}catch{}
             diag('phase '+msg.phase);
           }
         }

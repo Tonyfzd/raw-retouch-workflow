@@ -4,6 +4,16 @@ Windows x64 builds target a per-user NSIS installer and a portable executable. B
 
 Windows x64 测试版提供安装版和便携版。两者均自带运行环境，可从「模型与环境」按需下载模型并校验。便携版也会把工作状态保存在用户配置目录。当前构建未签名，macOS 仍待验收。
 
+## Recovery in RC2 / RC2 异常恢复
+
+If subject detection cannot separate foreground and background, Denoise Lab keeps the current selection and creates no mask. Choose manual regions or light full-frame detail preservation on the denoised version. The full-frame option creates a separate version without an AI mask. Review it before selecting it for export.
+
+主体分离不可靠时，降噪实验室会保留原来的选片，不生成蒙版。可在当前降噪版上手动圈选，或选择轻度保留全图细节。全图处理会另建版本，不使用 AI 蒙版。对比满意后再选为交付版本。
+
+On Windows, if an isolated DRUNet or SCUNet process crashes during its first DirectML inference before returning a result or writing any files, the queue can retry once with the same model on the CPU. This may take much longer for full-size images. Later jobs return to the normal provider order. The underlying native crash is still under investigation.
+
+在 Windows 上，若 DRUNet 或 SCUNet 独立进程在首次 DirectML 推理阶段异常退出，尚未返回结果且没有写出文件，队列可以用同一模型在 CPU 上重试一次。高像素照片可能耗时明显增加。下一项任务恢复正常的硬件选择顺序。原生进程异常的原因仍待定位。
+
 ## Verify a desktop update
 
 RC1 adds the `rc` manifest channel. Beta 2 and earlier builds do not recognize it. For the first upgrade, verify the installer against a trusted copy of `SHA256SUMS.txt` before running it manually. RC1 can verify older Beta packages locally. The release workflow rejects unknown prerelease channels and requires signed stable Windows builds.
@@ -20,7 +30,7 @@ Open **Models & Runtime → Verify offline package**. Keep the original installe
 - Windows builds can use the repository secrets `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`. The release workflow checks the application, NSIS installer and portable executable with Authenticode. Unsigned test builds produce a warning. Stable Windows artifacts require valid signatures.
 - macOS CI builds the host architecture and checks the packaged service both before and after mounting the DMG read-only. The release job checks both disk images for bundle identity, architecture and version. Only the matching architecture runs inference-library loading checks. Desktop interaction, signing and notarization require separate acceptance.
 
-### Windows RC1 release gate
+### Windows RC release gate
 
 - Manually verify NSIS installer and portable build against `SHA256SUMS.txt` and `update-manifest.json`, then install and launch locally.
 - With synthetic input only, run full U2NetP + DRUNet DirectML + SCUNet DirectML export and close normally across five consecutive runs (manual or scripted). Optionally set `SHIBARAW_EXIT_DIAG=1` to log `quit:0`, `still-alive:+5s`, and active resources.

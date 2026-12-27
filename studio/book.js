@@ -410,7 +410,7 @@ export class Book {
         const f=p.items.find(i=>i.id===j.frame);
         if(!f||baseline(j)&&(this.recovering?.f===f||f.candidate)||(j.type==='scan'&&f.analysis)||(j.type==='version'&&f.versions[j.engine])||
             (j.type==='export'&&(hasOutput(f)||f.choice!==j.engine||f.mark!=='edit')))continue;
-        j.status='queued';delete j.error;count++;
+        j.status='queued';delete j.error;delete j.code;delete j.lastPhase;delete j.exitCode;delete j.exitSignal;count++;
       }
       if(!count)throw Error('没有可重试的失败任务');
     }else if(a.op==='clearJobs'){
@@ -424,7 +424,7 @@ export class Book {
       if(baseline(j)&&(this.recovering?.f===f||f.candidate))throw Error('Review the DNG first');
       if((j.type==='scan'&&f.analysis)||(j.type==='version'&&f.versions[j.engine])||
           (j.type==='export'&&(hasOutput(f)||f.choice!==j.engine||f.mark!=='edit')))throw Error('任务已过期');
-      j.status='queued';delete j.error;
+      j.status='queued';delete j.error;delete j.code;delete j.lastPhase;delete j.exitCode;delete j.exitSignal;
     }else if(a.op==='cancel'){
       const job=get(p.jobs,a.job);
       if(!['queued','blocked'].includes(job.status)||job.type==='scan')throw Error('不可取消');

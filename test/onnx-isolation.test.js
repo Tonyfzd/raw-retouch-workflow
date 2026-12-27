@@ -1,10 +1,13 @@
 import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
-import { MAX_ONNX_PHASE_EVENTS, isValidOnnxPhase, runWithOnnxPhase, emitOnnxPhase } from '../denoise/onnx-phases.js';
+import sharp from 'sharp';
+import { DENOISE_MODELS, hasNativeOrt, isModelInstalled } from '../denoise/models.js';
+import { createSession } from '../denoise/onnx.js';
+import { MAX_ONNX_PHASE_EVENTS, isCpuRetry, isValidOnnxPhase, runWithOnnxPhase, emitOnnxPhase } from '../denoise/onnx-phases.js';
 import { Book } from '../studio/book.js';
 import { canRetryOnnxCrash, isNativeOnnxVersionJob, shouldIsolateOnnxJob, executeInChildProcess, getOnnxExitDiag } from '../studio/onnx-runner.js';
 
@@ -13,6 +16,43 @@ const WIN_NODE={platform:'win32',versions:{node:'22.12.0'}};
 const MAC_ELECTRON={platform:'darwin',versions:{electron:'35.7.5'}};
 
 describe('ONNX isolation routing',()=>{
+  it('restricts CPU recovery to the second isolated attempt after a DirectML first-run crash',async()=>{
+    const job={type:'version',engine:'scunet_onnx',attempt:2,retryReason:'ONNX_CHILD_CRASH',retryPhase:'onnx_first_run_dml'};
+    const probe=extra=>runWithOnnxPhase(()=>{},async()=>{
+      await new Promise(resolve=>setImmediate(resolve));
+      return isCpuRetry();
+    },{...job,...extra});
+    assert.deepEqual(await Promise.all([
+      probe({}),probe({engine:'drunet'}),probe({attempt:1}),probe({attempt:3}),
+      probe({retryReason:'EBUSY'}),probe({retryPhase:'worker_start'}),
+      probe({type:'export'}),probe({type:'scan'}),
+      probe({protection:{mode:'subject'}}),probe({grade:{}}),probe({engine:'local'}),
+    ]),[true,true,false,false,false,false,false,false,false,false,false]);
+    assert.equal(isCpuRetry(),false);
+  });
+
+  it('uses native CPU only and blocks WASM fallback during CPU retry',async()=>{
+    const retryJob={type:'version',engine:'drunet',attempt:2,retryReason:'ONNX_CHILD_CRASH',retryPhase:'onnx_first_run_dml'};
+    const retryPhases=[];
+    await assert.rejects(
+      runWithOnnxPhase(phase=>retryPhases.push(phase),()=>createSession(DENOISE_MODELS.drunet,new Uint8Array([0,1,2,3]),1000,emitOnnxPhase),retryJob),
+      /Native CPU retry unavailable/,
+    );
+    assert.equal(retryPhases.includes('onnx_session_create_dml'),false);
+    assert.equal(retryPhases.includes('onnx_session_create_wasm'),false);
+    if(hasNativeOrt()){
+      assert.deepEqual(retryPhases,['onnx_session_create_cpu']);
+    }
+
+    if(process.platform==='win32'&&hasNativeOrt()){
+      const normalPhases=[];
+      await assert.rejects(
+        runWithOnnxPhase(phase=>normalPhases.push(phase),()=>createSession(DENOISE_MODELS.drunet,new Uint8Array([0,1,2,3]),1000,emitOnnxPhase),{type:'version',engine:'drunet',attempt:1}),
+      );
+      assert.equal(normalPhases[0],'onnx_session_create_dml');
+      assert.equal(normalPhases[1],'onnx_session_create_cpu');
+    }
+  });
   it('isolates drunet, scunet_onnx, and subject protection on Windows Electron only',()=>{
     const isolated=[
       {type:'version',engine:'drunet'},
@@ -435,5 +475,126 @@ describe('executeInChildProcess IPC lifecycle',()=>{
     assert.equal(sj.retryReason,undefined);
     assert.equal(sj.retryPhase,undefined);
     assert.equal(sj.retryExitCode,undefined);
+  });
+
+  it('clears stale failure diagnostics on manual retry and retryAll while keeping retry evidence',async()=>{
+    const uncleanMod=writeChild('manual-retry-unclean.mjs',`
+      process.on('message', m => {
+        process.send({ type: 'phase', id: m.id, phase: 'worker_done' });
+        process.send({ type: 'result', id: m.id, value: { ok: true } }, () => {
+          process.exitCode = 2;
+          process.disconnect();
+        });
+      });
+      process.send({ type: 'ready' });
+    `);
+    const bookRoot=mkdtempSync(join(root,'book-manual-retry-'));
+    const srcFile=join(bookRoot,'sample.tif');
+    writeFileSync(srcFile,'stub');
+    const st=statSync(srcFile);
+    const book=new Book(bookRoot,(f,job,dir,toggles)=>executeInChildProcess(f,job,dir,toggles,{
+      modulePath:uncleanMod,
+      runtime:WIN_ELECTRON,
+    }),{runtime:WIN_ELECTRON});
+
+    const p=book.create('Manual Retry Diag');
+    const f1={id:1,source:srcFile,name:'a.tif',time:st.mtimeMs,size:st.size,versions:{original:{file:srcFile,qa:{}}},choice:'original',mark:'edit',stars:0,analysis:{score:80}};
+    const f2={id:2,source:srcFile,name:'b.tif',time:st.mtimeMs,size:st.size,versions:{original:{file:srcFile,qa:{}}},choice:'original',mark:'edit',stars:0,analysis:{score:80}};
+    p.items.push(f1,f2);
+    book.enqueue(p,f1,'version','drunet');
+    book.enqueue(p,f2,'version','scunet_onnx');
+    book.save();
+
+    assert.equal(await book.step(),true);
+    assert.equal(await book.step(),true);
+    const [j1,j2]=p.jobs;
+    j1.retryReason='ONNX_CHILD_CRASH';
+    j1.retryPhase='onnx_first_run_dml';
+    j1.retryExitCode=4294930435;
+    book.save();
+
+    assert.equal(j1.status,'failed');
+    assert.equal(j1.code,'ONNX_CHILD_UNCLEAN_EXIT');
+    assert.equal(j1.lastPhase,'worker_done');
+    assert.equal(j1.exitCode,2);
+    assert.equal(j2.status,'failed');
+    assert.equal(j2.code,'ONNX_CHILD_UNCLEAN_EXIT');
+
+    book.action(p,{op:'pause'});
+    book.action(p,{op:'retry',job:j1.id});
+    const v1=book.view(p).jobs[0];
+    assert.equal(v1.status,'queued');
+    assert.equal(v1.error,undefined);
+    assert.equal(v1.code,undefined);
+    assert.equal(v1.lastPhase,undefined);
+    assert.equal(v1.exitCode,undefined);
+    assert.equal(v1.exitSignal,undefined);
+    assert.equal(v1.retryReason,'ONNX_CHILD_CRASH');
+    assert.equal(v1.retryPhase,'onnx_first_run_dml');
+    assert.equal(v1.retryExitCode,4294930435);
+
+    book.action(p,{op:'retryAll'});
+    const v2=book.view(p).jobs[1];
+    assert.equal(v2.status,'queued');
+    assert.equal(v2.error,undefined);
+    assert.equal(v2.code,undefined);
+    assert.equal(v2.lastPhase,undefined);
+    assert.equal(v2.exitCode,undefined);
+    assert.equal(v2.exitSignal,undefined);
+  });
+
+  it('recovers a first-run DML crash on native CPU via worker isolation without switching subsequent frames',{
+    skip:process.platform!=='win32'||!hasNativeOrt()||!isModelInstalled('drunet'),
+  },async()=>{
+    const crashMod=writeChild('e2e-dml-crash.mjs',`
+      process.on('message', m => {
+        process.send({ type: 'phase', id: m.id, phase: 'worker_start' });
+        process.send({ type: 'phase', id: m.id, phase: 'onnx_first_run_dml' }, () => process.exit(4294930435));
+      });
+      process.send({ type: 'ready' });
+    `);
+    const bookRoot=mkdtempSync(join(root,'book-e2e-cpu-'));
+    const src1=join(bookRoot,'f1.jpg');
+    const src2=join(bookRoot,'f2.jpg');
+    await sharp({create:{width:96,height:64,channels:3,background:{r:90,g:110,b:130}}}).jpeg({quality:95}).toFile(src1);
+    await sharp({create:{width:96,height:64,channels:3,background:{r:70,g:85,b:100}}}).jpeg({quality:95}).toFile(src2);
+
+    const baseRunner=new Book(mkdtempSync(join(root,'book-helper-'))).run;
+    let drunetCalls=0;
+    const secondPhases=[];
+    const book=new Book(bookRoot,(f,job,dir,toggles)=>{
+      if(job.type==='version'&&job.engine==='drunet'){
+        drunetCalls++;
+        return executeInChildProcess(f,job,dir,toggles,{
+          ...(drunetCalls===1&&{modulePath:crashMod}),
+          onPhase:phase=>{if(f.id===2&&job.attempt===1)secondPhases.push(phase);},
+          runtime:WIN_ELECTRON,
+        });
+      }
+      return baseRunner(f,job,dir,toggles);
+    },{runtime:WIN_ELECTRON});
+
+    const p=book.create('E2E CPU Recovery');
+    book.add(p,[{file:src1,name:'f1.jpg'},{file:src2,name:'f2.jpg'}]);
+    await book.drain();
+
+    book.action(p,{op:'trial',frame:1,engines:['drunet']});
+    await book.drain();
+    const j1=p.jobs.find(j=>j.frame===1&&j.engine==='drunet');
+    assert.equal(j1.status,'done');
+    assert.equal(j1.attempt,2);
+    assert.equal(j1.retryReason,'ONNX_CHILD_CRASH');
+    assert.equal(j1.retryPhase,'onnx_first_run_dml');
+    assert.match(p.items[0].versions.drunet?.qa?.denoise?.method??'',/^drunet\(cpu,/);
+
+    book.action(p,{op:'trial',frame:2,engines:['drunet']});
+    await book.drain();
+    const j2=p.jobs.find(j=>j.frame===2&&j.engine==='drunet');
+    assert.equal(j2.status,'done');
+    // Verify the actual provider order even when DML is unavailable or crashes.
+    assert.ok(secondPhases.includes('onnx_session_create_dml'));
+    assert.ok(j2.attempt===1||j2.attempt===2);
+    if(j2.attempt===2)assert.equal(j2.retryReason,'ONNX_CHILD_CRASH');
+    assert.match(p.items[1].versions.drunet?.qa?.denoise?.method??'',/^drunet\((dml|cpu),/);
   });
 });

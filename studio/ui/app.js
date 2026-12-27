@@ -1,5 +1,5 @@
 import {deliveryPanel,reconcileWatermark} from './delivery.js'
-import {recoveryDialog} from './recovery.js'
+import {recoveryDialog,findSubjectRecovery,renderSubjectRecovery,resolveSubjectRecoveryAction,retryNotice} from './recovery.js'
 import {genres,reviewQa} from './genres.js'
 import {gradePage,mountEditor,toneCommand,toneInput,titleOf} from './editor.js'
 import {pickQuadVersions,swapQuadSlot,panPoint,quadGridHtml,baselineBadges} from './quad.js'
@@ -36,7 +36,8 @@ let state={},id=localStorage.project||'',tab='select',focus=1,filter='all',page=
 let health={},zoom=0,region='detail',blind=false,variant='',cullPreview=null,split=50,jobFilter='all',uploading=false,showFocus=false,labLayout='split',quadSlots=null
 let manualPoint=null,customQa=null,qaTicket=0,cullUndo=[]
 let protection=null,protectRadius=0.2,sharpLevel=0
-let mixDraft=null,pendingGenre=null
+let mixDraft=null,pendingGenre=null,subjectRecoveryPending=null
+const supersededSubjectJobs=new Set()
 const reviewGenre=()=>pendingGenre?.value??state.genre??'general'
 function mixFor(f){
  if(mixDraft?.key!==id+'/'+f.id||mixDraft.base!==variant)return
@@ -139,6 +140,8 @@ async function action(op,args={}){
 function reset(project){
  mixDraft=null
  pendingGenre=null
+ subjectRecoveryPending=null
+ supersededSubjectJobs.clear()
  protection=null
  deliveryPrefs=deliveryDefaults()
  cullUndo=[]
@@ -301,6 +304,9 @@ function lab(){
  const label=e=>blind&&e!=='original'?t('blindCandidate',{code:String.fromCharCode(64+vs.indexOf(e))}):titleOf(f,e,E)
  const a=qa[variant],pt=manualPoint?.key===key?manualPoint.point:f.analysis[region]
  const protectable=!!base&&variant!=='original'&&engineKeys.includes(variant)
+ const subjectRecovery=protectable?findSubjectRecovery({
+  projectId:id,frame:f,base:variant,jobs:state.jobs,superseded:supersededSubjectJobs
+ }):null
  const draft=protectable&&protection?.key===key&&protection.base===variant?protection:null
  const mix=mixFor(f)
  const strokes=draft?.strokes||[]
@@ -340,6 +346,7 @@ function lab(){
  <p class="${a.subject.coverage<1?'warn':''}">${t('subjectReview')}</p>
  <div class="row mask-tools">${btn('maskPreview',t('viewMask'))}${state.subject?btn('extendSubject',t('extendSubject')):''}</div>`:''}
  ${protectable?`<hr><b>${t('protectTitle')}</b>
+ ${renderSubjectRecovery(subjectRecovery,{t,esc,busy:Boolean(subjectRecovery&&subjectRecoveryPending?.token===subjectRecovery.token)})}
  <label class="lab-field">${t('adaptive')}<select id="mixLevel">${['off','light','balanced','strong'].map(k=>`<option value="${k}" ${(mix?.level??'off')===k?'selected':''}>${t('mix_'+k)}</option>`).join('')}</select></label>
  <label class="lab-field">${t('edgeAmount')}<select id="edgeAmount">${[0,1,2].map(n=>`<option value="${n}" ${sharpLevel===n?'selected':''}>${t('edgeLevel'+n)}</option>`).join('')}</select></label>
  ${mix?`<p>${t('mixHint',{genre:t('genre_'+mix.genre)})}</p>${btn('fullMix',t('fullMix'),'wide',strokes.length?'disabled':'')}`:''}
@@ -402,7 +409,12 @@ function failureHint(job){
   RAW_TIMEOUT:['解码超时，请检查存储设备或使用外部显影。','Decode timed out. Check storage or use an external developer.'],
   RAW_LIMIT:['RAW 超过 512 MiB，请使用外部显影。','RAW exceeds 512 MiB. Use an external developer.'],
   SOURCE_CHANGED:['源文件已变化，请在新项目中重新导入。','Source changed. Reimport into a new project.'],
-  ENOSPC:['磁盘空间不足，请检查输出目录。','Insufficient space. Check the output disk.']
+  ENOSPC:['磁盘空间不足，请检查输出目录。','Insufficient space. Check the output disk.'],
+  SUBJECT_UNCERTAIN:['未识别出可靠主体，未生成蒙版或新版本。可在降噪实验室手动圈选区域，或使用全图轻度保留细节。','No reliable subject found; no mask or version was created. Pick manual regions or use light full-frame detail preservation in Denoise Lab.'],
+  SUBJECT_INVALID_OUTPUT:['主体模型输出异常，未生成蒙版。请重试或检查模型安装。','Subject model returned malformed data; no mask was created. Retry or check model setup.'],
+  SUBJECT_SETUP_MISSING:['未安装主体识别模型，请先运行 npm run setup:subject。','Subject model not installed. Run npm run setup:subject first.'],
+  SUBJECT_CHECKSUM_MISMATCH:['主体模型校验失败，请重新安装或校验模型。','Subject model checksum mismatch. Reinstall or verify the model.'],
+  SUBJECT_RUNTIME_ERROR:['本地主体识别运行失败，请检查模型与运行环境。','Local subject inference failed. Check model and runtime setup.']
  }
  const hint=Object.hasOwn(messages,job.code)?messages[job.code][getLang()==='en'?1:0]:job.error
  return esc([job.code,hint].filter(Boolean).join(' · '))
@@ -448,6 +460,7 @@ function queue(){
  <p>${t('cacheBreakdown',{active:fmtBytes(state.cache.activeVersionsBytes),reclaimable:fmtBytes(state.cache.reclaimableBytes),previews:fmtBytes(state.cache.previewsBytes),deliveries:fmtBytes(state.cache.deliveriesBytes)})}</p></div>`:''}
  <div class="filters">${Object.entries({all:t('filter_all'),...S}).map(([k,v])=>btn('jobfilter',v,jobFilter===k?'active':'',`data-value="${k}"`)).join('')}</div>
  <div class="table">${rows.slice(0,queueLimit).map(j=>`<div class="tr"><div><b>${esc(state.items[j.frame-1]?.name)}</b><p>${j.grade?t('task_grade'):T[j.type]} ${titleOf(state.items[j.frame-1],j.engine,E)} · ${t('attemptN',{n:j.attempt||1})}</p>
+ ${retryNotice(j,getLang())?`<p class="retry-info">${esc(retryNotice(j,getLang()))}</p>`:''}
  ${j.error?`<p class="warn">${failureHint(j)}</p>`:""}${j.recovered?`<p>DNG · ${esc(j.recovered)}</p>`:""}</div><em class="${j.status}">${S[j.status]}</em>
  <span>${j.duration!=null?(j.duration/1000).toFixed(1)+' s':'—'}</span>
  <div class="job-buttons">${jobButtons(j)}</div></div>`).join('')||`<p>${t('noJobs')}</p>`}</div>
@@ -528,7 +541,7 @@ function walk(n){
  focus=l[idx].id;variant='';cullPreview=null;page=Math.floor(idx/pageSize);render()
  main.querySelector('.selected')?.scrollIntoView({block:'nearest'})
 }
-async function dispatch(op,value){
+async function dispatch(op,value,el=null){
  const f=get()
  if(['new','demo','upload','source','openLocalFolder','submitFolderPath'].includes(op)&&uploading)return toast(t('importingWait'))
  if(op==='close')return dialog.close()
@@ -913,17 +926,60 @@ async function dispatch(op,value){
   }
   return render()
  }
+ if(op==='subjectRecoveryManual'){
+  const plan=resolveSubjectRecoveryAction({
+   kind:'manual',projectId:id,frame:f,base:variant,jobs:state.jobs,
+   expectedJobId:el?.dataset?.job,expectedFrameId:el?.dataset?.frame,expectedBase:el?.dataset?.base,
+   superseded:supersededSubjectJobs
+  })
+  if(!plan)return render()
+  zoom=0
+  const same=protection?.key===id+'/'+f.id&&protection.base===plan.base
+  protection={key:id+'/'+f.id,base:plan.base,strokes:same?[...(protection.strokes||[])]:[],tool:'add',picking:true}
+  render()
+  $('#pickArea')?.focus({preventScroll:true})
+  return toast(t('subjectRecoveryManualHint'))
+ }
+ if(op==='subjectRecoveryFullFrame'){
+  if(subjectRecoveryPending)return
+  const plan=resolveSubjectRecoveryAction({
+   kind:'full-frame',projectId:id,frame:f,base:variant,jobs:state.jobs,genre:reviewGenre(),
+   expectedJobId:el?.dataset?.job,expectedFrameId:el?.dataset?.frame,expectedBase:el?.dataset?.base,
+   superseded:supersededSubjectJobs
+  })
+  if(!plan)return render()
+  const req=subjectRecoveryPending={projectId:id,token:plan.token}
+  render()
+  let queued=false
+  try{
+   await action(plan.actionOp,plan.payload)
+   supersededSubjectJobs.add(plan.token)
+   if(id===req.projectId&&get()?.id===plan.frameId&&variant===plan.base)protection=null
+   queued=true
+  }finally{
+   if(subjectRecoveryPending===req)subjectRecoveryPending=null
+   render()
+  }
+  if(queued)return toast(t('subjectRecoveryFullFrameQueued'))
+  return
+ }
  if(op==='protect'||op==='subject'||op==='fullMix'){
   const auto=op==='subject'
   const full=op==='fullMix',adaptive=mixFor(f)
   const cur=protection?.key===id+'/'+f.id&&protection.base===variant?protection:null
   const list=cur?.strokes||[]
   if(full?(!adaptive||list.length):!auto&&!list.some(s=>s.op!=='subtract'))return
+  const reqProjectId=id, reqFrameId=f.id, reqBase=variant
+  const activeRecovery=findSubjectRecovery({
+   projectId:reqProjectId,frame:f,base:reqBase,jobs:state.jobs,superseded:supersededSubjectJobs
+  })
   await action('protect',{frame:f.id,base:variant,strength:sharpLevel,
    ...(adaptive?{adaptive}:{}),
    ...(auto?{mode:'subject'}:full?{mode:'frame'}:{}),
    ...(list.length?{regions:list}:{})})
-  protection=null;render();return toast(t('protectQueued'))
+  if(activeRecovery)supersededSubjectJobs.add(activeRecovery.token)
+  if(id===reqProjectId&&get()?.id===reqFrameId&&variant===reqBase)protection=null
+  render();return toast(t('protectQueued'))
  }
  if(op==='variant'){protection=null;variant=value;if(manualPoint?.key===id+'/'+f?.id)void refreshQa(f,variant,manualPoint.point)}
  if(op==='labLayout'){labLayout=labLayout==='grid'?'split':'grid';if(labLayout==='grid'&&protection?.picking)protection={...protection,picking:false}}
@@ -1031,7 +1087,7 @@ document.addEventListener('click',safe(e=>{
   return
  }
  const el=e.target.closest('[data-do]')
- if(el)return dispatch(el.dataset.do,el.dataset.value)
+ if(el)return dispatch(el.dataset.do,el.dataset.value,el)
  const qStage=e.target.closest('.quad-stage')
  if(qStage){
   const f=get(), ver=qStage.dataset.paneVersion
