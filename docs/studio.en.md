@@ -129,6 +129,12 @@ Local mode uses genre and brightness without a model. Codex receives a preview u
 
 External modes require a signed-in CLI on PATH or trusted absolute paths in `SHIBARAW_CODEX_BIN` and `SHIBARAW_AGY_BIN`. Restart Studio after changes. **Check** verifies CLI options only. Errors and cancellations leave the draft unchanged. The MCP bridge is independent.
 
+## Review and rollback (v2.2 preview)
+
+Choose a reviewer and a limit of one to three rounds. The editor proposes a grade once. Each reviewer compares the candidate with the retained preview and suggests the next adjustment. Only the winning parameters go to the full-resolution queue. If nothing improves, the draft is preserved. Open **Review details** to see the decisions.
+
+Both roles default to offline processing. Local review checks contrast and clipping and can retry a weaker edit. Codex compares a side-by-side preview. Antigravity compares statistics only. Model scores are indicative and specific to each review. Confirm the maximum call count and data scope before external processing. Check noise and detail at full resolution afterwards.
+
 ## Subject review and MCP
 
 The denoise lab remembers a subject per project. It updates guidance for existing versions and custom Shift-click samples without changing images or delivery choices. These are starting points, not calibrated pass criteria. Compare the same region at similar brightness. Texture and deliberate tone changes affect the readings. Missing metrics remain unavailable.

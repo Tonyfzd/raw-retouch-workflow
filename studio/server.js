@@ -69,7 +69,7 @@ function overlapsDir(a,b){
   return na===nb||na.startsWith(nb+sep)||nb.startsWith(na+sep);
 }
 
-const STUDIO_API_VERSION=2;
+const STUDIO_API_VERSION=3;
 const ui=join(import.meta.dirname,'ui');
 async function body(req){
   let text='';

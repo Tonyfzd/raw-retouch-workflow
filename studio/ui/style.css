@@ -296,6 +296,10 @@ em.blocked{color:#efbe81}
 .grade-assistant select{flex:1;max-width:none;min-width:0}
 .grade-assistant small{font-size:11.5px;color:var(--dim)}
 .grade-assistant p{margin:0;overflow-wrap:anywhere}
+.review-result{display:grid;gap:5px;padding-top:8px;border-top:1px solid var(--edge)}
+.review-result b{color:var(--accent)}
+.review-result summary{cursor:pointer;color:var(--dim)}
+.review-result details p{margin-top:6px}
 .assist-actions{display:flex;gap:6px}
 .assist-actions button{padding:6px 10px}
 .assist-actions .primary{flex:1}

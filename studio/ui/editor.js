@@ -5,7 +5,7 @@ import {
 import { analyzeTone, matchReference } from './reference.js'
 import { toXmp, fromXmp, exportRecipe, parseRecipe, GENRES } from './xmp.js'
 import { t } from './i18n.js'
-import { assistantPanel, runAssistant, checkAssistant } from './assistant.js'
+import { assistantPanel, runAssistant, checkAssistant, assistantPreference } from './assistant.js'
 
 const $=s=>document.querySelector(s)
 const ASPECT_LABELS=['orig','3:2','16:9','4:5','1:1','4:3','2:3']
@@ -577,11 +577,13 @@ function mountEditor(){
 }
 function toneInput(el){
  if(!editor)return
+ if(assistantPreference(el))return
  const {d,render}=editor
  if(el.id==='colorSplit'){d.split=Number(el.value);divider(d);return}
  if(el.id==='base'){update(d,d.params,el.value);persist(d);render();return}
  if(el.id==='maskVersion'){update(d,d.params,d.base,d.genre,d.maskScope,el.value);persist(d);render();return}
  if(el.id==='refStrength'){
+   $('.review-result')?.remove()
    if(point!==el){
      point=el
      d.undo.push({base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion})
@@ -603,6 +605,7 @@ function toneInput(el){
  }
  const k=el.dataset.tone
  if(!k)return
+ $('.review-result')?.remove()
  if(point!==el){
    point=el
    d.undo.push({base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion})
@@ -637,7 +640,7 @@ async function toneCommand(op,value){
    if(mask&&!target.maskAlpha)return toast(t('missingGradeMask'))
    const result=await runAssistant(target,p=>assistantPreview(target,p))
    if(!result||target!==editor||!$('#toneSource')||d.params!==params)return
-   d.assistantResult=result
+   d.assistantResult={...result,base:d.base,scope:d.maskScope,mask:d.maskVersion}
    if(JSON.stringify(result.params)===JSON.stringify(params)){render();return toast(t('assistUnchanged'))}
    update(d,result.params)
    persist(d)
