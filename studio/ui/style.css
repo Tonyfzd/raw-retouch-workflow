@@ -303,6 +303,8 @@ em.blocked{color:#efbe81}
 .assist-actions{display:flex;gap:6px}
 .assist-actions button{padding:6px 10px}
 .assist-actions .primary{flex:1}
+.role-options button{font-size:12px;padding:5px 7px;flex:1}
+.role-options button:first-child{flex:2;color:var(--accent);border-color:#506245}
 .quick-start{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px}
 .quick-start button{padding:6px 8px;font-size:12px;min-width:0;overflow:hidden}
 .scope-box{margin-top:10px;padding:8px;border:1px solid var(--edge);border-radius:8px;background:color-mix(in srgb,var(--panel) 84%,#000)}

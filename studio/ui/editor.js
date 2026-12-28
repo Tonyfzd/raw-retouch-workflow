@@ -5,7 +5,7 @@ import {
 import { analyzeTone, matchReference } from './reference.js'
 import { toXmp, fromXmp, exportRecipe, parseRecipe, GENRES } from './xmp.js'
 import { t } from './i18n.js'
-import { assistantPanel, runAssistant, checkAssistant, assistantPreference } from './assistant.js'
+import { assistantPanel, runAssistant, checkAssistant, assistantPreference, selectRoles } from './assistant.js'
 
 const $=s=>document.querySelector(s)
 const ASPECT_LABELS=['orig','3:2','16:9','4:5','1:1','4:3','2:3']
@@ -634,6 +634,7 @@ async function toneCommand(op,value){
  const {f,d,render,toast,action,selected,input,ask}=editor
  const params=d.params
  if(op==='agentCheck')return checkAssistant(toast)
+ if(op==='recommend'||op==='swapRoles')return selectRoles(op==='swapRoles')
  if(op==='assist'){
    const target=editor, mask=activeMask(d,f), {base,maskScope,maskVersion}=d
    if(!input)return toast(t('waitBaseLoad'))

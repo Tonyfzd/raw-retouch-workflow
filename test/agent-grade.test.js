@@ -17,7 +17,7 @@ test('Studio serves the grading UI and denies untrusted or unconfirmed agent cal
  ctx.after(()=>rm(dir,{recursive:true,force:true,maxRetries:3}))
  const {server,url}=await serve(dir,{port:0})
  try{
-   assert.equal((await (await fetch(url+'/ping')).json()).api,3)
+   assert.equal((await (await fetch(url+'/ping')).json()).api,4)
    assert.match((await fetch(url+'/assistant.js')).headers.get('content-type'),/javascript/)
    for(const origin of ['http://other.invalid',url]){
      const res=await fetch(url+'/grade-agent',{method:'POST',headers:{origin,'X-Studio':'local'},body:JSON.stringify({...base,consent:false})})
@@ -50,6 +50,17 @@ test('local grading preserves crop, constrains changes and protects intentional 
  const out=adjust(settings({contrast:99,cropZoom:10}),delta)
  assert.equal(out.contrast,100)
  assert.equal(out.cropZoom,10)
+ // High-contrast night scene or already-lifted exposure must not stack aggressive brightening.
+ const nightWithLights=new Uint8ClampedArray(400)
+ for(let i=0;i<100;i++){
+   const v=i<98?20:254
+   nightWithLights.set([v,v,v,255],i*4)
+ }
+ const clipped=localGrade(nightWithLights,'general')
+ assert.ok(clipped.delta.exposure<=0)
+ assert.ok(clipped.delta.highlights<=-6)
+ const stacked=localGrade(data,'general',settings({exposure:85}))
+ assert.ok(stacked.delta.exposure<=8)
 })
 test('agent only receives validated metrics or a re-encoded bounded JPEG with no metadata',async()=>{
  const calls=[]

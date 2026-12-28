@@ -181,7 +181,7 @@ function status(){
  const rows=[
   ['LibRaw',true,'libraw',false,false],
   ['DRUNet AI',hasOnnx('drunet'),'drunet',false,false],
-  ['SCUNet ONNX',scOn,'scunet_onnx',true,scBusy],
+  ['SCUNet AI',scOn,'scunet_onnx',true,scBusy],
   ['Z Process',!!active,'zprocess',false,false],
   ['waifu2x',wfOn,'waifu2x',true,false]
  ]
