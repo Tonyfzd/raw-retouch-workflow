@@ -9,6 +9,7 @@ import { parseArgs } from 'node:util';
 import { execFile } from 'node:child_process';
 import sharp from 'sharp';
 import { startBridge, clearBridge, matchToken, handleStudio } from './bridge.js';
+import { createGradeAgent } from './agent-grade.js';
 import { renderJpeg } from './frame.js';
 import { WATERMARK_POSITIONS } from './delivery.js';
 import { BRAND_IDS, cleanLabel } from './ui/brands.js';
@@ -97,6 +98,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
     scunet_onnx:{active:false,received:0,total:DENOISE_MODELS.scunet_onnx.size,error:'',child:null}
   });
   const uploads = new Map();
+  const gradeAgent = createGradeAgent();
   const projectLocks = new Set();
   const engineState = () => {
     const toggles = book.engineToggles();
@@ -128,7 +130,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         res.setHeader('Content-Type','image/svg+xml');
         return res.end(await readFile(join(ui,'shibaraw.svg')));
       }
-      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/delivery.js','/brands.js','/xmp.js','/quad.js','/source.js','/cull-preview.js'].includes(path)){
+      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/assistant.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/delivery.js','/brands.js','/xmp.js','/quad.js','/source.js','/cull-preview.js'].includes(path)){
         res.setHeader('Content-Type',(path==='/'?'text/html':path.endsWith('.css')?'text/css':'text/javascript')+'; charset=utf-8');
         return res.end(await readFile(join(ui,path==='/'?'index.htm':path.slice(1))));
       }
@@ -276,6 +278,11 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         }
       }
       if(req.method!=='POST'||req.headers['x-studio']!=='local'||req.headers.origin!=='http://'+host)throw Error('Invalid local action');
+      if(path==='/grade-agent'){
+        const controller=new AbortController();
+        res.once('close',()=>controller.abort());
+        return send(res,await gradeAgent(await body(req),controller.signal));
+      }
       if(path==='/agent'){
         if(!token||!matchToken(req.headers['x-studio-session'],token))throw Error('Studio bridge disabled or session expired');
         return send(res,await handleStudio(book,await body(req)));
