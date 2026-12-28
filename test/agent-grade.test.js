@@ -17,7 +17,7 @@ test('Studio serves the grading UI and denies untrusted or unconfirmed agent cal
  ctx.after(()=>rm(dir,{recursive:true,force:true,maxRetries:3}))
  const {server,url}=await serve(dir,{port:0})
  try{
-   assert.equal((await (await fetch(url+'/ping')).json()).api,5)
+   assert.equal((await (await fetch(url+'/ping')).json()).api,6)
    assert.match((await fetch(url+'/assistant.js')).headers.get('content-type'),/javascript/)
    assert.match((await fetch(url+'/preference.js')).headers.get('content-type'),/javascript/)
    for(const origin of ['http://other.invalid',url]){

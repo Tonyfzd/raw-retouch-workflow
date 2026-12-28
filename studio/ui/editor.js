@@ -5,7 +5,7 @@ import {
 import { analyzeTone, matchReference } from './reference.js'
 import { toXmp, fromXmp, exportRecipe, parseRecipe, GENRES } from './xmp.js'
 import { t } from './i18n.js'
-import { assistantPanel, runAssistant, checkAssistant, assistantPreference, selectRoles, highlightRisk } from './assistant.js'
+import { assistantPanel, runAssistant, checkAssistant, assistantPreference, selectRoles, highlightRisk, shadowRisk } from './assistant.js'
 import { comparePreference, personalize } from './preference.js'
 
 const $=s=>document.querySelector(s)
@@ -148,6 +148,17 @@ function current(d,f){
  })
 }
 const usePreferences=new Set()
+const strengths=new Map()
+const strengthFor=genre=>strengths.get(genre)??50
+function strengthControl(genre){
+ const value=strengthFor(genre)
+ return `<div class="pref-strength">
+   <label for="preferenceStrength">${t('prefStrength')} <output id="prefValue" for="preferenceStrength">${value}%</output></label>
+   <input id="preferenceStrength" type="range" min="0" max="100" step="1" value="${value}">
+   <small>${t('prefStrengthHint')}</small>
+   <label class="pref-use"><input id="usePreferences" type="checkbox" ${usePreferences.has(genre)?'checked':''}>${t('prefUse')}</label>
+ </div>`
+}
 function genreName(genre){
  const key='genre_'+genre
  return t(key)!==key?t(key):t('preset_'+genre)
@@ -161,7 +172,7 @@ function tasteSummaryHtml(genre){
  const traitText=td.traits.length?' · '+td.traits.map(k=>t('trait_'+k)).join(' · '):''
  const label=genreName(genre)
  return (td.samples?`<p class="taste-note">${t('tasteLearned',{n:td.samples,g:td.genreSamples,genre:label})}${traitText}</p>`:'')+
-   (n?`<p class="taste-note">${t('prefCount',{n,genre:label})}</p>${editor.d.maskScope==='full'?`<label class="pref-use"><input id="usePreferences" type="checkbox" ${usePreferences.has(genre)?'checked':''}>${t('prefUse')}</label>`:''}`:'')
+   (n?`<p class="taste-note">${t('prefCount',{n,genre:label})}</p>${editor.d.maskScope==='full'?strengthControl(genre):''}`:'')
 }
 function formatNote(d){
  if(d.noteMeta){
@@ -449,7 +460,7 @@ async function ensureTaste(target){
    const res=await fetch('/taste?genre='+encodeURIComponent(genre),{cache:'no-store'})
    if(!res.ok)throw Error(t('reqFailed'))
    const data=await res.json()
-   if(!data.preferences?.count)usePreferences.delete(genre)
+   if(!data.preferences?.count){usePreferences.delete(genre);strengths.delete(genre)}
    if(tasteCache.key===cacheKey)tasteCache={key:cacheKey,data,loading:false,promise:null}
    const el=$('#tasteInfo')
    if(el&&tasteCache.key===cacheKey&&editor)el.innerHTML=tasteSummaryHtml(genre)
@@ -589,6 +600,11 @@ function toneInput(el){
  if(!editor)return
  if(assistantPreference(el))return
  const {d,render}=editor
+ if(el.id==='preferenceStrength'){
+   strengths.set(d.genre??editor.state.genre??'general',Number(el.value))
+   $('#prefValue').value=el.value+'%'
+   return
+ }
  if(el.id==='usePreferences'){
    const genre=d.genre??editor.state.genre??'general'
    if(el.checked)usePreferences.add(genre)
@@ -671,9 +687,10 @@ async function toneCommand(op,value){
    const target=editor, mask=activeMask(d,f), {base,maskScope,maskVersion}=d
    if(!input)return toast(t('waitBaseLoad'))
    if(mask&&!target.maskAlpha)return toast(t('missingGradeMask'))
-   const preferences=$('#usePreferences')?.checked?(await ensureTaste(target))?.preferences:null
+   const strength=$('#usePreferences')?.checked?strengthFor(genre):0
+   const preferences=strength?(await ensureTaste(target))?.preferences:null
    if(editor?.key!==target.key||d.params!==params)return
-   const result=await runAssistant(target,p=>assistantPreview(target,p),preferences)
+   const result=await runAssistant(target,p=>assistantPreview(target,p),preferences,strength)
    if(!result||editor?.key!==target.key||editor.d!==d||d.base!==base||d.maskScope!==maskScope||d.maskVersion!==maskVersion||!$('#toneSource')||d.params!==params)return
    d.assistantResult={...result,base:d.base,scope:d.maskScope,mask:d.maskVersion,genre:d.genre}
    if(JSON.stringify(result.params)===JSON.stringify(params)){editor.render();return editor.toast(t('assistUnchanged'))}
@@ -744,14 +761,16 @@ async function toneCommand(op,value){
    if(!input)return toast(t('waitBaseLoad'))
    const target=editor,td=await ensureTaste(target)
    if(editor?.key!==target.key||d.params!==params)return
-   const preferences=d.maskScope==='full'?td?.preferences:null
+   const strength=strengthFor(genre)
+   const preferences=d.maskScope==='full'&&strength?td?.preferences:null
    const n=(td?.samples||0)+(preferences?.count||0)
-   if(!n)return toast(t(td?.preferences?.count?'prefScope':'tasteEmpty'))
+   if(!n)return toast(t(td?.preferences?.count?(strength?'prefScope':'prefZero'):'tasteEmpty'))
    const blended=td.samples?blendPersonalClient(td.params,autoLight(input.data)):{...params}
    for(const key of ['straighten','cropAspect','cropZoom','cropX','cropY'])blended[key]=params[key]
    if(preferences?.count){
-     const proposed=personalize(blended,preferences)
-     if(highlightRisk(gradedPixels(target,params),gradedPixels(target,proposed)))return toast(t('prefRisk'))
+     const proposed=personalize(blended,preferences,strength)
+     const before=gradedPixels(target,params),after=gradedPixels(target,proposed)
+     if(highlightRisk(before,after)||shadowRisk(before,after))return toast(t('prefRisk'))
      Object.assign(blended,proposed)
    }
    if(JSON.stringify(blended)===JSON.stringify(params))return toast(t('prefUnchanged'))
