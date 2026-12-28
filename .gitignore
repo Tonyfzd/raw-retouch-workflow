@@ -1,4 +1,5 @@
 node_modules/
+/desktop/build/
 work/
 /docs/handoff.md
 output/

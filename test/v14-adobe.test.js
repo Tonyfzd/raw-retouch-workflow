@@ -76,6 +76,121 @@ test('toSidecarXmp and mergeSidecarXmp preserve unrelated Lightroom metadata, re
   );
 });
 
+test('mergeSidecarXmp and fromXmp handle quoted ">", multi-Description fade, element-form tags, numeric normalization, scoped regexes, numeric entities and framing-only sidecars', () => {
+  // 1. Attribute value containing '>' inside quotes must not truncate <rdf:Description>
+  const quotedGt = [
+    '<x:xmpmeta xmlns:x="adobe:ns:meta/">',
+    ' <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">',
+    '  <rdf:Description rdf:about=""',
+    '    xmlns:xmp="http://ns.adobe.com/xap/1.0/"',
+    '    xmlns:dc="http://purl.org/dc/elements/1.1/"',
+    '    dc:title="sunset > dawn"',
+    '    xmp:Rating="3"/>',
+    ' </rdf:RDF>',
+    '</x:xmpmeta>'
+  ].join('\n');
+  const mGt = mergeSidecarXmp(quotedGt, { exposure: 50 }, { rating: 4 });
+  assert.match(mGt.xml, /dc:title="sunset > dawn"/);
+  assert.match(mGt.xml, /xmp:Rating="4"/);
+  assert.match(mGt.xml, /crs:Exposure2012="\+0\.50"/);
+  assert.equal((mGt.xml.match(/<rdf:Description\b/g) || []).length, 1);
+  assert.equal((mGt.xml.match(/\/>/g) || []).length, 1);
+
+  // 2. Multi-<rdf:Description> with fade > 0 keeps opening/closing tags balanced
+  const multiWithCurve = [
+    '<x:xmpmeta xmlns:x="adobe:ns:meta/">',
+    ' <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">',
+    '  <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="3"/>',
+    '  <rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/">',
+    '   <crs:ToneCurvePV2012><rdf:Seq><rdf:li>0, 8</rdf:li><rdf:li>255, 255</rdf:li></rdf:Seq></crs:ToneCurvePV2012>',
+    '  </rdf:Description>',
+    ' </rdf:RDF>',
+    '</x:xmpmeta>'
+  ].join('\n');
+  const mMulti1 = mergeSidecarXmp(multiWithCurve, { fade: 20 }, { rating: 3 });
+  assert.equal((mMulti1.xml.match(/<rdf:Description\b/g) || []).length, 2);
+  assert.equal((mMulti1.xml.match(/<\/rdf:Description>/g) || []).length, 1);
+  assert.match(mMulti1.xml, /<rdf:Description\b[\s\S]*?xmp:Rating="3"[\s\S]*?\/>/);
+  assert.deepEqual(mMulti1.conflicts.map(c => c.key), ['crs:ToneCurvePV2012']);
+
+  const multiNoCurve = [
+    '<x:xmpmeta xmlns:x="adobe:ns:meta/">',
+    ' <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">',
+    '  <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="3"/>',
+    '  <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">',
+    '   <dc:subject><rdf:Bag><rdf:li>Keep</rdf:li></rdf:Bag></dc:subject>',
+    '  </rdf:Description>',
+    ' </rdf:RDF>',
+    '</x:xmpmeta>'
+  ].join('\n');
+  const mMulti2 = mergeSidecarXmp(multiNoCurve, { fade: 15 }, { rating: 3 });
+  assert.equal((mMulti2.xml.match(/<rdf:Description\b/g) || []).length, 2);
+  assert.equal((mMulti2.xml.match(/<\/rdf:Description>/g) || []).length, 2);
+  assert.match(mMulti2.xml, /<crs:ToneCurvePV2012>/);
+  assert.match(mMulti2.xml, /<rdf:li>Keep<\/rdf:li>/);
+
+  // 3. Element-form tags replaced without duplicating attribute + element forms, and numeric normalization avoids false conflicts
+  const elemFormXml = [
+    '<x:xmpmeta xmlns:x="adobe:ns:meta/">',
+    ' <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">',
+    '  <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:Contrast2012="10">',
+    '   <xmp:Rating>4</xmp:Rating>',
+    '   <xmp:Label>Red</xmp:Label>',
+    '   <crs:Exposure2012>0.50</crs:Exposure2012>',
+    '  </rdf:Description>',
+    ' </rdf:RDF>',
+    '</x:xmpmeta>'
+  ].join('\n');
+  const mElem = mergeSidecarXmp(elemFormXml, { exposure: 50, contrast: 10 }, { rating: 5, label: 'Green' });
+  assert.match(mElem.xml, /<xmp:Rating>5<\/xmp:Rating>/);
+  assert.match(mElem.xml, /<xmp:Label>Green<\/xmp:Label>/);
+  assert.doesNotMatch(mElem.xml, /\bxmp:Rating=/);
+  assert.doesNotMatch(mElem.xml, /\bxmp:Label=/);
+  assert.doesNotMatch(mElem.xml, /\bcrs:Exposure2012=/);
+  assert.deepEqual(mElem.conflicts.map(c => c.key).sort(), ['xmp:Label', 'xmp:Rating']);
+
+  // 4. Scoped <crs:ToneCurvePV2012> and <crs:Name> never bleed into Red curve or Group, and numeric entities decode cleanly
+  const bleedXml = [
+    '<x:xmpmeta xmlns:x="adobe:ns:meta/">',
+    ' <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">',
+    '  <rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:Exposure2012="0.25">',
+    '   <crs:Name><rdf:Alt><rdf:li xml:lang="x-default"></rdf:li></rdf:Alt></crs:Name>',
+    '   <crs:Group><rdf:Alt><rdf:li xml:lang="x-default">ShibaRAW Group</rdf:li></rdf:Alt></crs:Group>',
+    '   <crs:ToneCurvePV2012><rdf:Seq/></crs:ToneCurvePV2012>',
+    '   <crs:ToneCurvePV2012Red><rdf:Seq><rdf:li>0, 40</rdf:li><rdf:li>255, 255</rdf:li></rdf:Seq></crs:ToneCurvePV2012Red>',
+    '  </rdf:Description>',
+    ' </rdf:RDF>',
+    '</x:xmpmeta>'
+  ].join('\n');
+  const pBleed = fromXmp(bleedXml);
+  assert.equal(pBleed.name, '');
+  assert.equal(pBleed.params.fade, 0);
+  assert.equal(pBleed.params.exposure, 25);
+
+  const entityXml = toXmp({ contrast: 15 }, { name: 'Raw' })
+    .replace('>Raw<', '>Mom&#39;s &#x4E2D;&#25991; &#x27;Look&#x27;<');
+  const pEntity = fromXmp(entityXml);
+  assert.equal(pEntity.name, "Mom's 中文 'Look'");
+
+  // 5. Framing-only sidecars and single-quoted / ancestor-declared xmlns:shiba work in fromXmp
+  const framingOnly = toSidecarXmp({ cropAspect: 2, cropZoom: 18, straighten: -12 });
+  const pFraming = fromXmp(framingOnly);
+  assert.equal(pFraming.params.cropAspect, 2);
+  assert.equal(pFraming.params.cropZoom, 18);
+  assert.equal(pFraming.params.straighten, -12);
+
+  const ancestorShiba = [
+    '<x:xmpmeta xmlns:x="adobe:ns:meta/">',
+    " <rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#' xmlns:shiba='urn:shibaraw:grade:1'>",
+    "  <rdf:Description rdf:about='' dc:title='x > y' shiba:cropZoom='22' shiba:straighten='15'/>",
+    ' </rdf:RDF>',
+    '</x:xmpmeta>'
+  ].join('\n');
+  const pAnc = fromXmp(ancestorShiba);
+  assert.equal(pAnc.params.cropZoom, 22);
+  assert.equal(pAnc.params.straighten, 15);
+});
+
 test('planLightroomSync and exportSidecarBundle write verified non-destructive sidecars without mutating originals', async t => {
   const root = await mkdtemp(join(tmpdir(), 'shiba-v14-sidecar-'));
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 4 }));

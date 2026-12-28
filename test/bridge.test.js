@@ -220,3 +220,32 @@ test('operations.qa strictly validates registered engines and Book version IDs w
   }
   assert.throws(()=>handleStudio(mockBook,{op:'qa',args:{project,frame,version:'arbitrary'}}));
 });
+
+test('handleStudio guards null/non-object bodies, defaults omitted args and truncates long sidecar conflict values',async t=>{
+  const root=await realpath(await mkdtemp(join(tmpdir(),'shiba-bridge-guard-')));
+  t.after(()=>rm(root,{recursive:true,force:true,maxRetries:3}));
+  const project=randomUUID();
+  const srcFile=join(root,'shot.jpg');
+  const xmpFile=join(root,'shot.xmp');
+  await writeFile(srcFile,'fake');
+  const longRating='X'.repeat(180);
+  await writeFile(xmpFile,`<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Label="${longRating}"/></rdf:RDF></x:xmpmeta>`);
+  const p={
+    id:project,
+    name:'Guard',
+    genre:'general',
+    items:[{id:1,name:'shot.jpg',source:srcFile,mark:'edit',stars:4,choice:'original',versions:{}}],
+    jobs:[]
+  };
+  const mockBook={data:{rev:2,projects:[p],paused:false},project:id=>{if(id!==project)throw Error('missing');return p;}};
+
+  assert.throws(()=>handleStudio(mockBook,null),/Invalid Studio request/);
+  assert.throws(()=>handleStudio(mockBook,'bad'),/Invalid Studio request/);
+  assert.throws(()=>handleStudio(mockBook,[]),/Invalid Studio request/);
+  assert.equal(handleStudio(mockBook,{op:'projects'}).total,1);
+
+  const plan=await handleStudio(mockBook,{op:'sidecar_plan',args:{project,mark:'edit',includeLabel:true,mergeExisting:true}});
+  assert.equal(plan.items[0].conflicts.length,1);
+  assert.ok(plan.items[0].conflicts[0].existing.length<=120);
+  assert.ok(plan.items[0].conflicts[0].existing.endsWith('...'));
+});

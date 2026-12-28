@@ -4,6 +4,7 @@ import { join, parse, extname } from 'node:path';
 import sharp from 'sharp';
 import { page } from './review.js';
 import { matchCameraLook } from './raw-color.js';
+import { readSrgb16Raw, writeSrgb16Tiff } from './icc16.js';
 import {
   assertSourceUnchanged, canBridgeRaw, canConvertDng, convertCopyToDng,
   decodeCopyWithLibRawCli, nativeLibRawBinary, sameFrameMeta, sameSensorDims,
@@ -74,8 +75,7 @@ async function saveDeveloped(file, out, pixels16, width, height, meta) {
     cameraMatch = { applied: false, reason: 'no-preview' };
   }
   // A JPEG thumbnail is never used as pixel output for a TIFF.
-  await rgb({ data: pixels16, width, height }).toColourspace('rgb16').withIccProfile('srgb')
-    .tiff({ compression: 'lzw' }).toFile(join(out, 'frame.tif'));
+  await writeSrgb16Tiff(pixels16, width, height, join(out, 'frame.tif'));
   const info = {
     source: parse(file).base,
     camera: meta.camera,
@@ -95,28 +95,39 @@ async function saveDeveloped(file, out, pixels16, width, height, meta) {
 async function developViaBridge(file, out, colorProfile, externalRef) {
   const sums = await snapshotSourceAndXmp(file);
   const prev = await rawPreview(file);
-  const refMeta = await prev.image.clone().metadata();
-  const refBuf = externalRef || (prev.data.kind === 'embedded' ? await prev.image.jpeg({ quality: 96 }).toBuffer() : null);
+  let refBuf = externalRef;
+  let origW, origH;
+  if (!refBuf && prev.data.kind === 'embedded') {
+    const rendered = await prev.image.jpeg({ quality: 96 }).toBuffer({ resolveWithObject: true });
+    refBuf = rendered.data;
+    origW = rendered.info.width;
+    origH = rendered.info.height;
+  } else {
+    const refMeta = await prev.image.clone().metadata();
+    const hasExifOrient = Boolean(refMeta.orientation && refMeta.orientation !== 1);
+    const rotated = prev.data.kind === 'embedded' && !hasExifOrient &&
+      refMeta.width >= refMeta.height && (prev.data.flip === 5 || prev.data.flip === 6);
+    origW = hasExifOrient ? (refMeta.autoOrient?.width ?? refMeta.width) : (rotated ? refMeta.height : refMeta.width);
+    origH = hasExifOrient ? (refMeta.autoOrient?.height ?? refMeta.height) : (rotated ? refMeta.width : refMeta.height);
+  }
   const origRef = {
     camera: prev.data.camera,
     exif: prev.data.exif,
-    width: refMeta.autoOrient?.width || refMeta.width,
-    height: refMeta.autoOrient?.height || refMeta.height
+    width: origW,
+    height: origH
   };
   const workDir = await mkdtemp(join(out, '.bridge-'));
   try {
     // 1. Prefer user-configured native LibRaw 0.22+ (dcraw_emu) when available.
     if (nativeLibRawBinary()) {
       const tifFile = await decodeCopyWithLibRawCli(file, workDir, sums[0], colorProfile === 'camera' && Boolean(refBuf));
-      const { data, info } = await sharp(tifFile).toColourspace('rgb16')
-        .raw({ depth: 'ushort' }).toBuffer({ resolveWithObject: true });
-      if (info.channels !== 3) throw Error('原生 LibRaw 未返回 3 通道 16 位 RGB');
-      if (!sameFrameMeta(origRef, prev.data.camera, prev.data.exif, info.width, info.height)) {
+      const { pixels, width, height, channels } = await readSrgb16Raw(tifFile);
+      if (channels !== 3) throw Error('原生 LibRaw 未返回 3 通道 16 位 RGB');
+      if (!sameFrameMeta(origRef, prev.data.camera, prev.data.exif, width, height)) {
         throw Error('桥接输出画幅与原片不符');
       }
       await assertSourceUnchanged(file, sums);
-      const pixels = new Uint16Array(data.buffer, data.byteOffset, data.byteLength / 2);
-      return await saveDeveloped(file, out, pixels, info.width, info.height, {
+      return await saveDeveloped(file, out, pixels, width, height, {
         camera: prev.data.camera,
         decoder: 'libraw-cli',
         colorProfile,

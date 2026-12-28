@@ -265,11 +265,11 @@ async function buildInfoLayers(W, botH, yOffset, frame, { brandIcon, cameraLabel
 }
 
 async function prepareWatermarkLayer(targetW, targetH, wm) {
-  if (!wm?.file) return null;
+  if (!wm?.file || targetW < 16 || targetH < 12) return null;
   const scale = Math.min(40, Math.max(6, Number(wm.scale ?? 18)));
   const opacity = Math.min(100, Math.max(10, Number(wm.opacity ?? 80))) / 100;
-  const maxW = Math.max(16, Math.round(targetW * (scale / 100)));
-  const maxH = Math.max(12, Math.round(targetH * 0.32));
+  const maxW = Math.min(targetW, Math.max(16, Math.round(targetW * (scale / 100))));
+  const maxH = Math.min(targetH, Math.max(12, Math.round(targetH * 0.32)));
   const raw = await sharp(wm.file, { failOn: 'error', density: 300 })
     .resize(maxW, maxH, { fit: 'inside', withoutEnlargement: false })
     .ensureAlpha()
@@ -285,6 +285,7 @@ async function prepareWatermarkLayer(targetW, targetH, wm) {
   }
   const wmW = raw.info.width;
   const wmH = raw.info.height;
+  if (wmW > targetW || wmH > targetH) return null;
   const pad = Math.max(6, Math.round(Math.min(targetW, targetH) * 0.04));
   const pos = wm.position || 'bottom-right';
   let left = targetW - wmW - pad;
@@ -356,6 +357,7 @@ export async function renderJpeg(
     .resize(bgW, bgH, { fit: 'fill' })
     .blur(bgSigma)
     .modulate({ brightness: 0.96 })
+    .withIccProfile('srgb')
     .raw()
     .toBuffer({ resolveWithObject: true });
 
@@ -375,7 +377,7 @@ export async function renderJpeg(
       ops.push({ input: mask, blend: 'dest-in' });
     }
     if (ops.length) mainPipe.composite(ops);
-    return mainPipe.raw().toBuffer({ resolveWithObject: true });
+    return mainPipe.withIccProfile('srgb').raw().toBuffer({ resolveWithObject: true });
   })();
 
   const shadowPromise = (async () => {

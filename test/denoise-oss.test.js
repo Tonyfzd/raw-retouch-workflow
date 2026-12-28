@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { chromaGuidedDenoise16, runChromaGuided } from '../src/chroma-guided.js';
+import { readSrgb16Raw, writeSrgb16Tiff } from '../src/icc16.js';
 import { DENOISE_MODELS, isModelInstalled, verifyModelBytes } from '../denoise/models.js';
 import { candidateUrls, parseWinProxy } from '../scripts/setup-denoise.js';
 import { estimateSigma, planTiles, runOnnxDenoise, runTiled16, tileWeights1D } from '../denoise/onnx.js';
@@ -63,15 +64,18 @@ test('YCbCr Guided Chroma-Luma denoiser removes chroma blotches while preserving
   const edgeIdx = (Math.floor(h / 2) * w + (w / 2 + 2)) * 3;
   assert.ok(copy[edgeIdx] / 65535 > 0.65 && copy[edgeIdx + 1] / 65535 < 0.25, 'Sharp color edge must stay crisp');
 
-  // Verify full 16-bit TIFF adapter round-trip through runEngine('chroma')
+  // Verify full 16-bit TIFF adapter round-trip through runEngine('chroma') without Display-P3 clipping
   const dir = await mkdtemp(join(tmpdir(), 'shiba-chroma-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const input = join(dir, 'in.tif');
-  await sharp(noisy, { raw: { width: w, height: h, channels: 3 } })
-    .toColourspace('rgb16').withIccProfile('srgb').tiff({ compression: 'lzw' }).toFile(input);
+  await writeSrgb16Tiff(noisy, w, h, input);
   const res = await runEngine('chroma', input, dir);
   const meta = await sharp(res.file).metadata();
   assert.deepEqual([meta.width, meta.height, meta.depth, meta.channels, !!meta.icc], [w, h, 'ushort', 3, true]);
+  const outRaw = await readSrgb16Raw(res.file);
+  const rightIdx = (Math.floor(h / 2) * w + Math.floor(w * 0.75)) * 3;
+  assert.ok(outRaw.pixels[rightIdx] / 65535 > 0.68 && outRaw.pixels[rightIdx + 1] / 65535 < 0.22,
+    '16-bit chroma TIFF round-trip must preserve sRGB saturation without Display-P3 shift');
 });
 
 test('ONNX tiled 16-bit stitcher preserves identity with zero tile seams and validates checksums', async () => {

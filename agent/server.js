@@ -3,8 +3,6 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { mkdir, realpath, lstat, readFile } from 'node:fs/promises';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { recipes } from '../src/zprocess.js';
 import { run } from '../cli.js';
 import { grade, index } from '../src/grade.js';
@@ -22,7 +20,6 @@ const reservedWinName = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 const output = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/)
   .refine(name => !reservedWinName.test(name), 'Reserved Windows name');
 const path = z.string().min(1).max(512);
-const psTimeout = 300_000;
 
 async function input(name) {
   if (isAbsolute(name) || name.includes(':') || name.includes('\0') ||

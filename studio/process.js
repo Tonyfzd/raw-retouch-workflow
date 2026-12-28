@@ -6,6 +6,7 @@ import { dirname, join, extname } from 'node:path';
 import { createHash } from 'node:crypto';
 import { isRaw, rawPreview, develop } from '../src/raw.js';
 import { checkTiff } from '../src/prepare.js';
+import { readSrgb16Raw, writeSrgb16Pipeline } from '../src/icc16.js';
 import { runEngine } from './engines.js';
 import { analyze, quality } from './vision.js';
 import { protectRegion } from './protect.js';
@@ -135,10 +136,8 @@ async function base(f,dir,referencePreview){
 }
 async function renderColor(input,dir,params,maskOpt=null){
   const s=settings(params);
-  const {data,info:{width,height,channels}}=await sharp(input).toColourspace('rgb16')
-    .raw({depth:'ushort'}).toBuffer({resolveWithObject:true});
+  const {pixels,width,height,channels}=await readSrgb16Raw(input);
   if(channels!==3)throw Error('调色需要 RGB 图像');
-  const pixels=new Uint16Array(data.buffer,data.byteOffset,data.byteLength/2);
   if(hasTone(s)){
     const orig=maskOpt?new Uint16Array(pixels):null;
     transform(pixels,3,s);
@@ -172,7 +171,7 @@ async function renderColor(input,dir,params,maskOpt=null){
       out=out.extract({left:box.left,top:box.top,width:box.width,height:box.height});
     }
   }
-  await out.withIccProfile('srgb').tiff({compression:'lzw'}).toFile(file);
+  await writeSrgb16Pipeline(out,file);
   await checkTiff(file);
   return file;
 }
@@ -236,7 +235,8 @@ export async function reviewVersion(f,dir,file,details,warnings=[]){
   for(const [key,value] of Object.entries(details))if(value)qa[key]=value;
   qa.warnings.push(...warnings);
   const preview=join(dir,'view.jpg');
-  await sharp(file).resize(2000,2000,{fit:'inside',withoutEnlargement:true}).jpeg({quality:96}).toFile(preview);
+  await sharp(file).resize(2000,2000,{fit:'inside',withoutEnlargement:true})
+    .withIccProfile('srgb').jpeg({quality:96}).toFile(preview);
   return {file,qa,preview};
 }
 

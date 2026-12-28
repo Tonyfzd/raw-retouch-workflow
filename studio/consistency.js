@@ -2,12 +2,21 @@
 // Uses local preview pixels (read-only) to compute highlight-safe relative exposure/WB deltas
 // against a photographer-selected anchor frame and queues non-destructive 16-bit grade candidates.
 import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { analyzeTone } from './ui/reference.js';
-import { settings, limits } from './ui/color.js';
+import { settings, limits, hasTone } from './ui/color.js';
+import { engines } from './engines.js';
 
+const CONSISTENCY_KEYS = ['exposure', 'temperature', 'tint', 'contrast'];
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const roundInt = (v, lo, hi) => Math.round(clamp(v, lo, hi));
+const finiteNum = (v, fallback) => {
+  if (v === undefined || v === null || v === '') return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
 
 async function inspectFramePreview(file) {
   const { data } = await sharp(file, { failOn: 'error' })
@@ -21,11 +30,12 @@ async function inspectFramePreview(file) {
 }
 
 export async function planConsistencyAlignment(project, options = {}) {
-  const strength = clamp(Number(options.strength ?? 0.85), 0.1, 1);
-  const maxExposure = roundInt(Number(options.maxExposure ?? 85), 10, 120);
-  const maxTemp = roundInt(Number(options.maxTemp ?? 28), 5, 50);
-  const maxTint = roundInt(Number(options.maxTint ?? 18), 4, 35);
-  const markFilter = options.mark === 'all' ? 'all' : 'edit';
+  const opts = options && typeof options === 'object' ? options : {};
+  const strength = clamp(finiteNum(opts.strength, 0.85), 0.1, 1);
+  const maxExposure = roundInt(finiteNum(opts.maxExposure, 85), 10, 120);
+  const maxTemp = roundInt(finiteNum(opts.maxTemp, 28), 5, 50);
+  const maxTint = roundInt(finiteNum(opts.maxTint, 18), 4, 35);
+  const markFilter = opts.mark === 'all' ? 'all' : 'edit';
 
   const candidates = project.items.filter(f =>
     f.analysis && f.preview && existsSync(f.preview) &&
@@ -35,15 +45,23 @@ export async function planConsistencyAlignment(project, options = {}) {
     throw Error('至少需要 2 张已分析的照片才能进行同组/多机位一致性对齐');
   }
 
-  let anchor = options.anchorFrame
-    ? project.items.find(f => f.id === Number(options.anchorFrame))
-    : candidates.reduce((a, b) => ((a.analysis?.score ?? -1) >= (b.analysis?.score ?? -1) ? a : b));
-  if (!anchor || !anchor.preview || !existsSync(anchor.preview)) {
+  const hasAnchorOpt = opts.anchorFrame !== undefined && opts.anchorFrame !== null && opts.anchorFrame !== '';
+  let anchor;
+  if (hasAnchorOpt) {
+    const anchorId = Number(opts.anchorFrame);
+    if (!Number.isInteger(anchorId) || anchorId <= 0) {
+      throw Error('找不到有效的主参考帧');
+    }
+    anchor = project.items.find(f => f.id === anchorId);
+  } else {
+    anchor = candidates.reduce((a, b) => ((a.analysis?.score ?? -1) >= (b.analysis?.score ?? -1) ? a : b));
+  }
+  if (!anchor || !anchor.analysis || !anchor.preview || !existsSync(anchor.preview)) {
     throw Error('找不到有效的主参考帧');
   }
 
-  const targetList = Array.isArray(options.targetFrames) && options.targetFrames.length
-    ? candidates.filter(f => options.targetFrames.includes(f.id) || f.id === anchor.id)
+  const targetList = Array.isArray(opts.targetFrames) && opts.targetFrames.length
+    ? candidates.filter(f => opts.targetFrames.includes(f.id) || f.id === anchor.id)
     : candidates;
   if (!targetList.some(f => f.id === anchor.id)) targetList.unshift(anchor);
 
@@ -152,13 +170,17 @@ export async function planConsistencyAlignment(project, options = {}) {
 
 export function applyConsistencyAlignment(book, project, plan, { mergeExisting = true } = {}) {
   book.assertEditable(project);
+  if (!plan || typeof plan !== 'object') throw Error('无效的一致性对齐方案');
   let queued = 0;
   let skipped = 0;
+  let maskOmitted = 0;
   const clampKey = (k, v) => {
     const [lo, hi] = limits(k);
     return Math.round(clamp(v, lo, hi));
   };
 
+  // Validate and build all grade operations up front before mutating or saving.
+  const pendingOps = [];
   for (const item of plan.items || []) {
     if (item.isAnchor || item.skipped) {
       skipped++;
@@ -169,21 +191,91 @@ export function applyConsistencyAlignment(book, project, plan, { mergeExisting =
       skipped++;
       continue;
     }
-    const chosen = f.versions?.[f.choice];
-    const base = chosen?.qa?.grade?.base ?? f.choice;
-    const baseParams = mergeExisting && chosen?.qa?.grade?.params ? settings(chosen.qa.grade.params) : settings({});
-    const merged = { ...baseParams };
-    for (const k of ['exposure', 'temperature', 'tint', 'contrast']) {
-      if (item.params[k]) merged[k] = clampKey(k, (merged[k] || 0) + item.params[k]);
+    const versions = f.versions || {};
+    const chosen = Object.hasOwn(versions, f.choice) ? versions[f.choice] : null;
+    const base = chosen?.qa?.grade?.base ?? f.choice ?? 'original';
+    const baseQa = typeof base === 'string' && Object.hasOwn(versions, base) ? versions[base]?.qa : null;
+    if (base !== 'original' && (!baseQa || (!engines.includes(base) && !baseQa.psReturn && !baseQa.protection))) {
+      skipped++;
+      continue;
+    }
+
+    const hasExistingGrade = Boolean(mergeExisting && chosen?.qa?.grade?.params);
+    const rawBaseParams = hasExistingGrade ? settings(chosen.qa.grade.params) : settings({});
+    // Strip any previously applied consistency delta on this chosen grade so re-running never double-stacks.
+    const priorDelta = hasExistingGrade && f.consistency && Object.hasOwn(f.consistency, f.choice)
+      ? f.consistency[f.choice]?.delta
+      : null;
+    const preDelta = { ...rawBaseParams };
+    if (priorDelta && typeof priorDelta === 'object') {
+      for (const k of CONSISTENCY_KEYS) {
+        if (Number.isFinite(priorDelta[k]) && priorDelta[k]) {
+          preDelta[k] = clampKey(k, (preDelta[k] || 0) - priorDelta[k]);
+        }
+      }
+    }
+
+    const merged = { ...preDelta };
+    const appliedDelta = {};
+    for (const k of CONSISTENCY_KEYS) {
+      const delta = Number.isFinite(item.params?.[k]) ? item.params[k] : 0;
+      if (delta) {
+        merged[k] = clampKey(k, (merged[k] || 0) + delta);
+        appliedDelta[k] = merged[k] - (preDelta[k] || 0);
+      }
     }
     const finalParams = settings(merged);
     if (!Object.values(finalParams).some(Boolean)) {
       skipped++;
       continue;
     }
-    const mask = mergeExisting && chosen?.qa?.grade?.mask ? chosen.qa.grade.mask : undefined;
-    book.action(project, { op: 'grade', frame: f.id, base, params: finalParams, ...(mask && { mask }) });
-    queued++;
+
+    let mask;
+    const reqMask = mergeExisting && chosen?.qa?.grade?.mask && chosen.qa.grade.mask.scope !== 'full'
+      ? chosen.qa.grade.mask
+      : null;
+    if (reqMask) {
+      const validScope = ['subject', 'background'].includes(reqMask.scope);
+      const validVer = typeof reqMask.version === 'string' && reqMask.version;
+      const mv = validVer && Object.hasOwn(versions, reqMask.version) ? versions[reqMask.version] : null;
+      if (validScope && hasTone(finalParams) && mv?.qa?.subject && mv.file && !baseQa?.cropped &&
+          existsSync(join(dirname(mv.file), 'subject.png'))) {
+        mask = { version: reqMask.version, scope: reqMask.scope };
+      } else {
+        maskOmitted++;
+      }
+    }
+
+    const grade = {
+      base,
+      params: finalParams,
+      ...(mask && { mask }),
+      ...(finalParams.straighten && { rotationVersion: 2 })
+    };
+    const engine = 'grade-' + createHash('sha256').update(JSON.stringify(grade)).digest('hex').slice(0, 16);
+    pendingOps.push({ f, grade, engine, appliedDelta });
   }
-  return { queued, skipped, anchorFrame: plan.anchor.frame };
+
+  for (const { f, grade, engine, appliedDelta } of pendingOps) {
+    if (!f.consistency || typeof f.consistency !== 'object') f.consistency = {};
+    const pendingEngines = new Set(
+      project.jobs
+        .filter(j => j.frame === f.id && ['running', 'queued', 'blocked'].includes(j.status))
+        .map(j => j.engine)
+    );
+    for (const k of Object.keys(f.consistency)) {
+      if (!Object.hasOwn(f.versions || {}, k) && !pendingEngines.has(k)) delete f.consistency[k];
+    }
+    f.consistency[engine] = { anchorFrame: plan.anchor?.frame ?? null, delta: appliedDelta };
+
+    const beforeJobs = project.jobs.length;
+    if (!f.versions.original) book.enqueue(project, f, 'version', 'original');
+    if (!f.versions[engine]) book.enqueue(project, f, 'version', engine, grade);
+    const queuedGrade = project.jobs.slice(beforeJobs).some(j => j.type === 'version' && j.engine === engine);
+    if (queuedGrade) queued++;
+    else skipped++;
+  }
+
+  if (pendingOps.length) book.save();
+  return { queued, skipped, ...(maskOmitted && { maskOmitted }), anchorFrame: plan.anchor?.frame ?? null };
 }

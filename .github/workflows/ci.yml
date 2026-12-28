@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -15,6 +19,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         node: [22, 24]
+        exclude:
+          - os: macos-latest
+            node: 22
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -27,3 +34,44 @@ jobs:
         if: matrix.node == 24
         run: npm run setup:subject
       - run: npm test
+      - name: Build unpacked Windows desktop
+        if: matrix.os == 'windows-latest' && matrix.node == 24
+        run: |
+          npm --prefix desktop ci --no-fund --no-audit
+          npm --prefix desktop run build:dir
+      - name: Check packaged Windows Studio and native dependencies
+        if: matrix.os == 'windows-latest' && matrix.node == 24
+        shell: pwsh
+        env:
+          ELECTRON_RUN_AS_NODE: '1'
+        run: |
+          $p = Start-Process -FilePath 'work/dist-desktop/win-unpacked/ShibaRAW.exe' -ArgumentList 'scripts/check-desktop-package.js' -WindowStyle Hidden -Wait -PassThru
+          exit $p.ExitCode
+      - name: Build and check native macOS desktop
+        if: matrix.os == 'macos-latest' && matrix.node == 24
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            arm64) arch_flag=--arm64 ;;
+            x86_64) arch_flag=--x64 ;;
+            *) exit 1 ;;
+          esac
+          npm --prefix desktop ci --no-fund --no-audit
+          (cd desktop && node icons.js && ./node_modules/.bin/electron-builder --mac dmg "$arch_flag")
+          shopt -s nullglob
+          set -- work/dist-desktop/mac*/ShibaRAW.app
+          [[ $# == 1 ]]
+          bash scripts/check-macos-bundle.sh "$1"
+      - name: Mount and verify native macOS DMG
+        if: matrix.os == 'macos-latest' && matrix.node == 24
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          set -- work/dist-desktop/ShibaRAW-*.dmg
+          [[ $# == 1 ]]
+          hdiutil verify "$1"
+          bash scripts/check-macos-bundle.sh "$1"

@@ -1,6 +1,6 @@
 // macOS JXA (osascript -l JavaScript) bridge for ShibaRAW Photoshop 16-bit handoff.
 // Invoked with explicit argv only (no shell interpolation):
-//   osascript -l JavaScript finish.macos.js <jobDir> <mix> <edges> <lift:0|1> <returnTiff:0|1> <hasMask:0|1> <appPath>
+//   osascript -l JavaScript finish.macos.js <jobDir> <mix> <edges> <lift:0|1> <returnTiff:0|1> <hasMask:0|1> <appPath> <jsxPath>
 ObjC.import('Foundation');
 
 function fileExists(path) {
@@ -25,7 +25,7 @@ function readUtf8(path) {
 }
 
 function run(argv) {
-  if (!argv || argv.length < 7) throw new Error('Invalid macOS Photoshop arguments');
+  if (!argv || argv.length < 8) throw new Error('Invalid macOS Photoshop arguments');
   var dir = String(argv[0]).replace(/\/+$/, '');
   var mix = Math.min(100, Math.max(0, parseInt(argv[1], 10)));
   var edges = Math.min(100, Math.max(1, parseInt(argv[2], 10)));
@@ -59,7 +59,7 @@ function run(argv) {
     returnTiff: returnTiff,
     hasMask: hasMask
   });
-  var script = readUtf8(jsxPath).replace('__OPTIONS__', options);
+  var script = readUtf8(jsxPath).replace('__OPTIONS__', function () { return options; });
   var ps = Application(appPath);
   ps.doJavascript(script);
 

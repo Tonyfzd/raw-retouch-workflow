@@ -5,6 +5,9 @@ import { genres } from './ui/genres.js';
 import { settings, hasTone, hasCrop } from './ui/color.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
+import { canRetryOnnxCrash, executeInChildProcess, getOnnxExitDiag, isWindowsElectronRuntime, shouldIsolateOnnxJob } from './onnx-runner.js';
+import { isOnnxDenoiseBaseJob } from '../denoise/onnx-phases.js';
+import { hasNativeOrt } from '../denoise/models.js';
 import { isRaw } from '../src/raw.js';
 import { validateDelivery, deliverBatch } from './delivery.js';
 import { WatermarkStore } from './watermark.js';
@@ -69,20 +72,71 @@ function filename(f) {
 }
 
 // Keep synchronous pixel loops and external model calls off the HTTP thread.
-function execute(f,job,dir){
-  if(job.type!=='version')return processFrame(f,job,dir);
+function execute(f,job,dir,engineToggles,runtime=process){
+  if(job.type!=='version')return processFrame(f,job,dir,engineToggles);
+  if(shouldIsolateOnnxJob(job,runtime))return executeInChildProcess(f,job,dir,engineToggles,{runtime});
   return new Promise((resolve,reject)=>{
-    const w=new Worker(new URL('./worker.js',import.meta.url),{workerData:{f,job,dir},execArgv:[]});
-    w.once('message',m=>m.error?reject(Object.assign(Error(m.error),{code:m.code})):resolve(m.value));
-    w.once('exit',()=>reject(Error('处理进程已退出')));
-    w.once('error',reject);
+    const w=new Worker(new URL('./worker.js',import.meta.url),{workerData:{f,job,dir,engineToggles},execArgv:[]});
+    let settled=false;
+    const onMessage=m=>{
+      if(!m||typeof m!=='object'||m.type==='phase')return;
+      if(!('value' in m)&&!('error' in m))return;
+      const failed='error' in m;
+      finish(failed?reject:resolve,failed?Object.assign(Error(String(m.error||'处理失败')),{code:m.code}):m.value);
+    };
+    const onExit=()=>finish(reject,Error('处理进程已退出'));
+    const onError=err=>finish(reject,err);
+    function finish(fn,val){
+      if(settled)return;
+      settled=true;
+      w.off('message',onMessage);
+      w.off('exit',onExit);
+      w.off('error',onError);
+      // Native worker teardown can report an error after a completed result.
+      w.once('error',()=>{});
+      w.unref();
+      fn(val);
+    }
+    w.on('message',onMessage);
+    w.once('exit',onExit);
+    w.once('error',onError);
   });
 }
 
+function loadBookData(filePath,backupPath){
+  const tryRead=p=>{
+    const parsed=JSON.parse(readFileSync(p,'utf8'));
+    if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new SyntaxError('Invalid store root object');
+    return parsed;
+  };
+  if(existsSync(filePath)){
+    try{return tryRead(filePath);}
+    catch(err){
+      if(err instanceof SyntaxError&&existsSync(backupPath)){
+        try{
+          const recovered=tryRead(backupPath);
+          const temp=filePath+'.tmp';
+          writeFileSync(temp,JSON.stringify(recovered),{flush:true});
+          renameSync(temp,filePath);
+          return recovered;
+        }catch{/* both corrupt */}
+      }
+      throw err;
+    }
+  }
+  if(existsSync(backupPath)){
+    try{return tryRead(backupPath);}catch{/* fall through */}
+  }
+  return {schema:2,projects:[],paused:false,rev:0};
+}
+
 export class Book {
-  constructor(root,run=execute,opts={}){
+  constructor(root,run,opts={}){
     this.root=root;
-    this.run=run;
+    this.runtime=opts.runtime??process;
+    this.cpuSupported=isWindowsElectronRuntime(this.runtime)&&(opts.nativeOrt??hasNativeOrt());
+    this.onnxCpuSession=false;
+    this.run=run??((f,job,dir,toggles)=>execute(f,job,dir,toggles,this.runtime));
     this.photoshopAllowed=opts.photoshop??photoshopEnabled();
     this.psRunner=opts.psRunner;
     this.cleaning=new Set();
@@ -90,8 +144,10 @@ export class Book {
     this.watermarks=new WatermarkStore(root);
     this.path=join(root,'studio.json');
     this.backupPath=join(root,'studio.json.bak');
-    this.data=existsSync(this.path)?JSON.parse(readFileSync(this.path,'utf8')):{schema:2,projects:[],paused:false,rev:0};
+    this.data=loadBookData(this.path,this.backupPath);
     if(!this.data.schema)this.data.schema=2;
+    if(!Array.isArray(this.data.projects))this.data.projects=[];
+    if(!Number.isFinite(this.data.rev))this.data.rev=0;
     // Keep legacy renders intact, but never report unaligned measurements as a match.
     for(const p of this.data.projects)for(const f of p.items)for(const {qa} of Object.values(f.versions??{})){
       if(qa&&(qa.cropped||hasCrop(qa.grade?.params)))Object.assign(qa,{cropped:true,delta:null,retained:null});
@@ -109,7 +165,8 @@ export class Book {
     renameSync(temp,this.path);
   }
   create(name,meta){
-    const p={id:randomUUID(),name:name.trim().slice(0,80)||'未命名项目',items:[],jobs:[],created:Date.now(),batches:[],meta:normalizeProjectMeta(meta)};
+    const safeName=(typeof name==='string'?name.trim().slice(0,80):'')||'未命名项目';
+    const p={id:randomUUID(),name:safeName,items:[],jobs:[],created:Date.now(),batches:[],meta:normalizeProjectMeta(meta)};
     mkdirSync(join(this.root,p.id));
     this.data.projects.unshift(p);
     this.save();
@@ -117,7 +174,15 @@ export class Book {
   }
   updateProjectMeta(p,patch){
     this.assertEditable(p);
-    p.meta=normalizeProjectMeta({...normalizeProjectMeta(p.meta),...(patch&&typeof patch==='object'?patch:{})});
+    const cleanPatch={};
+    if(patch&&typeof patch==='object'&&!Array.isArray(patch)){
+      for(const [k,v] of Object.entries(patch)){
+        if(v===undefined)continue;
+        if(k==='status'&&(v===''||v===null))continue;
+        cleanPatch[k]=v;
+      }
+    }
+    p.meta=normalizeProjectMeta({...normalizeProjectMeta(p.meta),...cleanPatch});
     this.save();
     return p.meta;
   }
@@ -246,6 +311,14 @@ export class Book {
     return {dir:outDir,manifestSha256,manifest,cleaned};
   }
   project(id){return get(this.data.projects,id);}
+  onnxCpuSessionState(){
+    return {supported:this.cpuSupported,enabled:this.onnxCpuSession};
+  }
+  setOnnxCpuSession(enabled){
+    if(!this.cpuSupported||typeof enabled!=='boolean')throw Error('Invalid or unsupported CPU mode');
+    this.onnxCpuSession=enabled;
+    return this.onnxCpuSessionState();
+  }
   engineToggles(){
     const c=this.data.connectors||{};
     return {scunet_onnx:c.scunet_onnx!==false,waifu2x:c.waifu2x!==false};
@@ -260,7 +333,7 @@ export class Book {
     if(this.cleaning.has(p))throw Error('正在清理该项目缓存，请稍后重试 / Cache cleanup in progress');
   }
   requirePhotoshop(){
-    if(!this.photoshopAllowed)throw Error('请先配置 RETOUCH_PHOTOSHOP=1（仅 Windows）');
+    if(!this.photoshopAllowed)throw Error('请先配置 RETOUCH_PHOTOSHOP=1（支持 Windows 与 macOS）');
   }
   async deleteProject(id){
     const p=this.project(id);
@@ -349,7 +422,7 @@ export class Book {
         const f=p.items.find(i=>i.id===j.frame);
         if(!f||baseline(j)&&(this.recovering?.f===f||f.candidate)||(j.type==='scan'&&f.analysis)||(j.type==='version'&&f.versions[j.engine])||
             (j.type==='export'&&(hasOutput(f)||f.choice!==j.engine||f.mark!=='edit')))continue;
-        j.status='queued';delete j.error;count++;
+        j.status='queued';delete j.cpuSession;delete j.error;delete j.code;delete j.lastPhase;delete j.exitCode;delete j.exitSignal;count++;
       }
       if(!count)throw Error('没有可重试的失败任务');
     }else if(a.op==='clearJobs'){
@@ -363,7 +436,7 @@ export class Book {
       if(baseline(j)&&(this.recovering?.f===f||f.candidate))throw Error('Review the DNG first');
       if((j.type==='scan'&&f.analysis)||(j.type==='version'&&f.versions[j.engine])||
           (j.type==='export'&&(hasOutput(f)||f.choice!==j.engine||f.mark!=='edit')))throw Error('任务已过期');
-      j.status='queued';delete j.error;
+      j.status='queued';delete j.cpuSession;delete j.error;delete j.code;delete j.lastPhase;delete j.exitCode;delete j.exitSignal;
     }else if(a.op==='cancel'){
       const job=get(p.jobs,a.job);
       if(!['queued','blocked'].includes(job.status)||job.type==='scan')throw Error('不可取消');
@@ -516,6 +589,8 @@ export class Book {
     const map=this.stems(p);
     const result=new Map();
     for(const row of rows){
+      if(!row||typeof row!=='object'||typeof row.stem!=='string'||!row.stem.trim())
+        throw Error('选单有重名、缺图或状态无效，请核对来源');
       const f=map.get(row.stem.normalize('NFC').toLowerCase());
       const mark={要修:'edit',待定:'hold',跳过:'skip'}[row.status];
       if(!f||!f.analysis||result.has(f)||typeof mark!=='string')throw Error('选单有重名、缺图或状态无效，请核对来源');
@@ -536,7 +611,12 @@ export class Book {
       j.status='blocked';this.save();return true;
     }
     this.busy=true;
-    j.status='running';j.started=Date.now();j.attempt++;delete j.error;delete j.duration;delete j.code;
+    j.status='running';j.started=Date.now();j.attempt++;
+    // Sample at dispatch. Automatic crash recovery owns its own provider policy.
+    const recoveringCrash=j.attempt===2&&j.retryReason==='ONNX_CHILD_CRASH'&&j.retryPhase==='onnx_first_run_dml';
+    if(this.onnxCpuSession&&!recoveringCrash&&isOnnxDenoiseBaseJob(j))j.cpuSession=true;
+    else delete j.cpuSession;
+    delete j.error;delete j.duration;delete j.code;delete j.lastPhase;delete j.exitCode;delete j.exitSignal;
     const dir=join(this.root,p.id,randomUUID());
     j.folder=dir;
     this.save();
@@ -601,7 +681,22 @@ export class Book {
     }catch(e){
       if(typeof e.code==='string')j.code=e.code;
       j.error=String(e.message).replaceAll(f.source,()=>f.name).slice(0,350);
-      const retryable=['EBUSY','EMFILE','ENFILE'].includes(e.code)&&j.attempt===1&&!['pack','delivery','photoshop'].includes(j.type);
+      const diag=getOnnxExitDiag(e);
+      if(diag?.phase)j.lastPhase=diag.phase;
+      if(typeof diag?.exitCode==='number'&&diag.exitCode!==0)j.exitCode=diag.exitCode;
+      if(diag?.signal)j.exitSignal=diag.signal;
+      // Reuse the queue's single retry and new UUID folder. processFrame
+      // verifies the source again before creating that folder.
+      const retryInference=await canRetryOnnxCrash(e,j,dir,this.runtime);
+      if(retryInference){
+        j.retryReason='ONNX_CHILD_CRASH';
+        if(typeof e.code==='string')j.retryCode=e.code;
+        if(diag?.phase)j.retryPhase=diag.phase;
+        if(typeof diag?.exitCode==='number'&&diag.exitCode!==0)j.retryExitCode=diag.exitCode;
+        if(diag?.signal)j.retrySignal=diag.signal;
+        console.warn('[inference] '+j.engine+' child crashed before output, retrying once'+(diag?.phase?' phase='+diag.phase:'')+(typeof diag?.exitCode==='number'&&diag.exitCode!==0?' code='+diag.exitCode:''));
+      }
+      const retryable=retryInference||(['EBUSY','EMFILE','ENFILE'].includes(e.code)&&j.attempt===1&&!['pack','delivery','photoshop'].includes(j.type));
       j.status=retryable?'queued':'failed';
       if(!retryable&&baseline(j))for(const task of p.jobs){
         if(task.frame===f.id&&downstream(task)&&task.status==='queued')task.status='blocked';

@@ -46,7 +46,7 @@ export function deliveryPanel({ rows, prefs, lang, btn, esc, preview, firstFrame
   const sizeBoxes = SIZES.map((s) => {
     const label = s === 0 ? t('原尺寸', 'Original') : `${s}px`;
     const checked = picked.has(s) ? ' checked' : '';
-    return `<label class="dc-chip"><input type="checkbox" data-size="${s}"${checked}><span>${label}</span></label>`;
+    return `<label class="dc-chip"><input type="checkbox" name="deliverySize_${s}" data-size="${s}"${checked}><span>${label}</span></label>`;
   }).join('');
 
   const iconOptions = [
@@ -95,25 +95,25 @@ export function deliveryPanel({ rows, prefs, lang, btn, esc, preview, firstFrame
       <div class="dc-sizes">${sizeBoxes}</div>
     </div>
     <div class="dc-group dc-opts">
-      <label class="dc-opt"><input type="checkbox" id="borderOpt"${border ? ' checked' : ''}><span>${t('柔焦背景 · 圆角投影', 'Blurred backdrop with rounded corners')}</span></label>
-      <label class="dc-opt${border ? '' : ' dc-off'}"><input type="checkbox" id="infoOpt"${info ? ' checked' : ''}${border ? '' : ' disabled'}><span>${t('在边框下方显示相机与拍摄参数', 'Print camera and exposure below the photo')}</span></label>
+      <label class="dc-opt"><input type="checkbox" id="borderOpt" name="borderOpt"${border ? ' checked' : ''}><span>${t('柔焦背景 · 圆角投影', 'Blurred backdrop with rounded corners')}</span></label>
+      <label class="dc-opt${border ? '' : ' dc-off'}"><input type="checkbox" id="infoOpt" name="infoOpt"${info ? ' checked' : ''}${border ? '' : ' disabled'}><span>${t('在边框下方显示相机与拍摄参数', 'Print camera and exposure below the photo')}</span></label>
       ${info ? `<div class="dc-sub">
-        <label class="dc-field"><span>${t('品牌图标', 'Brand Icon')}</span><select id="brandIconOpt">${iconOptions}</select></label>
-        <label class="dc-field"><span>${t('机型文字', 'Camera Model')}</span><input id="cameraLabelOpt" type="text" maxlength="64" value="${esc(cameraLabel)}" placeholder="${esc(modelPlaceholder)}"></label>
+        <label class="dc-field"><span>${t('品牌图标', 'Brand Icon')}</span><select id="brandIconOpt" name="brandIconOpt">${iconOptions}</select></label>
+        <label class="dc-field"><span>${t('机型文字', 'Camera Model')}</span><input id="cameraLabelOpt" name="cameraLabelOpt" type="text" maxlength="64" value="${esc(cameraLabel)}" placeholder="${esc(modelPlaceholder)}"></label>
       </div>` : ''}
     </div>
     <div class="dc-group dc-opts">
-      <label class="dc-opt"><input type="checkbox" id="wmEnabledOpt"${wmEnabled ? ' checked' : ''}><span>${t('叠加摄影标识水印（默认关闭）', 'Overlay signature watermark (off by default)')}</span></label>
+      <label class="dc-opt"><input type="checkbox" id="wmEnabledOpt" name="wmEnabledOpt"${wmEnabled ? ' checked' : ''}><span>${t('叠加摄影标识水印（默认关闭）', 'Overlay signature watermark (off by default)')}</span></label>
       ${btn('uploadWatermark', t('上传 PNG / SVG', 'Upload PNG / SVG'))}
       ${wmEnabled ? `<div class="dc-sub">
         <div class="dc-row">
-          <select id="wmIdOpt"${wmList.length ? '' : ' disabled'}>${wmOptions}</select>
+          <select id="wmIdOpt" name="wmIdOpt" aria-label="${esc(t('选择摄影标识水印', 'Signature watermark'))}"${wmList.length ? '' : ' disabled'}>${wmOptions}</select>
           ${wmId ? btn('deleteWatermark', t('删除', 'Delete'), 'danger', `data-value="${esc(wmId)}"`) : ''}
         </div>
         <div class="dc-row dc-grid3">
-          <label class="dc-field"><span>${t('位置', 'Position')}</span><select id="wmPosOpt">${posOptions}</select></label>
-          <label class="dc-field"><span>${t('大小', 'Size')} ${wmScale}%</span><input id="wmScaleOpt" type="range" min="6" max="40" step="1" value="${wmScale}"></label>
-          <label class="dc-field"><span>${t('不透明度', 'Opacity')} ${wmOpacity}%</span><input id="wmOpacityOpt" type="range" min="10" max="100" step="5" value="${wmOpacity}"></label>
+          <label class="dc-field"><span>${t('位置', 'Position')}</span><select id="wmPosOpt" name="wmPosOpt">${posOptions}</select></label>
+          <label class="dc-field"><span>${t('大小', 'Size')} ${wmScale}%</span><input id="wmScaleOpt" name="wmScaleOpt" type="range" min="6" max="40" step="1" value="${wmScale}"></label>
+          <label class="dc-field"><span>${t('不透明度', 'Opacity')} ${wmOpacity}%</span><input id="wmOpacityOpt" name="wmOpacityOpt" type="range" min="10" max="100" step="5" value="${wmOpacity}"></label>
         </div>
       </div>` : ''}
     </div>

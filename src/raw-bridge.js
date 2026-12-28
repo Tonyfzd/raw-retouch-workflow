@@ -138,7 +138,7 @@ export async function decodeCopyWithLibRawCli(sourceFile, workDir, expectedSha, 
   await mkdir(workDir, { recursive: true });
   await copyFile(sourceFile, input, constants.COPYFILE_EXCL);
   if (await sha256File(input) !== expectedSha) throw Error('Source changed');
-  const args = ['-w', '-o', '1', '-6', '-T'];
+  const args = ['-w', '-o', '1', '-g', '2.4', '12.92', '-6', '-T'];
   if (noAutoBright) args.push('-W');
   args.push(input);
   await promisify(execFile)(bin, args, { timeout: 120000, windowsHide: true });
