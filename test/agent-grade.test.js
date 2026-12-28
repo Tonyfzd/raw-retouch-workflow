@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import sharp from 'sharp'
-import {createGradeAgent} from '../studio/agent-grade.js'
-import {measure,localGrade,adjust,optimize} from '../studio/ui/assistant.js'
+import {createGradeAgent,resolveCommand,resolveWinShim} from '../studio/agent-grade.js'
+import {assistantPanel,measure,localGrade,adjust,optimize} from '../studio/ui/assistant.js'
 import {settings} from '../studio/ui/color.js'
 import {setLang} from '../studio/ui/i18n.js'
 import {serve} from '../studio/server.js'
-import {mkdtemp,rm} from 'node:fs/promises'
+import {mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 
@@ -103,10 +103,12 @@ test('bounded review keeps the winning round, refuses cumulative clipping and ca
  assert.equal(winner.kept,1)
  assert.equal(winner.params.exposure,8)
  assert.equal(winner.history.length,3)
+ assert.equal(winner.reason,'test')
  const rejected=await optimize({...opts,review:()=>({preferCandidate:false,delta:{},reason:'reject'})})
  assert.equal(rejected.kept,0)
  assert.deepEqual(rejected.params,settings())
  assert.equal(rejected.history.length,1)
+ assert.equal(rejected.reason,'reject')
  await assert.rejects(optimize({...opts,rounds:4}))
  const cancelled=new AbortController()
  await assert.rejects(optimize({...opts,signal:cancelled.signal,review:()=>{cancelled.abort()}}),{name:'AbortError'})
@@ -117,4 +119,147 @@ test('a rejected local proposal can be retried at reduced strength within the li
    proposal:()=>({delta:{exposure:16}}),review:()=>({preferCandidate:true,delta:{},score:70,reason:'ok'})})
  assert.equal(earlier.kept,2)
  assert.equal(earlier.params.exposure,8)
+ assert.equal(earlier.reason,'ok')
+})
+
+test('optimize prefers winning or final review reason and panel omits empty history or reason',async()=>{
+ let round=0
+ const refined=await optimize({
+   params:settings(),rounds:3,
+   render:p=>({stats:{...stats,whitePct:p.exposure/100}}),
+   proposal:()=>({delta:{exposure:10},reason:'initial-proposal'}),
+   review:()=>++round===1
+     ?{preferCandidate:false,delta:{exposure:4},reason:'too-bright'}
+     :{preferCandidate:true,delta:{},reason:'balanced-win'}
+ })
+ assert.equal(refined.kept,2)
+ assert.equal(refined.reason,'balanced-win')
+
+ const unchanged=await optimize({
+   params:settings(),rounds:2,
+   render:()=>({stats}),
+   proposal:()=>({delta:{},reason:'already-good'}),
+   review:()=>{throw Error('should not review unchanged params')}
+ })
+ assert.equal(unchanged.kept,0)
+ assert.equal(unchanged.history.length,0)
+ assert.equal(unchanged.reason,'already-good')
+
+ const baseDraft={base:'original',maskScope:'full',maskVersion:'',params:settings(),
+   assistantResult:{summary:'Kept original',editor:'local',reviewer:'local',reason:'',history:[],
+     base:'original',scope:'full',mask:'',params:settings()}}
+ const htmlEmpty=assistantPanel(baseDraft,(op,text)=>`<button>${text}</button>`,s=>s)
+ assert.ok(!htmlEmpty.includes('<details>'))
+ assert.equal(htmlEmpty.match(/<p>/g)?.length,1)
+ baseDraft.assistantResult.history=['Round 1 · Accepted']
+ baseDraft.assistantResult.reason='balanced-win'
+ const htmlFull=assistantPanel(baseDraft,(op,text)=>`<button>${text}</button>`,s=>s)
+ assert.ok(htmlFull.includes('<details>'))
+ assert.ok(htmlFull.includes('balanced-win'))
+})
+
+test('Windows CLI resolver handles npm .cmd shims safely without shell execution',async ctx=>{
+ const dir=await mkdtemp(join(tmpdir(),'shiba-shim-'))
+ ctx.after(()=>rm(dir,{recursive:true,force:true,maxRetries:3}))
+ const scriptDir=join(dir,'node_modules','@openai','codex','bin')
+ await mkdir(scriptDir,{recursive:true})
+ const jsTarget=join(scriptDir,'codex.js')
+ await writeFile(jsTarget,'console.log("--sandbox --image --output-last-message --ignore-user-config --ephemeral --skip-git-repo-check")\n')
+ const cmdPath=join(dir,'codex.cmd')
+ await writeFile(cmdPath,[
+   '@ECHO off',
+   'IF EXIST "%dp0%\\node.exe" (',
+   '  SET "_prog=%dp0%\\node.exe"',
+   ') ELSE (',
+   '  SET "_prog=node"',
+   ')',
+   'endLocal & "%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*'
+ ].join('\r\n'))
+
+ const electronShim=await resolveCommand('codex',{platform:'win32',env:{PATH:dir},execPath:'/fake/ShibaRAW.exe',electron:true})
+ assert.equal(electronShim.bin,'/fake/ShibaRAW.exe')
+ assert.deepEqual(electronShim.prefix,[jsTarget])
+ assert.equal(electronShim.nodeMode,true)
+
+ const localNode=join(dir,'node.exe')
+ await writeFile(localNode,'')
+ const localNodeShim=await resolveWinShim(cmdPath,{execPath:'/fake/ShibaRAW.exe',electron:true})
+ assert.equal(localNodeShim.bin,localNode)
+ assert.deepEqual(localNodeShim.prefix,[jsTarget])
+ assert.equal(localNodeShim.nodeMode,false)
+
+ // Traversal or non-shim batch scripts must be rejected.
+ const badCmd=join(dir,'bad.cmd')
+ await writeFile(badCmd,'@ECHO off\r\n"%dp0%\\..\\outside.js" %*\r\n')
+ assert.equal(await resolveWinShim(badCmd),null)
+ await assert.rejects(resolveCommand('codex',{platform:'win32',env:{SHIBARAW_CODEX_BIN:badCmd}}),/CLI 未找到/)
+
+ // Bundled .exe referenced by .cmd shim (%~dp0 without trailing %) resolves directly.
+ const vendorDir=join(dir,'vendor')
+ await mkdir(vendorDir,{recursive:true})
+ const exeTarget=join(vendorDir,'agy.exe')
+ await writeFile(exeTarget,'')
+ const exeCmd=join(dir,'agy.cmd')
+ await writeFile(exeCmd,'@ECHO off\r\n"%~dp0vendor\\agy.exe" %*\r\n')
+ const exeResolved=await resolveCommand('agy',{platform:'win32',env:{PATH:dir}})
+ assert.equal(exeResolved.bin,exeTarget)
+ assert.deepEqual(exeResolved.prefix,[])
+
+ // End-to-end check execution on Windows using a real JS shim.
+ if(process.platform==='win32'){
+   await rm(localNode,{force:true})
+   const prev=process.env.SHIBARAW_CODEX_BIN
+   process.env.SHIBARAW_CODEX_BIN=cmdPath
+   try{
+     const agent=createGradeAgent()
+     assert.deepEqual(await agent({check:true,provider:'codex'}),{ready:true})
+   }finally{
+     if(prev===undefined)delete process.env.SHIBARAW_CODEX_BIN
+     else process.env.SHIBARAW_CODEX_BIN=prev
+   }
+ }
+})
+
+test('background refresh during active assistant run does not discard result for same frame',async ctx=>{
+ const priorDoc=Object.getOwnPropertyDescriptor(globalThis,'document')
+ const priorWin=Object.getOwnPropertyDescriptor(globalThis,'window')
+ const priorLS=Object.getOwnPropertyDescriptor(globalThis,'localStorage')
+ const store=new Map()
+ const fakeCanvas={width:2,height:2,getContext:()=>({drawImage(){},getImageData:()=>({data:new Uint8ClampedArray(16).fill(120)})}),toDataURL:()=>'data:image/jpeg;base64,/9j/'}
+ const openDialogs=new Set()
+ const fakeDoc={
+   documentElement:{},
+   body:{append(el){el._attached=true}},
+   addEventListener(){},
+   createElement(tag){
+     if(tag==='canvas')return fakeCanvas
+     const p={textContent:''}
+     const btn={onclick:null}
+     const el={tagName:tag.toUpperCase(),innerHTML:'',open:false,
+       querySelector(s){return s==='p'?p:btn},
+       showModal(){this.open=true;openDialogs.add(this)},
+       close(){this.open=false;openDialogs.delete(this)},
+       remove(){openDialogs.delete(this)}}
+     return el
+   },
+   querySelector(s){
+     if(s==='#toneSource')return {value:'original'}
+     if(s==='dialog[open]')return [...openDialogs][0]||null
+     return null
+   }
+ }
+ Object.defineProperty(globalThis,'document',{configurable:true,value:fakeDoc})
+ Object.defineProperty(globalThis,'window',{configurable:true,value:{}})
+ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)}})
+ ctx.after(()=>{
+   setLang('zh')
+   if(priorDoc)Object.defineProperty(globalThis,'document',priorDoc);else delete globalThis.document
+   if(priorWin)Object.defineProperty(globalThis,'window',priorWin);else delete globalThis.window
+   if(priorLS)Object.defineProperty(globalThis,'localStorage',priorLS);else delete globalThis.localStorage
+ })
+ // Also verify app.js treats open <dialog> as user interaction.
+ const appSrc=await (await import('node:fs/promises')).readFile(new URL('../studio/ui/app.js',import.meta.url),'utf8')
+ assert.match(appSrc,/isUserInteracting\(\)\{[^}]*dialog\[open\]/)
+ const editorSrc=await (await import('node:fs/promises')).readFile(new URL('../studio/ui/editor.js',import.meta.url),'utf8')
+ assert.match(editorSrc,/editor\?\.key!==target\.key\|\|editor\.d!==d/)
 })

@@ -71,14 +71,14 @@ function notifyDone(projectName){
  }
 }
 function isUserInteracting(){
- if(quadDrag||pointerActive||composing)return true
+ if(quadDrag||pointerActive||composing||document.querySelector('dialog[open]'))return true
  const a=document.activeElement
  return Boolean(a&&main.contains(a)&&(a.tagName==='SELECT'||a.type==='range'))
 }
 function toast(msg){clearTimeout(toastTimer);$('#toast').textContent=msg;$('#toast').classList.add('show');toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),4300)}
 function modal(body){clearModelPoll();dialog.innerHTML=btn('close',icon('cross'),'close',`aria-label="${esc(t('cancel'))}"`)+body;if(!dialog.open)dialog.showModal()}
 dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close()})
-dialog.addEventListener('close',clearModelPoll)
+dialog.addEventListener('close',()=>{clearModelPoll();if(deferredRender&&!isUserInteracting()){deferredRender=false;render()}})
 // Embedded browsers can silently dismiss native prompt/confirm dialogs.
 function ask(message,initial=null,limit=80){
  return new Promise(resolve=>{
@@ -115,7 +115,8 @@ const path=route=>'/'+route+'?id='+encodeURIComponent(id)
 async function refresh(force=false,{skipRender=false}={}){
  const ticket=++serial
  const d=await api(path('state')+(force?'':'&rev='+state.rev))
- if(ticket!==serial||d.unchanged)return
+ if(ticket!==serial)return
+ if(d.unchanged){if(deferredRender&&!skipRender&&!isUserInteracting()){deferredRender=false;render()}return}
  const prevWork=prevWorking
  state=d;id=d.id||'';localStorage.project=id
  const nowWork=d.jobs?.filter(busy).length||0

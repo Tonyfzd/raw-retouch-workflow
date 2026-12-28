@@ -22,8 +22,7 @@ export function assistantPanel(d,button,esc){
    <label><span>${t('assistRounds')}</span><select id="gradeRounds" name="gradeRounds">${[1,2,3].map(n=>`<option value="${n}" ${prefs.gradeRounds===n?'selected':''}>${n}</option>`).join('')}</select></label>
    <div class="assist-actions">${button('assist',t('assistGo'),'primary')}${button('agentCheck',t('assistCheck'))}</div>
    <small>${t('assistHint')}</small>
-   ${current?`<div class="review-result" role="status"><b>${esc(result.summary)}</b><p>${esc(labels()[result.editor])} → ${esc(labels()[result.reviewer])}</p><p>${esc(result.reason)}</p>
-     <details><summary>${t('assistLog')}</summary>${result.history.map(row=>`<p>${esc(row)}</p>`).join('')}</details></div>`:''}
+   ${current?`<div class="review-result" role="status"><b>${esc(result.summary)}</b><p>${esc(labels()[result.editor])} → ${esc(labels()[result.reviewer])}</p>${result.reason?`<p>${esc(result.reason)}</p>`:''}${result.history?.length?`<details><summary>${t('assistLog')}</summary>${result.history.map(row=>`<p>${esc(row)}</p>`).join('')}</details>`:''}</div>`:''}
  </section>`
 }
 async function request(data,signal){
@@ -108,7 +107,7 @@ export async function optimize({params,render,proposal,review,rounds,signal}){
  const original=render(params)
  let best=original,kept=0
  const first=await proposal(original)
- let delta=first.delta
+ let delta=first.delta,reason=first.reason||'',lastReason=''
  const history=[],seen=new Set([JSON.stringify(params)])
  for(let n=1;n<=rounds;n++){
    signal?.throwIfAborted()
@@ -118,7 +117,9 @@ export async function optimize({params,render,proposal,review,rounds,signal}){
    seen.add(key)
    const frame=render(candidate)
    if(degraded(original.stats,frame.stats)||degraded(best.stats,frame.stats)){
-     history.push(t('assistBlocked',{n}))
+     const blocked=t('assistBlocked',{n})
+     history.push(blocked)
+     lastReason=blocked
      delta=soften(delta)
      continue
    }
@@ -127,10 +128,11 @@ export async function optimize({params,render,proposal,review,rounds,signal}){
    const accepted=verdict.preferCandidate
    const score=verdict.score==null?'':` · ${verdict.score}/100`
    history.push(t(accepted?'assistAccept':'assistReject',{n})+score+' · '+verdict.reason)
-   if(accepted){best=frame;params=candidate;kept=n}
+   if(verdict.reason)lastReason=verdict.reason
+   if(accepted){best=frame;params=candidate;kept=n;if(verdict.reason)reason=verdict.reason}
    delta=verdict.delta
  }
- return {params,kept,history,reason:first.reason,summary:kept?t('assistWinner',{n:kept}):t('assistKeep')}
+ return {params,kept,history,reason:kept?reason:(lastReason||reason),summary:kept?t('assistWinner',{n:kept}):t('assistKeep')}
 }
 
 export async function runAssistant(target,preview){

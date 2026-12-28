@@ -11,7 +11,7 @@ assert.ok(process.versions.electron && process.resourcesPath, 'Use ELECTRON_RUN_
 const load = createRequire(join(root, 'package.json'));
 const pkg = load('./package.json');
 assert.equal(pkg.version, JSON.parse(await readFile(new URL('../desktop/package.json',import.meta.url))).version);
-for (const file of ['main.js','preload.cjs','studio/server.js','studio/worker.js','studio/onnx-child.js','studio/onnx-runner.js','denoise/onnx-phases.js','agent/grades.json','scripts/setup-subject.js','scripts/setup-denoise.js']) {
+for (const file of ['main.js','preload.cjs','studio/server.js','studio/worker.js','studio/agent-grade.js','studio/ui/assistant.js','studio/onnx-child.js','studio/onnx-runner.js','denoise/onnx-phases.js','agent/grades.json','scripts/setup-subject.js','scripts/setup-denoise.js']) {
   assert.ok((await readFile(join(root,file))).length, file);
 }
 for (const lib of ['sharp','onnxruntime-node','onnxruntime-web']) {
@@ -38,6 +38,9 @@ try {
   assert.match(source.headers.get('content-type'), /javascript/);
   assert.match(await source.text(), /export function renderSourceMeta/);
   assert.equal((await fetch(started.url+'/cull-preview.js')).status,200);
+  const assistant = await fetch(started.url+'/assistant.js');
+  assert.equal(assistant.status,200);
+  assert.match(assistant.headers.get('content-type'), /javascript/);
   const icon = await fetch(started.url+'/shibaraw.svg');
   assert.equal(icon.status,200);
   assert.match(icon.headers.get('content-type'), /^image\/svg\+xml/);

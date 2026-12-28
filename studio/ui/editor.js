@@ -635,19 +635,19 @@ async function toneCommand(op,value){
  const params=d.params
  if(op==='agentCheck')return checkAssistant(toast)
  if(op==='assist'){
-   const target=editor, mask=activeMask(d,f)
+   const target=editor, mask=activeMask(d,f), {base,maskScope,maskVersion}=d
    if(!input)return toast(t('waitBaseLoad'))
    if(mask&&!target.maskAlpha)return toast(t('missingGradeMask'))
    const result=await runAssistant(target,p=>assistantPreview(target,p))
-   if(!result||target!==editor||!$('#toneSource')||d.params!==params)return
+   if(!result||editor?.key!==target.key||editor.d!==d||d.base!==base||d.maskScope!==maskScope||d.maskVersion!==maskVersion||!$('#toneSource')||d.params!==params)return
    d.assistantResult={...result,base:d.base,scope:d.maskScope,mask:d.maskVersion}
-   if(JSON.stringify(result.params)===JSON.stringify(params)){render();return toast(t('assistUnchanged'))}
+   if(JSON.stringify(result.params)===JSON.stringify(params)){editor.render();return editor.toast(t('assistUnchanged'))}
    update(d,result.params)
    persist(d)
-   render()
+   editor.render()
    if(!hasAnyEdit(d.params))return
-   await action('grade',{frame:f.id,base:d.base,params:d.params,...(mask&&{mask})})
-   return toast(t('queuedGrade'))
+   await editor.action('grade',{frame:f.id,base:d.base,params:d.params,...(mask&&{mask})})
+   return editor.toast(t('queuedGrade'))
  }
  if(op==='ref'){if(!input)return toast(t('waitBaseLoad'));return $('#refInput').click()}
  if(op==='skinGuard'){

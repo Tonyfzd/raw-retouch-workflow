@@ -2,7 +2,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdtemp, writeFile, rm, stat, readFile } from 'node:fs/promises'
-import { delimiter, isAbsolute, join } from 'node:path'
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import sharp from 'sharp'
 import { z } from 'zod'
@@ -29,32 +29,79 @@ const request = frame.extend({
 const response = z.strictObject({delta,reason:z.string().trim().min(1).max(300)})
 const reviewResponse=response.extend({preferCandidate:z.boolean(),score:z.int().min(0).max(100)})
 
-async function binary(id) {
-  const override = process.env[id==='agy'?'SHIBARAW_AGY_BIN':'SHIBARAW_CODEX_BIN']
-  const name = process.platform==='win32'?id+'.exe':id
-  const paths = override?[override]:(process.env.PATH||'').split(delimiter).filter(isAbsolute).map(dir=>join(dir,name))
-  for(const path of paths) if(isAbsolute(path)&&(await stat(path).catch(()=>null))?.isFile()) return path
+export async function resolveWinShim(cmdPath, { execPath = process.execPath, electron = Boolean(process.versions.electron) } = {}) {
+  const info = await stat(cmdPath).catch(() => null)
+  if (!info?.isFile() || info.size > 16384) return null
+  const text = await readFile(cmdPath, 'utf8')
+  const dir = dirname(cmdPath)
+  for (const match of text.matchAll(/"(?:%dp0%[\\/]|%~dp0[\\/]?)([^"\r\n]+\.(?:[cm]?js|exe))"/gi)) {
+    const parts = match[1].split(/[\\/]+/).filter(Boolean)
+    if (!parts.length) continue
+    const target = resolve(dir, ...parts)
+    const rel = relative(dir, target)
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue
+    if (basename(target).toLowerCase() === 'node.exe') continue
+    if (!(await stat(target).catch(() => null))?.isFile()) continue
+    if (/\.exe$/i.test(target)) return { bin: target, prefix: [], nodeMode: false }
+    const localNode = join(dir, 'node.exe')
+    if ((await stat(localNode).catch(() => null))?.isFile()) return { bin: localNode, prefix: [target], nodeMode: false }
+    return { bin: execPath, prefix: [target], nodeMode: electron }
+  }
+  return null
+}
+
+export async function resolveCommand(id, { platform = process.platform, env = process.env, execPath = process.execPath, electron = Boolean(process.versions.electron) } = {}) {
+  const override = env[id==='agy'?'SHIBARAW_AGY_BIN':'SHIBARAW_CODEX_BIN']
+  if (override) {
+    if (isAbsolute(override) && (await stat(override).catch(() => null))?.isFile()) {
+      if (platform === 'win32' && /\.(?:cmd|bat)$/i.test(override)) {
+        const shim = await resolveWinShim(override, { execPath, electron })
+        if (shim) return shim
+        throw Error('CLI 未找到 / CLI not found')
+      }
+      return { bin: override, prefix: [], nodeMode: false }
+    }
+    throw Error('CLI 未找到 / CLI not found')
+  }
+  const pathEnv = env.PATH ?? env.Path ?? ''
+  const sepChar = platform === 'win32' ? ';' : delimiter
+  const dirs = pathEnv.split(sepChar).filter(isAbsolute)
+  for (const dir of dirs) {
+    if (platform === 'win32') {
+      const exe = join(dir, id + '.exe')
+      if ((await stat(exe).catch(() => null))?.isFile()) return { bin: exe, prefix: [], nodeMode: false }
+      const cmd = join(dir, id + '.cmd')
+      if ((await stat(cmd).catch(() => null))?.isFile()) {
+        const shim = await resolveWinShim(cmd, { execPath, electron })
+        if (shim) return shim
+      }
+    } else {
+      const bin = join(dir, id)
+      if ((await stat(bin).catch(() => null))?.isFile()) return { bin, prefix: [], nodeMode: false }
+    }
+  }
   throw Error('CLI 未找到 / CLI not found')
 }
 
 async function invoke(id, prompt, image, signal) {
-  const bin=await binary(id)
+  const launch=await resolveCommand(id)
   const cwd=await mkdtemp(join(tmpdir(),'shiba-grade-'))
   try {
-    const options={cwd,windowsHide:true,timeout:prompt?100000:8000,maxBuffer:512*1024,signal}
+    const env=launch.nodeMode?{...process.env,ELECTRON_RUN_AS_NODE:'1'}:process.env
+    const options={cwd,env,windowsHide:true,timeout:prompt?100000:8000,maxBuffer:512*1024,signal}
     if(!prompt){
-      const {stdout,stderr}=await exec(bin,id==='agy'?['--help']:['exec','--help'],options)
+      const {stdout,stderr}=await exec(launch.bin,[...launch.prefix,...(id==='agy'?['--help']:['exec','--help'])],options)
       const help=stdout+stderr
       return {ready:(id==='agy'?['--sandbox','--mode','--print','--print-timeout','--disable-slash-commands']:
         ['--sandbox','--image','--output-last-message','--ignore-user-config','--ephemeral','--skip-git-repo-check']).every(k=>help.includes(k))}
     }
     if(id==='agy'){
-      const {stdout}=await exec(bin,['--mode','plan','--sandbox','--disable-slash-commands','--print-timeout','90s','--print',prompt],options)
+      const {stdout}=await exec(launch.bin,[...launch.prefix,'--mode','plan','--sandbox','--disable-slash-commands','--print-timeout','90s','--print',prompt],options)
       return stdout
     }
     const input=join(cwd,'preview.jpg'), output=join(cwd,'grade.json')
     await writeFile(input,image,{flag:'wx',mode:0o600})
-    await exec(bin,['exec','--skip-git-repo-check','--ignore-user-config','--ephemeral','--sandbox','read-only',
+    await exec(launch.bin,[...launch.prefix,'exec','--skip-git-repo-check','--ignore-user-config','--ephemeral','--sandbox','read-only',
       '--output-last-message',output,'--image',input,'--',prompt],options)
     if((await stat(output)).size>8192)throw Error()
     return await readFile(output,'utf8')
