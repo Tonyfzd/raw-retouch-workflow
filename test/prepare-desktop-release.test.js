@@ -301,12 +301,20 @@ test('CLI reads env vars and writes to fixed work/dist-desktop relative to cwd',
   });
 });
 
-test('regeneration replaces a linked output without modifying the linked file', async () => {
+test('regeneration replaces a linked output without modifying the linked file', async (t) => {
   await withTempDir(async dir => {
     const source = join(dir, 'ShibaRAW-Setup-2.0.0-x64.exe');
     await writeFile(source, 'setup');
     await writeFile(join(dir, 'ShibaRAW-Portable-2.0.0-x64.exe'), 'portable');
-    await link(source, join(dir, CHECKSUMS_FILENAME));
+    try {
+      await link(source, join(dir, CHECKSUMS_FILENAME));
+    } catch (err) {
+      if (['EPERM', 'EACCES', 'ENOTSUP', 'EXDEV'].includes(err?.code)) {
+        t.skip('Hardlink creation not permitted in this environment');
+        return;
+      }
+      throw err;
+    }
     await prepareDesktopRelease({dir, platform:'win32', version:'2.0.0'});
     assert.equal(await readFile(source, 'utf8'), 'setup');
     assert.match(await readFile(join(dir, CHECKSUMS_FILENAME), 'utf8'), /ShibaRAW-Setup/);

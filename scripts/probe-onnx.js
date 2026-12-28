@@ -42,10 +42,18 @@ export function parseBackend(method) {
 }
 
 export function summarizeRun({ run, expectedBackend, result, err, lastPhase, durationMs, getDiag = getOnnxExitDiag }) {
-  const phase = safePhase(lastPhase), ms = Math.max(0, Math.round(Number(durationMs) || 0));
+  const diag = err ? getDiag(err) : null;
+  const phase = safePhase(lastPhase) ?? safePhase(diag?.phase);
+  const ms = Math.max(0, Math.round(Number(durationMs) || 0));
   if (err) {
-    const diag = getDiag(err), exitCode = typeof diag?.exitCode === 'number' ? diag.exitCode : null;
-    const reason = ['ETIMEDOUT','ONNX_CHILD_STARTUP_TIMEOUT','ONNX_CHILD_RUN_TIMEOUT','ONNX_CHILD_EXIT_TIMEOUT'].includes(err?.code) ? 'TIMEOUT' : (exitCode !== null && exitCode !== 0) ? 'ONNX_CHILD_CRASH' : 'RUN_FAILED';
+    const exitCode = typeof diag?.exitCode === 'number' ? diag.exitCode : null;
+    const reason = ['ETIMEDOUT','ONNX_CHILD_STARTUP_TIMEOUT','ONNX_CHILD_RUN_TIMEOUT','ONNX_CHILD_EXIT_TIMEOUT'].includes(err?.code)
+      ? 'TIMEOUT'
+      : err?.code === 'ONNX_CHILD_UNCLEAN_EXIT'
+        ? 'ONNX_CHILD_UNCLEAN_EXIT'
+        : (exitCode !== null && exitCode !== 0)
+          ? 'ONNX_CHILD_CRASH'
+          : 'RUN_FAILED';
     return { run, ok: false, expectedBackend, backend: null, method: null, fallback: false, lastPhase: phase, exitCode, durationMs: ms, reason };
   }
   const { method, backend } = parseBackend(result?.qa?.denoise?.method);

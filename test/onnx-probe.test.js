@@ -39,9 +39,27 @@ test('summarizeRun keeps privacy on native crash and strips unsafe phases', () =
   assert.doesNotMatch(JSON.stringify(rec), /Alice|private\.nef|Users|crash at|:\\/i);
 });
 
-test('rejects freeform tokens and distinguishes timeouts',()=>{
+test('rejects freeform tokens and distinguishes timeouts and unclean exits',()=>{
   assert.equal(parseBackend('drunet(cpu,private)').method,null);
   const rec=summarizeRun({err:{code:'ONNX_CHILD_RUN_TIMEOUT'},lastPhase:'worker_private'});
   assert.equal(rec.reason,'TIMEOUT');
   assert.equal(rec.lastPhase,null);
+
+  const fromDiag=summarizeRun({
+    run:1, expectedBackend:'dml', err:new Error('boom'), durationMs:12,
+    getDiag:()=>({phase:'onnx_first_run_dml',exitCode:4294930435}),
+  });
+  assert.deepEqual([fromDiag.reason,fromDiag.lastPhase,fromDiag.exitCode],['ONNX_CHILD_CRASH','onnx_first_run_dml',4294930435]);
+
+  const unsafeDiag=summarizeRun({
+    run:2, expectedBackend:'dml', err:new Error('boom'), durationMs:12,
+    getDiag:()=>({phase:'C:\\secret\\photo.nef',exitCode:1}),
+  });
+  assert.equal(unsafeDiag.lastPhase,null);
+
+  const unclean=summarizeRun({
+    run:3, expectedBackend:'dml', err:Object.assign(new Error('teardown'),{code:'ONNX_CHILD_UNCLEAN_EXIT'}),
+    lastPhase:'worker_done', durationMs:40, getDiag:()=>({phase:'worker_done',exitCode:2}),
+  });
+  assert.deepEqual([unclean.ok,unclean.reason,unclean.lastPhase,unclean.exitCode],[false,'ONNX_CHILD_UNCLEAN_EXIT','worker_done',2]);
 });

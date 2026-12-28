@@ -198,6 +198,8 @@ test('v2.0 desktop launcher strategy, shortcut specs and Studio /models + openFo
   assert.equal(rRes.status, 200);
   assert.deepEqual(env.onnxCpuSession, {supported:false,enabled:false});
   assert.deepEqual((await rRes.json()).onnxCpuSession, env.onnxCpuSession);
+  assert.deepEqual((await (await fetch(url + '/health')).json()).onnxCpuSession, env.onnxCpuSession);
+  assert.deepEqual((await (await fetch(url + '/state')).json()).onnxCpuSession, env.onnxCpuSession);
   assert.equal((await post('/action',{op:'setOnnxCpuSession',enabled:true})).status,400);
 
   // Reject prototype-chain model names cleanly without polluting Object.prototype

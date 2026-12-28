@@ -17,6 +17,18 @@ if(hasNativeOrt()){
   assert.deepEqual(retryPhases,['onnx_session_create_cpu']);
 }
 
+const sessionJob={type:'version',engine:'scunet_onnx',attempt:1,cpuSession:true};
+const sessionPhases=[];
+await assert.rejects(
+  runWithOnnxPhase(phase=>sessionPhases.push(phase),()=>createSession(DENOISE_MODELS.scunet_onnx,new Uint8Array([0,1,2,3]),1000,emitOnnxPhase),sessionJob),
+  /Native CPU mode unavailable/,
+);
+assert.equal(sessionPhases.includes('onnx_session_create_dml'),false);
+assert.equal(sessionPhases.includes('onnx_session_create_wasm'),false);
+if(hasNativeOrt()){
+  assert.deepEqual(sessionPhases,['onnx_session_create_cpu']);
+}
+
 if(process.platform==='win32'&&hasNativeOrt()){
   const normalPhases=[];
   await assert.rejects(

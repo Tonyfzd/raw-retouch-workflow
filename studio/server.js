@@ -176,7 +176,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
           if(q('rev')===String(book.data.rev)&&(p?.id||'')===(q('id')||''))return send(res,{unchanged:true});
           const toggles=book.engineToggles();
           const es=engineState();
-          return send(res,{...book.view(p),subject:installed(),converter:canConvert(),photoshop:book.photoshopAllowed,profiles:profiles.list(),workflows:workflows.list(),watermarks:book.watermarks.list(),engines:capabilities(null,undefined,toggles),engineState:es,source:source&&basename(source),waifu:es.waifu2x.installed&&es.waifu2x.enabled});
+          return send(res,{...book.view(p),subject:installed(),converter:canConvert(),photoshop:book.photoshopAllowed,profiles:profiles.list(),workflows:workflows.list(),watermarks:book.watermarks.list(),engines:capabilities(null,undefined,toggles),engineState:es,onnxCpuSession:book.onnxCpuSessionState(),source:source&&basename(source),waifu:es.waifu2x.installed&&es.waifu2x.enabled});
         }
         if(path==='/cache'){
           if(!p)throw Error('请先选择项目');
@@ -185,7 +185,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         if(path==='/health'){
           const disk=await statfs(root);
           const active=await checkZProcess('guided').then(r=>r.active).catch(()=>null);
-          return send(res,{active,engines:capabilities(active,undefined,book.engineToggles()),engineState:engineState(),free:Math.floor(disk.bavail*disk.bsize/2**30)});
+          return send(res,{active,engines:capabilities(active,undefined,book.engineToggles()),engineState:engineState(),onnxCpuSession:book.onnxCpuSessionState(),free:Math.floor(disk.bavail*disk.bsize/2**30)});
         }
         if(path==='/models'||path==='/runtime'){
           const active=await checkZProcess('guided').then(r=>r.active).catch(()=>null);

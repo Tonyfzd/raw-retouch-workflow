@@ -60,7 +60,7 @@ async function refreshQa(f,v,pt){
  }catch(e){if(ticket===qaTicket)toast(e.message)}
 }
 const chosen=new Set(['local','median']), pageSize=36, orders=new Map()
-let serial=0,toastTimer,prevWorking=0,modelPollTimer=null,pickingFolder=false,pointerActive=false,composing=false,deferredRender=false
+let serial=0,toastTimer,prevWorking=0,modelPollTimer=null,pickingFolder=false,cpuSessionBusy=false,pointerActive=false,composing=false,deferredRender=false
 function clearModelPoll(){if(modelPollTimer){clearInterval(modelPollTimer);modelPollTimer=null}}
 function notifyDone(projectName){
  if(localStorage.shibaNotify!=='1'||(!document.hidden&&document.hasFocus()))return
@@ -176,6 +176,7 @@ function status(){
  const scOn=Boolean(es.scunet_onnx?es.scunet_onnx.installed&&es.scunet_onnx.enabled:hasOnnx('scunet_onnx'))
  const wfOn=Boolean(es.waifu2x?es.waifu2x.installed&&es.waifu2x.enabled:state.waifu)
  const scBusy=Boolean(es.scunet_onnx?.installing)
+ const cpuOnly=Boolean((health.onnxCpuSession??state.onnxCpuSession)?.enabled)
  const rows=[
   ['LibRaw',true,'libraw',false,false],
   ['DRUNet AI',hasOnnx('drunet'),'drunet',false,false],
@@ -187,6 +188,7 @@ function status(){
  rows.map(([k,on,key,sw,busyFlag])=>`<div class="conn-row"><i class="${on?'on':''}"></i><span class="conn-name">${k}</span>${infoTip('eng-tip-side-'+key,k,'engDesc_'+key,'engBest_'+key)}${sw
    ?`<button type="button" class="conn-switch${on?' on':''}" role="switch" aria-checked="${on}" aria-label="${esc(t('toggleConn',{name:k}))}" title="${esc(t(on?'connOnTip':'connOffTip',{name:k}))}" data-do="connSwitch" data-value="${key}" ${busyFlag?'disabled':''}></button>`
    :`<span class="conn-state">${on?t('ready'):key==='zprocess'?t('disconnected'):t('disabled')}</span>`}</div>`).join('')+
+ (cpuOnly?`<div class="conn-row"><span class="src-badge src-warn" data-cpu-session-badge>${esc(t('cpuModeActive'))}</span></div>`:'')+
  btn('modelManager',t('modelMgrBtn'),'mgr-btn')
  $('#disk').textContent=free!=null?t('diskFree',{n:free}):t('localProcessing')
 }
@@ -448,7 +450,7 @@ function queue(){
  rows.sort((a,b)=>rank[a.status]-rank[b.status]||(a.status==='done'?b.started-a.started:0))
  const total=jobs.filter(j=>j.status!=='cancelled').length
  const finished=jobs.filter(j=>['done','cancelled'].includes(j.status)).length
- return `<div class="panel"><div class="row"><h2>${state.paused?t('queuePaused'):jobs.some(busy)?t('queueRunning'):t('queueIdle')}</h2><div class="spacer"></div>
+ return `<div class="panel"><div class="row"><h2>${state.paused?t('queuePaused'):jobs.some(busy)?t('queueRunning'):t('queueIdle')}</h2>${(health.onnxCpuSession??state.onnxCpuSession)?.enabled?`<span class="src-badge src-warn" data-cpu-session-badge>${esc(t('cpuModeActive'))}</span>`:''}<div class="spacer"></div>
  ${failed?btn('retryAll',t('retryAllFailed',{n:failed})):''}
  ${finished?btn('clearJobs',t('clearFinished')):''}
  ${btn('pause',state.paused?t('resumeAll'):t('pauseAll'),'primary')}</div>
@@ -652,8 +654,23 @@ async function dispatch(op,value,el=null){
   return
  }
  if(op==='toggleOnnxCpuSession'){
-  await api(path('action'),{op:'setOnnxCpuSession',enabled:value==='1'})
-  return dispatch('modelManager')
+  if(cpuSessionBusy)return
+  cpuSessionBusy=true
+  if(el)el.disabled=true
+  try{
+   const res=await api(path('action'),{op:'setOnnxCpuSession',enabled:value==='1'})
+   if(res?.onnxCpuSession){
+    health={...health,onnxCpuSession:res.onnxCpuSession}
+    state={...state,onnxCpuSession:res.onnxCpuSession}
+    status()
+    if(tab==='queue')render()
+    toast(t(res.onnxCpuSession.enabled?'cpuModeEnabledToast':'cpuModeDisabledToast'))
+   }
+   return await dispatch('modelManager')
+  }finally{
+   cpuSessionBusy=false
+   if(el)el.disabled=false
+  }
  }
  if(op==='modelManager'){
   const renderModelModal=env=>{
