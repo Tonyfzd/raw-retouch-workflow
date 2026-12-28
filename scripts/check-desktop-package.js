@@ -41,6 +41,9 @@ try {
   const assistant = await fetch(started.url+'/assistant.js');
   assert.equal(assistant.status,200);
   assert.match(assistant.headers.get('content-type'), /javascript/);
+  const preference = await fetch(started.url+'/preference.js');
+  assert.equal(preference.status,200);
+  assert.match(preference.headers.get('content-type'), /javascript/);
   const icon = await fetch(started.url+'/shibaraw.svg');
   assert.equal(icon.status,200);
   assert.match(icon.headers.get('content-type'), /^image\/svg\+xml/);

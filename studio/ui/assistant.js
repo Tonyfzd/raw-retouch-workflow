@@ -1,5 +1,6 @@
 import {autoLight,limits,presets,settings} from './color.js'
 import {genres} from './genres.js'
+import {personalize} from './preference.js'
 import {t,getLang} from './i18n.js'
 
 const labels=()=>({local:t('assistLocal'),codex:'Codex · '+t('assistVision'),agyVision:'Antigravity · '+t('assistVision'),agy:'Antigravity · '+t('assistStats')})
@@ -149,13 +150,18 @@ function localReview(best,next,genre,attempt,currentParams){
  return {preferCandidate,delta,reason:t('assistTechnical',{black:b.blackPct,white:b.whitePct})}
 }
 
-export async function optimize({params,render,proposal,review,rounds,signal}){
+export async function optimize({params,render,proposal,review,rounds,signal,preferences}){
  if(![1,2,3].includes(rounds))throw Error('Invalid round limit')
  signal?.throwIfAborted()
  const original=render(params)
  let best=original,kept=0
  const first=await proposal(original)
  let delta=first.delta,reason=first.reason||'',lastReason=''
+ const alternatives=[{n:0,params}]
+ if(preferences?.count){
+   const next=personalize(adjust(params,delta),preferences)
+   delta=Object.fromEntries(Object.keys(next).filter(k=>next[k]!==params[k]).map(k=>[k,next[k]-params[k]]))
+ }
  const history=[],seen=new Set([JSON.stringify(params)])
  for(let n=1;n<=rounds;n++){
    signal?.throwIfAborted()
@@ -188,6 +194,7 @@ export async function optimize({params,render,proposal,review,rounds,signal}){
    }
    const verdict=await review(best,frame,n,delta,params)
    signal?.throwIfAborted()
+   alternatives.push({n,params:candidate})
    const accepted=verdict.preferCandidate
    const score=verdict.score==null?'':` · ${verdict.score}/100`
    history.push(t(accepted?'assistAccept':'assistReject',{n})+score+' · '+verdict.reason)
@@ -195,10 +202,10 @@ export async function optimize({params,render,proposal,review,rounds,signal}){
    if(accepted){best=frame;params=candidate;kept=n;if(verdict.reason)reason=verdict.reason}
    delta=verdict.delta
  }
- return {params,kept,history,reason:kept?reason:(lastReason||reason),summary:kept?t('assistWinner',{n:kept}):t('assistKeep')}
+ return {params,kept,history,alternatives,reason:kept?reason:(lastReason||reason),summary:kept?t('assistWinner',{n:kept}):t('assistKeep')}
 }
 
-export async function runAssistant(target,preview){
+export async function runAssistant(target,preview,preferences){
  const {gradeProvider:editor,gradeReviewer:reviewer,gradeRounds:rounds}=prefs
  if(![1,2,3].includes(rounds))throw Error('Invalid round limit')
  const {d,state,ask}=target
@@ -221,7 +228,7 @@ export async function runAssistant(target,preview){
  }
  try{
    const result=await optimize({
-     params:d.params,render:p=>sample(preview(p)),rounds,signal:controller.signal,
+     params:d.params,render:p=>sample(preview(p)),rounds,signal:controller.signal,preferences,
      proposal:f=>editor==='local'?localGrade(f.data,genre,d.params):call(editor,f),
      review:(best,frame,n,attempt,cur)=>{
        progress.querySelector('p').textContent=t('assistProgress',{n,rounds})

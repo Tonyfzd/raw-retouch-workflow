@@ -135,6 +135,14 @@ Choose a reviewer and a limit of one to three rounds. The editor proposes a grad
 
 Both roles default to offline processing. Before review, Studio compares each RGB channel with the initial and retained previews. For new localized highlights or clipping it halves the proposed change up to four times, then keeps the earlier grade if needed. This check uses no external calls. Vision reviewers compare the retained version on the left with the candidate on the right. Pairwise decisions determine the winner. Scores are specific to each review. Check noise, highlights and detail at full resolution afterwards.
 
+## Compare and learn (v2.4 preview)
+
+1. Grade a photo in whole-image mode, match a reference or run **Auto retouch**. Open **Compare & learn** and choose two versions. The current draft, base image, starting grade and reviewed rounds from the latest run are available. Duplicate looks are merged. Round history lasts for this page session.
+2. Choose **Prefer A** or **Prefer B**. The draft, pick status and delivery stay unchanged. Each photo gets one vote. Vote again to replace it or select **Undo vote** to remove it. Skipped photos are excluded.
+3. On another photo in the same genre, select **My Style** or enable **Use these preferences for Auto retouch**. This option defaults to off and lasts for the page session per genre. It adjusts the initial proposal before the usual highlight checks and review. Batch workflows are unchanged.
+
+The local catalog records the genre and winning values only for changed light, curve, basic color and HSL controls. Both previews use the current framing and split toning. Studio applies a bounded adjustment toward the median for each control within the genre. Expand the recommendation to see which available look has the closest settings. Ties show no recommendation. Voting history stays local. Authorized vision reviewers can see the adjusted preview.
+
 ## Subject review and MCP
 
 The denoise lab remembers a subject per project. It updates guidance for existing versions and custom Shift-click samples without changing images or delivery choices. These are starting points, not calibrated pass criteria. Compare the same region at similar brightness. Texture and deliberate tone changes affect the readings. Missing metrics remain unavailable.

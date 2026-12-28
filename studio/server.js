@@ -21,6 +21,7 @@ import { installed } from '../subject/model.js';
 import { Book, supported } from './book.js';
 import { ProfileStore } from './profile.js';
 import { learnTaste } from './taste.js';
+import { preferenceSummary } from './ui/preference.js';
 import { planLightroomSync, exportSidecarBundle } from './sidecar.js';
 import { WorkflowStore, planWorkflow, executeWorkflow } from './workflow.js';
 import { planConsistencyAlignment, applyConsistencyAlignment } from './consistency.js';
@@ -69,7 +70,7 @@ function overlapsDir(a,b){
   return na===nb||na.startsWith(nb+sep)||nb.startsWith(na+sep);
 }
 
-const STUDIO_API_VERSION=4;
+const STUDIO_API_VERSION=5;
 const ui=join(import.meta.dirname,'ui');
 async function body(req){
   let text='';
@@ -130,7 +131,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         res.setHeader('Content-Type','image/svg+xml');
         return res.end(await readFile(join(ui,'shibaraw.svg')));
       }
-      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/assistant.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/delivery.js','/brands.js','/xmp.js','/quad.js','/source.js','/cull-preview.js'].includes(path)){
+      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/assistant.js','/preference.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/delivery.js','/brands.js','/xmp.js','/quad.js','/source.js','/cull-preview.js'].includes(path)){
         res.setHeader('Content-Type',(path==='/'?'text/html':path.endsWith('.css')?'text/css':'text/javascript')+'; charset=utf-8');
         return res.end(await readFile(join(ui,path==='/'?'index.htm':path.slice(1))));
       }
@@ -164,7 +165,11 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
           });
           return send(res,plan);
         }
-        if(path==='/taste')return send(res,learnTaste(book.data.projects,profiles.list(),q('genre')||p?.genre||'general'));
+        if(path==='/taste'){
+          const genre=q('genre')||p?.genre||'general';
+          const taste=learnTaste(book.data.projects,profiles.list(),genre);
+          return send(res,{...taste,preferences:preferenceSummary(book.data.projects,genre)});
+        }
         if(path==='/sidecar-plan'){
           if(!p)throw Error('请先选择项目');
           const plan=await planLightroomSync(p,{
