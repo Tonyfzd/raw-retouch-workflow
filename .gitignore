@@ -9,6 +9,7 @@ output/
 *.tmp
 *.csv
 *.html
+!docs/prototypes/region-notes.html
 *.jpg
 *.jpeg
 *.tif

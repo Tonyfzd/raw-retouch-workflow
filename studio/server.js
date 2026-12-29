@@ -27,6 +27,7 @@ import { WorkflowStore, planWorkflow, executeWorkflow } from './workflow.js';
 import { planConsistencyAlignment, applyConsistencyAlignment } from './consistency.js';
 import { segmentClickRegion } from './region-segment.js';
 import { assistRegions, inspectLocalVisionStatus } from './region-assist.js';
+import { createRegionAgent } from './region-agent.js';
 import { hasCrop } from './ui/color.js';
 import { samples } from './demo.js';
 import { inspectPatch } from './vision.js';
@@ -102,6 +103,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
   });
   const uploads = new Map();
   const gradeAgent = createGradeAgent();
+  const regionAgent = createRegionAgent();
   const projectLocks = new Set();
   const engineState = () => {
     const toggles = book.engineToggles();
@@ -133,7 +135,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         res.setHeader('Content-Type','image/svg+xml');
         return res.end(await readFile(join(ui,'shibaraw.svg')));
       }
-      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/assistant.js','/preference.js','/regions.js','/region-editor.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/delivery.js','/brands.js','/xmp.js','/quad.js','/source.js','/cull-preview.js'].includes(path)){
+      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/assistant.js','/preference.js','/regions.js','/region-editor.js','/region-review.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/delivery.js','/brands.js','/xmp.js','/quad.js','/source.js','/cull-preview.js'].includes(path)){
         res.setHeader('Content-Type',(path==='/'?'text/html':path.endsWith('.css')?'text/css':'text/javascript')+'; charset=utf-8');
         return res.end(await readFile(join(ui,path==='/'?'index.htm':path.slice(1))));
       }
@@ -292,7 +294,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         res.once('close',()=>controller.abort());
         return send(res,await gradeAgent(await body(req),controller.signal));
       }
-      if(path==='/region-segment'||path==='/region-assist'){
+      if(path==='/region-segment'||path==='/region-assist'||path==='/region-grade-agent'){
         if(!p)throw Error('请先选择项目');
         const payload=await body(req);
         const f=p.items.find(x=>x.id===Number(payload.frame));
@@ -312,6 +314,20 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         }
         const controller=new AbortController();
         res.once('close',()=>controller.abort());
+        if(path==='/region-grade-agent'){
+          return send(res,await regionAgent(imgPath,payload.objects,{
+            objectId:payload.objectId,
+            editor:payload.editor,
+            reviewer:payload.reviewer,
+            rounds:payload.rounds,
+            genre:payload.genre||p.genre||'general',
+            lang:payload.lang,
+            consent:payload.consent,
+            attempt:payload.attempt,
+            beforeParamsById:payload.beforeParamsById,
+            signal:controller.signal
+          }));
+        }
         return send(res,await assistRegions(imgPath,payload.objects,{
           genre:payload.genre||p.genre||'general',
           mode:payload.mode,

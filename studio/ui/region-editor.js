@@ -4,12 +4,16 @@
 // brush +/- mask refinement, and local model note assistance with strict low-confidence gating.
 import { limits } from './color.js';
 import { formatControl as fmt } from './assistant.js';
-import { t } from './i18n.js';
+import { t, getLang } from './i18n.js';
 import {
   REGION_NOTE_TYPES, MAX_REGION_OBJECTS, MAX_NOTES_PER_OBJECT, MAX_STROKES_PER_OBJECT,
   isLockedObject, hasPreserveNote, hasCheckNote, hasAdjustNote,
   exportRegionNotes, parseRegionNotes, rasterizeRegionMask, sparseLocalParams
 } from './regions.js';
+import {
+  mergeRegionReviews, acceptObjectReview, rejectObjectReview,
+  renderObjectReviewCard, reviewStatusBadge
+} from './region-review.js';
 
 export const REGION_COLORS = ['#ffbd75', '#a8f6cc', '#aac5ff', '#ffb2dc', '#ebee8e', '#9de5f0'];
 export const REGION_LOCAL_SLIDERS = [
@@ -100,6 +104,17 @@ export function regionPanelHtml(d,f,state,btn,esc){
   const assist=d.regionAssistResult;
   const activeAssist=assist?.objects?.find(o=>o.id===obj?.id)||null;
   const safeCount=assist?.summary?.autoApplicable||0;
+  const reviewMap=d.regionReviews||{};
+  const activeReview=obj?reviewMap[obj.id]||null:null;
+  const regEditor=d.regionAgentEditor||'local';
+  const regReviewer=d.regionAgentReviewer||'local';
+  const regRounds=d.regionAgentRounds||2;
+  const providerOpts={
+    local:t('assistLocal'),
+    codex:'Codex · '+t('assistVision'),
+    agyVision:'Antigravity · '+t('assistVision'),
+    agy:'Antigravity · '+t('assistStats')
+  };
 
   const listHtml=list.length
     ? list.map(r=>{
@@ -107,7 +122,9 @@ export function regionPanelHtml(d,f,state,btn,esc){
         const locked=isLockedObject(r);
         const lowClick=r.clickMask&&r.clickMask.confidence<0.65;
         const aRes=assist?.objects?.find(o=>o.id===r.id);
-        const tag=locked?`<em class="reg-badge reg-badge-lock">${t('regKind_lock')}</em>`
+        const rBadge=reviewStatusBadge(reviewMap[r.id]);
+        const tag=rBadge?`<em class="reg-badge ${rBadge.cls}">${t(rBadge.key)}</em>`
+          :locked?`<em class="reg-badge reg-badge-lock">${t('regKind_lock')}</em>`
           :(lowClick||aRes?.lowConfidence)?`<em class="reg-badge reg-badge-warn">${t('regLowShort')}</em>`
           :r.clickMask?`<em class="reg-badge reg-badge-ok">${Math.round(r.clickMask.confidence*100)}%</em>`:'';
         return `<button class="reg-item ${obj?.id===r.id?'active':''} ${r.enabled===false?'muted':''}" data-do="reg-select" data-value="${r.id}">
@@ -166,6 +183,7 @@ export function regionPanelHtml(d,f,state,btn,esc){
       </div>
       <div id="regionNotes">${notesHtml}</div>
       ${(obj.notes?.length||0)<MAX_NOTES_PER_OBJECT?btn('reg-addNote',t('regAddNote'),'link'):''}
+      ${renderObjectReviewCard(activeReview,btn,esc,d.regionPreviewPendingId===obj.id)}
       ${assistCardHtml(activeAssist,btn,esc)}
       <div class="reg-params-block">${slidersHtml}</div>
     </div>`;
@@ -181,6 +199,17 @@ export function regionPanelHtml(d,f,state,btn,esc){
       ${btn('reg-assist',t('regAssistBtn'),'wide-half',list.length?'':'disabled')}
       ${safeCount?btn('reg-applyAllSafe',t('regApplyAllSafe',{n:safeCount}),'primary wide-half'):''}
       ${btn('reg-save',t('regSaveDraft'),'wide-half',list.length||f.regions?'':'disabled')}
+    </div>
+    <div class="region-agent-bar">
+      <div class="row reg-agent-selects">
+        <label><span>${t('assistEditor')}</span><select id="regAgentEditor">${Object.entries(providerOpts).map(([k,v])=>`<option value="${k}" ${regEditor===k?'selected':''}>${esc(v)}</option>`).join('')}</select></label>
+        <label><span>${t('assistReviewer')}</span><select id="regAgentReviewer">${Object.entries(providerOpts).map(([k,v])=>`<option value="${k}" ${regReviewer===k?'selected':''}>${esc(v)}</option>`).join('')}</select></label>
+        <label><span>${t('assistRounds')}</span><select id="regAgentRounds">${[1,2,3].map(n=>`<option value="${n}" ${regRounds===n?'selected':''}>${n}</option>`).join('')}</select></label>
+      </div>
+      <div class="row region-assist-bar">
+        ${btn('reg-agentOne',t('regRevRunOne'),'primary wide-half',obj?'':'disabled')}
+        ${btn('reg-agentAll',t('regRevRunAll'),'wide-half',list.length?'':'disabled')}
+      </div>
     </div>
     ${modelStatus.localVisionValid?`<label class="pref-use"><input type="checkbox" id="regUseLocalVision" ${d.regionUseLocalVision?'checked':''}>${t('regUseLocalVision',{model:esc(modelStatus.localVisionModel||'local-vision')})}</label>`:''}
     ${assist?.notice?`<p class="color-note">${esc(assist.notice)}</p>`:''}
@@ -643,6 +672,86 @@ export async function handleRegionCommand(op,value,editor,helpers){
     const s=data.summary||{};
     return toast(t('regAssistDone',{ok:s.autoApplicable||0,review:s.needsReview||0,locked:s.locked||0}));
   }
+  if(op==='agentOne'||op==='agentAll'||op==='redoRev'){
+    if(!d.regions?.length)return toast(t('regEmptyExport'));
+    const targetId=op==='agentAll'?null:(op==='redoRev'?Number(value):activeObj(d)?.id??null);
+    if(op!=='agentAll'&&!targetId)return toast(t('regPickFirst'));
+    const regEditor=d.regionAgentEditor||'local';
+    const regReviewer=d.regionAgentReviewer||'local';
+    const regRounds=d.regionAgentRounds||2;
+    const needsConsent=regEditor!=='local'||regReviewer!=='local';
+    if(needsConsent&&!await ask(t('regRevConsentPrompt',{editor:regEditor,reviewer:regReviewer})))return;
+
+    const prevRev=targetId?(d.regionReviews?.[targetId]||null):null;
+    const attempt=op==='redoRev'?((prevRev?.attempt||1)+1):1;
+    const beforeParamsById={};
+    if(op==='redoRev'&&targetId&&prevRev?.beforeParams){
+      beforeParamsById[targetId]=prevRev.beforeParams;
+    }
+    const startFrame=f.id, startBase=d.base;
+    toast(t('regRevRunning'));
+    const res=await fetch('/region-grade-agent?id='+encodeURIComponent(id),{
+      method:'POST',
+      headers:{'Content-Type':'application/json','X-Studio':'local'},
+      body:JSON.stringify({
+        frame:startFrame,
+        version:startBase,
+        objectId:targetId,
+        editor:regEditor,
+        reviewer:regReviewer,
+        rounds:regRounds,
+        genre:d.genre??editor.state.genre??'general',
+        lang:getLang(),
+        consent:needsConsent?true:undefined,
+        attempt,
+        beforeParamsById,
+        objects:d.regions
+      })
+    });
+    const data=await res.json();
+    if(!res.ok)throw Error(data.error||t('reqFailed'));
+    if(!$('#regionPanel')?.isConnected||editor.f?.id!==startFrame||d.base!==startBase)return;
+    d.regionReviews=mergeRegionReviews(d.regionReviews,data.results,data.engine);
+    if(targetId&&d.regionReviews[targetId]?.status==='pending'){
+      d.regionPreviewPendingId=targetId;
+    }else if(d.regionPreviewPendingId&&d.regionReviews[d.regionPreviewPendingId]?.status!=='pending'){
+      d.regionPreviewPendingId=null;
+    }
+    repaint();
+    render();
+    const s=data.summary||{};
+    return toast(t('regRevDone',{ok:s.proposed||0,rej:s.rejected||0,fail:s.failed||0}));
+  }
+  if(op==='acceptRev'){
+    const rid=Number(value);
+    const out=acceptObjectReview(d.regions,d.regionReviews,rid);
+    if(!out.changed)return toast(t('regLowConfBlocked'));
+    d.regionReviews=out.reviewMap;
+    if(d.regionPreviewPendingId===rid)d.regionPreviewPendingId=null;
+    commitRegions(out.regions,true);
+    repaint();
+    render();
+    return toast(t('regRevAcceptedToast',{name:out.object?.name||''}));
+  }
+  if(op==='rejectRev'){
+    const rid=Number(value);
+    const wasAccepted=d.regionReviews?.[rid]?.status==='accepted';
+    const out=rejectObjectReview(d.regions,d.regionReviews,rid);
+    if(!out.changed)return;
+    d.regionReviews=out.reviewMap;
+    if(d.regionPreviewPendingId===rid)d.regionPreviewPendingId=null;
+    if(wasAccepted)commitRegions(out.regions,true);
+    repaint();
+    render();
+    return toast(t(wasAccepted?'regRevRevertedToast':'regRevRejectedToast',{name:out.object?.name||''}));
+  }
+  if(op==='previewRev'){
+    const rid=Number(value);
+    d.regionPreviewPendingId=d.regionPreviewPendingId===rid?null:rid;
+    repaint();
+    render();
+    return;
+  }
   if(op==='applyAssist'||op==='applyAssistForce'){
     const rid=Number(value);
     const item=d.regionAssistResult?.objects?.find(o=>o.id===rid);
@@ -692,6 +801,9 @@ export function handleRegionInput(el,editor,helpers){
     d.regionUseLocalVision=Boolean(el.checked);
     return true;
   }
+  if(el.id==='regAgentEditor'){d.regionAgentEditor=el.value;return true;}
+  if(el.id==='regAgentReviewer'){d.regionAgentReviewer=el.value;return true;}
+  if(el.id==='regAgentRounds'){d.regionAgentRounds=Number(el.value);return true;}
   const obj=activeObj(d);
   if(!obj)return false;
 

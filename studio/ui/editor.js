@@ -9,6 +9,7 @@ import { assistantPanel, runAssistant, checkAssistant, assistantPreference, sele
 import { comparePreference, personalize } from './preference.js'
 import { applyRegionEdits, hasActiveRegionEdits, normalizeRegionList } from './regions.js'
 import { regionToolbarHtml, regionPanelHtml, mountRegionOverlay, paintRegionOverlay, handleRegionCommand, handleRegionInput, cloneRegions } from './region-editor.js'
+import { previewRegionsWithPending } from './region-review.js'
 
 const $=s=>document.querySelector(s)
 const BAND_SWATCHES={
@@ -63,6 +64,7 @@ function load(key,f,force){
      regions:initialRegions,regionMode:initialRegions.length>0,activeRegionId:initialRegions[0]?.id??null,
      regionTool:'rect',regionExtend:false,regionShow:true,regionTolerance:26,regionBrushRadius:0.05,
      regionUseLocalVision:false,regionAssistResult:null,
+     regionReviews:{},regionPreviewPendingId:null,regionAgentEditor:'local',regionAgentReviewer:'local',regionAgentRounds:2,
      undo:[],redo:[],section:0,hslAxis:'sat',compare:false,split:50,clipping:false,
      refStrength:78,refSkinGuard:true,refAnalysis:null,refName:'',refPalette:null,refNote:''
    }
@@ -403,7 +405,8 @@ function gradedPixels({d,input,maskAlpha},params){
  const copy=new ImageData(new Uint8ClampedArray(input.data),input.width,input.height)
  const data=copy.data
  if(d.regions?.length){
-  applyRegionEdits(data,input.width,input.height,4,d.regions,hasTone(params)?params:null)
+  const activeRegions=previewRegionsWithPending(d.regions,d.regionReviews,d.regionPreviewPendingId)
+  applyRegionEdits(data,input.width,input.height,4,activeRegions,hasTone(params)?params:null)
   return copy
  }
  if(hasTone(params)&&(d.maskScope==='full'||maskAlpha?.length===input.width*input.height)){
