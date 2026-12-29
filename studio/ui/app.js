@@ -532,7 +532,7 @@ function render(){
  <div class="stats"><span><b>${length}</b> ${t('statPhotos')}</span><span><b>${state.inventory.length}</b> ${t('statPicks')}</span>
  <span><b>${state.inventory.filter(r=>r.ready).length}</b> ${t('statReady')}</span></div></div>
  ${work||fail||state.paused?`<button class="notice" data-do="queue">${state.paused?t('pausedPrefix'):''}${t('noticeWork',{n:work})} &nbsp; ${fail?t('noticeFail',{n:fail}):t('viewQueue')} ${icon('arrow')}</button>`:''}
- ${{select:sheet,lab,grade:()=>gradePage({f:get(),id,engines:E,btn,icon,esc,photo,selected:state.inventory.length,force:gradeBase,state,toast,render,action,ask}),queue,deliver}[tab]()}`
+ ${{select:sheet,lab,grade:()=>gradePage({f:get(),id,engines:E,btn,icon,esc,photo,selected:state.inventory.length,force:gradeBase,state,getState:()=>state,toast,render,action,ask,refreshState:()=>refresh(true),jumpToFrame:fid=>{focus=fid;variant='';cullPreview=null;render()}}),queue,deliver}[tab]()}`
  if(tab==='grade'){gradeBase='';mountEditor()}
  if(restoreId&&$('#'+restoreId)){$('#'+restoreId).focus();$('#'+restoreId).setSelectionRange(pos,pos)}
 }

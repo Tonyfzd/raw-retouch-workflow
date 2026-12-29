@@ -11,7 +11,7 @@ assert.ok(process.versions.electron && process.resourcesPath, 'Use ELECTRON_RUN_
 const load = createRequire(join(root, 'package.json'));
 const pkg = load('./package.json');
 assert.equal(pkg.version, JSON.parse(await readFile(new URL('../desktop/package.json',import.meta.url))).version);
-for (const file of ['main.js','preload.cjs','studio/server.js','studio/worker.js','studio/agent-grade.js','studio/agy-vision.js','studio/region-segment.js','studio/region-assist.js','studio/region-agent.js','studio/ui/assistant.js','studio/ui/preference.js','studio/ui/regions.js','studio/ui/region-safety.js','studio/ui/region-detail.js','studio/ui/region-editor.js','studio/ui/region-review.js','studio/adaptive.js','studio/edge-lift.js','studio/xmp-structure.js','studio/onnx-child.js','studio/onnx-runner.js','denoise/onnx-phases.js','agent/grades.json','scripts/setup-subject.js','scripts/setup-denoise.js']) {
+for (const file of ['main.js','preload.cjs','studio/server.js','studio/worker.js','studio/agent-grade.js','studio/agy-vision.js','studio/region-segment.js','studio/region-assist.js','studio/region-agent.js','studio/region-burst.js','studio/ui/assistant.js','studio/ui/preference.js','studio/ui/regions.js','studio/ui/region-safety.js','studio/ui/region-detail.js','studio/ui/region-burst.js','studio/ui/region-burst-panel.js','studio/ui/region-editor.js','studio/ui/region-review.js','studio/adaptive.js','studio/edge-lift.js','studio/xmp-structure.js','studio/onnx-child.js','studio/onnx-runner.js','denoise/onnx-phases.js','agent/grades.json','scripts/setup-subject.js','scripts/setup-denoise.js']) {
   assert.ok((await readFile(join(root,file))).length, file);
 }
 for (const lib of ['sharp','onnxruntime-node','onnxruntime-web']) {
@@ -59,6 +59,12 @@ try {
   const edgeLift = await fetch(started.url+'/edge-lift.js');
   assert.equal(edgeLift.status,200);
   assert.match(edgeLift.headers.get('content-type'), /javascript/);
+  const regionBurst = await fetch(started.url+'/region-burst.js');
+  assert.equal(regionBurst.status,200);
+  assert.match(regionBurst.headers.get('content-type'), /javascript/);
+  const regionBurstPanel = await fetch(started.url+'/region-burst-panel.js');
+  assert.equal(regionBurstPanel.status,200);
+  assert.match(regionBurstPanel.headers.get('content-type'), /javascript/);
   const regionEditor = await fetch(started.url+'/region-editor.js');
   assert.equal(regionEditor.status,200);
   assert.match(regionEditor.headers.get('content-type'), /javascript/);
@@ -99,6 +105,21 @@ try {
   assert.equal(okDet.status,200);
   const detPayload = await okDet.json();
   assert.equal(detPayload.cleanEngine,'chroma');
+  const badBurst = await fetch(started.url+`/region-burst-plan?id=${encodeURIComponent(proj.id)}`,{
+    method:'POST',headers:{'Content-Type':'application/json',Origin:started.url,'X-Studio':'local'},
+    body:JSON.stringify({templateId:'nonexistent',anchorFrame:1,anchorVersion:'original',targetFrames:[1]})
+  });
+  assert.equal(badBurst.status,400);
+  const badBurstTpl = await fetch(started.url+`/region-burst-template?id=${encodeURIComponent(proj.id)}`,{
+    method:'POST',headers:{'Content-Type':'application/json',Origin:started.url,'X-Studio':'local'},
+    body:JSON.stringify({frame:1,version:'original',name:'x',objects:[]})
+  });
+  assert.equal(badBurstTpl.status,400);
+  const badBurstApply = await fetch(started.url+`/region-burst-apply?id=${encodeURIComponent(proj.id)}`,{
+    method:'POST',headers:{'Content-Type':'application/json',Origin:started.url,'X-Studio':'local'},
+    body:JSON.stringify({op:'invalid_op',batchId:'missing'})
+  });
+  assert.equal(badBurstApply.status,400);
   const icon = await fetch(started.url+'/shibaraw.svg');
   assert.equal(icon.status,200);
   assert.match(icon.headers.get('content-type'), /^image\/svg\+xml/);
