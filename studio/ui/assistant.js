@@ -1,6 +1,17 @@
 import {autoLight,limits,presets,settings} from './color.js'
 import {genres} from './genres.js'
+import {personalize,preferenceGain,reviewStyle} from './preference.js'
 import {t,getLang} from './i18n.js'
+
+export const ASPECT_LABELS=['orig','3:2','16:9','4:5','1:1','4:3','2:3']
+export function formatControl(k,v){
+ if(k==='exposure')return (v>0?'+':'')+(v/100).toFixed(2)+' EV'
+ if(k==='straighten')return (v>0?'+':'')+(v/10).toFixed(1)+'°'
+ if(k==='cropZoom')return v+'%'
+ if(k==='shadowHue'||k==='highlightHue')return v+'°'
+ if(k==='cropAspect')return v===0?t('aspectOrig'):ASPECT_LABELS[v]
+ return (v>0?'+':'')+v
+}
 
 const labels=()=>({local:t('assistLocal'),codex:'Codex · '+t('assistVision'),agyVision:'Antigravity · '+t('assistVision'),agy:'Antigravity · '+t('assistStats')})
 const vision=id=>id==='codex'||id==='agyVision'
@@ -20,6 +31,13 @@ export function assistantPreference(el){
 function providerSelect(id,label,value){
  return `<label><span>${label}</span><select id="${id}" name="${id}">${Object.entries(labels()).map(([k,v])=>`<option value="${k}" ${value===k?'selected':''}>${v}</option>`).join('')}</select></label>`
 }
+function reviewDetails(result){
+ return (result.decisions||[]).map(({n,params})=>{
+   const controls=Object.entries(params).filter(([,v])=>v).map(([k,v])=>
+     `<span data-control="${k}">${t('tone_'+k)} <data value="${v}">${formatControl(k,v)}</data></span>`)
+   return `<details class="review-params" data-round="${n}"><summary>${t('assistParams',{n})}</summary>${controls.join('')||t('prefNeutral')}</details>`
+ }).join('')
+}
 export function assistantPanel(d,button,esc){
  const result=d.assistantResult
  const current=result&&result.base===d.base&&result.scope===d.maskScope&&result.mask===d.maskVersion&&JSON.stringify(result.params)===JSON.stringify(d.params)
@@ -31,8 +49,9 @@ export function assistantPanel(d,button,esc){
    <div class="assist-actions">${button('assist',t('assistGo'),'primary')}${button('agentCheck',t('assistCheck'))}</div>
    <small>${t('assistHint')}</small>
    ${current?`<div class="review-result" role="status"><b>${esc(result.summary)}</b><p>${esc(labels()[result.editor])} → ${esc(labels()[result.reviewer])}</p>${result.reason?`<p>${esc(result.reason)}</p>`:''}${result.history?.length?`<details><summary>${t('assistLog')}</summary>
+     ${result.strength?`<small>${t('assistStyleNote',{strength:result.strength})}</small>`:''}
      ${result.reviewer!=='local'?`<small>${t('assistScoreNote')}</small>`:''}
-     ${result.history.map(row=>`<p>${esc(row)}</p>`).join('')}</details>`:''}</div>`:''}
+     ${result.history.map(row=>`<p>${esc(row)}</p>`).join('')}${reviewDetails(result)}</details>`:''}</div>`:''}
  </section>`
 }
 async function request(data,signal){
@@ -101,7 +120,9 @@ function sample(canvas){
 }
 // Count new channel saturation at corresponding pixels, so clipping elsewhere cannot cancel it.
 // Overlapping 32 px neighborhoods catch compact highlights even across tile boundaries.
-export function highlightRisk(base,next){
+export function highlightRisk(base,next){return channelRisk(base,next,false)}
+export function shadowRisk(base,next){return channelRisk(base,next,true)}
+function channelRisk(base,next,shadow){
  if(!base||!next)return ''
  const {width:w,height:h,data}=next
  if(base.width!==w||base.height!==h)throw Error('Preview dimensions changed')
@@ -113,7 +134,9 @@ export function highlightRisk(base,next){
  for(let y=0,p=0;y<h;y++){
    for(let x=0;x<w;x++,p+=4){
      for(let k=0;k<3;k++){
-       const value=data[p+k],before=base.data[p+k]
+       // Mirror the low end. Reserve one code value for preview quantization.
+       const value=shadow?255-data[p+k]:data[p+k],before=shadow?255-base.data[p+k]:base.data[p+k]
+       if(shadow&&(value<254||(value===254&&before>251)))continue
        if(value<246||value<=before)continue
        if(value===255&&++hard[k]>=hardLimit)channels.add('RGB'[k])
        if(before>=246&&value<252)continue
@@ -149,17 +172,44 @@ function localReview(best,next,genre,attempt,currentParams){
  return {preferCandidate,delta,reason:t('assistTechnical',{black:b.blackPct,white:b.whitePct})}
 }
 
-export async function optimize({params,render,proposal,review,rounds,signal}){
+function difference(from,to){
+ return Object.fromEntries(Object.keys(to).filter(k=>to[k]!==from[k]).map(k=>[k,to[k]-from[k]]))
+}
+
+// Quality vetoes happen before review. In a safe pair, the style vote can outweigh
+// the review only for a material improvement. Never compare scores from different rounds.
+export function decidePair(verdict,before,after,gain,strength){
+ if(!strength||!gain)return verdict.preferCandidate
+ const loss=s=>s.blackPct+s.whitePct
+ const penalty=Math.max(-1,Math.min(1,loss(after)-loss(before)))
+ const model=verdict.preferCandidate?1:-1
+ const weight=.75*strength/100
+ const balance=model*(1-weight)+gain*weight-penalty*.5
+ return Math.abs(balance)<1e-8?verdict.preferCandidate:balance>0
+}
+
+export async function optimize({params,render,proposal,review,rounds,signal,preferences,strength=50}){
  if(![1,2,3].includes(rounds))throw Error('Invalid round limit')
+ if(!Number.isInteger(strength)||strength<0||strength>100)throw Error('Invalid preference strength')
+ if(!preferences?.count)strength=0
  signal?.throwIfAborted()
  const original=render(params)
  let best=original,kept=0
  const first=await proposal(original)
  let delta=first.delta,reason=first.reason||'',lastReason=''
+ const alternatives=[{n:0,params}]
+ // Track the proposal before applying taste. Reapply once per round, without
+ // adding the same correction to a version that already contains it.
+ let rawBest=params,rawAnchor=params
+ const decisions=[]
  const history=[],seen=new Set([JSON.stringify(params)])
  for(let n=1;n<=rounds;n++){
    signal?.throwIfAborted()
-   let candidate,frame,risk='',reductions=0
+   if(n>1&&!Object.values(delta).some(Boolean))break
+   const raw=adjust(rawAnchor,delta)
+   const styled=strength?personalize(raw,preferences,strength):raw
+   delta=difference(params,styled)
+   let candidate,frame,risk='',dark='',reductions=0,lift=0
    for(;;){
      candidate=adjust(params,delta)
      const key=JSON.stringify(candidate)
@@ -168,11 +218,27 @@ export async function optimize({params,render,proposal,review,rounds,signal}){
      frame=render(candidate)
      const channels=highlightRisk(original.highlights,frame.highlights)||
        (original!==best&&highlightRisk(best.highlights,frame.highlights))
-     if(!channels)break
-     risk=channels
+     const shadows=shadowRisk(original.highlights,frame.highlights)||
+       (original!==best&&shadowRisk(best.highlights,frame.highlights))
+     if(!channels&&!shadows)break
+     if(shadows){
+       dark=shadows
+       // Repair the low end first, preserving the intended color and contrast.
+       if(!channels&&lift<12&&candidate.shadows<100){
+         const extra=Math.min(lift||3,100-candidate.shadows)
+         lift+=extra
+         delta={...delta,shadows:(delta.shadows||0)+extra}
+         continue
+       }
+     }
+     if(channels)risk=channels
      if(reductions>=4){frame=null;break}
      delta=soften(delta)
      reductions++
+   }
+   if(dark){
+     lastReason=t(frame?'assistShadowReduced':'assistShadowKept',{n,channels:dark})
+     history.push(lastReason)
    }
    if(risk){
      lastReason=t(frame?'assistHighlightReduced':'assistHighlightKept',{n,channels:risk,reductions})
@@ -183,31 +249,43 @@ export async function optimize({params,render,proposal,review,rounds,signal}){
      const blocked=t('assistBlocked',{n})
      history.push(blocked)
      lastReason=blocked
-     delta=soften(delta)
+     rawAnchor=rawBest
+     delta=soften(difference(rawBest,raw))
      continue
    }
    const verdict=await review(best,frame,n,delta,params)
    signal?.throwIfAborted()
-   const accepted=verdict.preferCandidate
+   const gain=strength?preferenceGain(params,candidate,preferences):0
+   const accepted=decidePair(verdict,best.stats,frame.stats,gain,strength)
+   const override=accepted!==verdict.preferCandidate
+   const explanation=override?t(accepted?'assistStyleWin':'assistStyleKeep')+' '+verdict.reason:verdict.reason
+   decisions.push({n,params:candidate,accepted,model:verdict.preferCandidate,gain,score:verdict.score,dark,risk})
+   alternatives.push({n,params:candidate})
    const score=verdict.score==null?'':` · ${verdict.score}/100`
-   history.push(t(accepted?'assistAccept':'assistReject',{n})+score+' · '+verdict.reason)
-   if(verdict.reason)lastReason=verdict.reason
-   if(accepted){best=frame;params=candidate;kept=n;if(verdict.reason)reason=verdict.reason}
+   const match=strength?' · '+t(gain>0?'assistCloser':gain<0?'assistFurther':'assistSame'):''
+   history.push(t(accepted?'assistAccept':'assistReject',{n})+score+match+' · '+explanation)
+   if(explanation)lastReason=explanation
+   // Carry safety changes forward. The next delta is relative to the reviewer's
+   // winner, even if the combined decision kept the other frame.
+   const rawCandidate=strength?adjust(raw,difference(styled,candidate)):candidate
+   rawAnchor=verdict.preferCandidate?rawCandidate:rawBest
+   if(accepted){best=frame;params=candidate;rawBest=rawCandidate;kept=n;if(explanation)reason=explanation}
    delta=verdict.delta
  }
- return {params,kept,history,reason:kept?reason:(lastReason||reason),summary:kept?t('assistWinner',{n:kept}):t('assistKeep')}
+ return {params,kept,history,alternatives,decisions,strength,reason:kept?reason:(lastReason||reason),summary:kept?t('assistWinner',{n:kept}):t('assistKeep')}
 }
 
-export async function runAssistant(target,preview){
+export async function runAssistant(target,preview,preferences,strength=50){
  const {gradeProvider:editor,gradeReviewer:reviewer,gradeRounds:rounds}=prefs
  if(![1,2,3].includes(rounds))throw Error('Invalid round limit')
  const {d,state,ask}=target
  const genre=Object.hasOwn(genres,d.genre??state.genre)?(d.genre??state.genre):'general'
  const providers=new Set([editor,reviewer])
+ const style=vision(reviewer)?reviewStyle(preferences,strength):undefined
  const count=Number(editor!=='local')+(reviewer==='local'?0:rounds)
  const consent=[t('assistConsentMax',{count}),providers.has('codex')&&t('assistConsent'),
     providers.has('agyVision')&&t('assistAgyConsent'),
-    providers.has('agy')&&t('assistStatsConsent')].filter(Boolean).join('\n')
+    providers.has('agy')&&t('assistStatsConsent'),style&&t('assistStyleConsent',{strength})].filter(Boolean).join('\n')
  if(count&&!await ask(consent))return
  const progress=document.createElement('dialog'),controller=new AbortController()
  progress.innerHTML=`<p>${t('assistWorking')}</p><button>${t('cancel')}</button>`
@@ -217,11 +295,11 @@ export async function runAssistant(target,preview){
  const call=(provider,frame,previous)=>{
    const encode=f=>({stats:f.stats,image:vision(provider)?f.jpeg():undefined})
    return request({provider,consent:true,lang:getLang(),genre,...encode(frame),
-     incumbent:previous?encode(previous):undefined},controller.signal)
+     incumbent:previous?encode(previous):undefined,style:previous?style:undefined},controller.signal)
  }
  try{
    const result=await optimize({
-     params:d.params,render:p=>sample(preview(p)),rounds,signal:controller.signal,
+     params:d.params,render:p=>sample(preview(p)),rounds,signal:controller.signal,preferences,strength,
      proposal:f=>editor==='local'?localGrade(f.data,genre,d.params):call(editor,f),
      review:(best,frame,n,attempt,cur)=>{
        progress.querySelector('p').textContent=t('assistProgress',{n,rounds})

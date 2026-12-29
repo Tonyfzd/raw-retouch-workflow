@@ -5,6 +5,7 @@ import { dirname, join, parse } from 'node:path';
 import { createHash } from 'node:crypto';
 import { hash } from './process.js';
 import { settings } from './ui/color.js';
+import { validateXmpStructure } from './xmp-structure.js';
 import { toSidecarXmp, mergeSidecarXmp } from './ui/xmp.js';
 
 const sha256Text = text => createHash('sha256').update(text, 'utf8').digest('hex');
@@ -25,19 +26,50 @@ const labelOf = (mark, includeLabel) => {
   return mark === 'edit' ? 'Green' : mark === 'skip' ? 'Red' : '';
 };
 
+const MAX_ADJACENT_XMP_BYTES = 262144;
+const UTF8_STRICT_DECODER = new TextDecoder('utf-8', {fatal:true});
+
 async function readAdjacentXmp(sourcePath) {
-  if (typeof sourcePath !== 'string' || !sourcePath) return null;
-  const candidate = join(dirname(sourcePath), parse(sourcePath).name + '.xmp');
-  try {
-    const st = await lstat(candidate);
-    if (!st.isFile() || st.size === 0 || st.size > 262144) return null;
-    const text = await readFile(candidate, 'utf8');
-    if (/<!DOCTYPE|<!ENTITY/i.test(text)) return null;
-    return { text, sha256: sha256Text(text) };
-  } catch (err) {
-    if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return null;
-    return null;
+  if (!sourcePath) return null;
+  const stem = join(dirname(sourcePath),parse(sourcePath).name);
+  for (const ext of process.platform==='win32'?['.xmp']:['.xmp','.XMP']) {
+    const candidate = stem + ext;
+    try {
+      const st = await lstat(candidate);
+      if (!st.isFile() || !st.size || st.size > MAX_ADJACENT_XMP_BYTES) return {status:'unsupported'};
+      const bytes = await readFile(candidate);
+      const sha256 = createHash('sha256').update(bytes).digest('hex');
+      try {
+        const text = UTF8_STRICT_DECODER.decode(bytes);
+        return validateXmpStructure(text).ok ? {text,sha256,status:'ok'} : {sha256,status:'invalid'};
+      } catch { return {sha256,status:'invalid'}; }
+    } catch (err) {
+      if (err.code !== 'ENOENT') return {status:'unreadable'};
+    }
   }
+  return null;
+}
+
+async function liveHash(path) {
+  try {
+    const before = await lstat(path);
+    if (!before.isFile()) return null;
+    const sha = await hash(path);
+    const after = await lstat(path);
+    return after.ino === before.ino && after.size === before.size && after.mtimeMs === before.mtimeMs ? sha : null;
+  } catch { return null; }
+}
+
+function selectionDigest(project,mark) {
+  const frames = project.items.filter(f=>mark==='all'||f.mark===mark).map(f=>{
+    const chosen=f.versions?.[f.choice];
+    return [f.id,f.name,f.source,f.mark,f.stars,f.choice,chosen?.file,chosen?.qa?.grade];
+  });
+  return sha256Text(JSON.stringify([project.id,project.name,project.genre,frames]));
+}
+
+function staleReview() {
+  return Object.assign(Error('SIDECAR_STALE · 请重新预检 / Review the sidecars again'),{code:'SIDECAR_STALE'});
 }
 
 function collectStems(frames) {
@@ -54,9 +86,11 @@ export async function planLightroomSync(project, options = {}) {
   const markFilter = options.mark === 'all' ? 'all' : 'edit';
   const includeLabel = Boolean(options.includeLabel);
   const mergeExisting = options.mergeExisting !== false;
+  const skipUnmergeable = mergeExisting && options.skipUnmergeable === true;
   const checkAdjacent = options.checkAdjacent !== false;
   const computeHash = Boolean(options.computeHash);
   const includeXml = Boolean(options.includeXml);
+  const selection = selectionDigest(project,markFilter);
 
   const matched = project.items.filter(f => markFilter === 'all' || f.mark === markFilter);
   collectStems(matched);
@@ -75,16 +109,14 @@ export async function planLightroomSync(project, options = {}) {
     const stars = Number.isInteger(f.stars) && f.stars >= 0 && f.stars <= 5 ? f.stars : 0;
     if (stars > 0) withRating++;
 
-    let sourceSha256 = f.recovery?.sourceSha256 || null;
-    if (!sourceSha256 && computeHash && f.source) {
-      try {
-        const st = await lstat(f.source);
-        if (st.isFile()) sourceSha256 = await hash(f.source);
-      } catch { /* Source may be offline during dry-run. */ }
-    }
-    const versionSha256 = (f.delivery?.engine === f.choice && f.delivery?.sourceSha256)
+    const sourceSha256 = computeHash ? await liveHash(f.source) : f.recovery?.sourceSha256;
+    const versionSha256 = computeHash && chosen?.file ? await liveHash(chosen.file)
+      : (f.delivery?.engine === f.choice && f.delivery?.sourceSha256)
       || chosen?.qa?.psReturn?.sourceSha256
       || null;
+    if (computeHash && (!sourceSha256 || (chosen?.file && !versionSha256))) {
+      throw Error('无法校验原片或选中版本 / Cannot verify source or selected version');
+    }
 
     const label = labelOf(f.mark, includeLabel);
     const meta = {
@@ -102,11 +134,13 @@ export async function planLightroomSync(project, options = {}) {
       existingXmpSha256 = adjacent.sha256;
       if (mergeExisting) {
         try {
+          if (!adjacent.text) throw Error('Unsupported XMP');
           const merged = mergeSidecarXmp(adjacent.text, gradeParams, meta);
+          if (!validateXmpStructure(merged.xml).ok) throw Error('Invalid merged XMP');
           xml = merged.xml;
           conflicts = merged.conflicts;
-        } catch (err) {
-          warning = `现有 XMP 无法合并，已回退为全新 Sidecar: ${err?.message || '格式无效'}`;
+        } catch {
+          warning = '无法安全合并已有 XMP / Cannot safely merge existing XMP';
           warningCount++;
           xml = toSidecarXmp(gradeParams, meta);
         }
@@ -118,6 +152,7 @@ export async function planLightroomSync(project, options = {}) {
       xml = toSidecarXmp(gradeParams, meta);
     }
 
+    const skipped = skipUnmergeable && Boolean(warning);
     items.push({
       frame: f.id,
       name: f.name,
@@ -128,21 +163,32 @@ export async function planLightroomSync(project, options = {}) {
       ...(label && { label }),
       version: f.choice,
       hasGrade,
+      ...(hasGrade && chosen?.qa?.grade?.mask?.scope && {localGradeScope:chosen.qa.grade.mask.scope}),
       gradeKeys,
       ...(hasGrade && { params: gradeParams }),
       ...(sourceSha256 && { sourceSha256 }),
       ...(versionSha256 && { versionSha256 }),
       hasExistingXmp: Boolean(adjacent),
+      ...(adjacent && {existingXmpStatus:adjacent.status}),
       ...(existingXmpSha256 && { existingXmpSha256 }),
       ...(warning && { warning }),
       conflicts,
-      xmpSha256: sha256Text(xml),
-      ...(includeXml && { xml })
+      ...(skipped ? {skipped:true} : {xmpSha256:sha256Text(xml), ...(includeXml && {xml})})
     });
   }
 
+  if (selection !== selectionDigest(project,markFilter)) throw staleReview();
+  // Hash the same public summary independently of whether XML is requested.
+  const planDigest = computeHash ? sha256Text(JSON.stringify([
+    selection,markFilter,includeLabel,mergeExisting,checkAdjacent,skipUnmergeable,
+    items.map(({xml,...item})=>item)
+  ])) : undefined;
   return {
     projectId: project.id,
+    planDigest,
+    blocked: warningCount > 0 && (!skipUnmergeable || warningCount === items.length),
+    skipUnmergeable,
+    skippedCount: skipUnmergeable ? warningCount : 0,
     projectName: project.name,
     genre: project.genre ?? 'general',
     mark: markFilter,
@@ -160,11 +206,18 @@ export async function planLightroomSync(project, options = {}) {
 
 export async function exportSidecarBundle(project, outDir, options = {}) {
   const plan = await planLightroomSync(project, { ...options, computeHash: true, includeXml: true });
-  if (!plan.total) throw Error('没有可导出的照片 / No frames matched for Lightroom XMP export');
+  if (options.planDigest !== undefined && (options.planDigest !== plan.planDigest || plan.blocked)) throw staleReview();
+  if (plan.total === plan.skippedCount) throw Error('没有可导出的照片 / No frames matched for Lightroom XMP export');
 
   await mkdir(outDir);
   const manifestItems = [];
+  const skipped = [];
   for (const item of plan.items) {
+    if (item.skipped) {
+      const {frame,sidecarName,warning,existingXmpStatus}=item;
+      skipped.push({frame,sidecarName,warning,existingXmpStatus});
+      continue;
+    }
     const file = join(outDir, item.sidecarName);
     await writeFile(file, item.xml, { encoding: 'utf8', flag: 'wx' });
     const verifiedSha = await hash(file);
@@ -175,6 +228,7 @@ export async function exportSidecarBundle(project, outDir, options = {}) {
 
   const manifest = {
     format: 'ShibaRAW-sidecar-sync',
+    planDigest: plan.planDigest,
     version: 1,
     created: new Date().toISOString(),
     projectName: plan.projectName,
@@ -183,9 +237,10 @@ export async function exportSidecarBundle(project, outDir, options = {}) {
     includeLabel: plan.includeLabel,
     mergeExisting: plan.mergeExisting,
     count: manifestItems.length,
-    withGrade: plan.withGrade,
-    withRating: plan.withRating,
-    existingCount: plan.existingCount,
+    withGrade: manifestItems.filter(item=>item.hasGrade).length,
+    withRating: manifestItems.filter(item=>item.stars>0).length,
+    existingCount: manifestItems.filter(item=>item.hasExistingXmp).length,
+    ...(skipped.length && {skipped}),
     conflictCount: plan.conflictCount,
     ...(plan.warningCount && { warningCount: plan.warningCount }),
     note: 'Isolated non-destructive Lightroom XMP Sidecar batch. Review conflicts before copying beside RAW files or importing via lightroom-mcp.',

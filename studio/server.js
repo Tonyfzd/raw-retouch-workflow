@@ -21,6 +21,7 @@ import { installed } from '../subject/model.js';
 import { Book, supported } from './book.js';
 import { ProfileStore } from './profile.js';
 import { learnTaste } from './taste.js';
+import { preferenceSummary } from './ui/preference.js';
 import { planLightroomSync, exportSidecarBundle } from './sidecar.js';
 import { WorkflowStore, planWorkflow, executeWorkflow } from './workflow.js';
 import { planConsistencyAlignment, applyConsistencyAlignment } from './consistency.js';
@@ -69,7 +70,7 @@ function overlapsDir(a,b){
   return na===nb||na.startsWith(nb+sep)||nb.startsWith(na+sep);
 }
 
-const STUDIO_API_VERSION=4;
+const STUDIO_API_VERSION=6;
 const ui=join(import.meta.dirname,'ui');
 async function body(req){
   let text='';
@@ -130,7 +131,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         res.setHeader('Content-Type','image/svg+xml');
         return res.end(await readFile(join(ui,'shibaraw.svg')));
       }
-      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/assistant.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/delivery.js','/brands.js','/xmp.js','/quad.js','/source.js','/cull-preview.js'].includes(path)){
+      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/assistant.js','/preference.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/delivery.js','/brands.js','/xmp.js','/quad.js','/source.js','/cull-preview.js'].includes(path)){
         res.setHeader('Content-Type',(path==='/'?'text/html':path.endsWith('.css')?'text/css':'text/javascript')+'; charset=utf-8');
         return res.end(await readFile(join(ui,path==='/'?'index.htm':path.slice(1))));
       }
@@ -164,13 +165,19 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
           });
           return send(res,plan);
         }
-        if(path==='/taste')return send(res,learnTaste(book.data.projects,profiles.list(),q('genre')||p?.genre||'general'));
+        if(path==='/taste'){
+          const genre=q('genre')||p?.genre||'general';
+          const taste=learnTaste(book.data.projects,profiles.list(),genre);
+          return send(res,{...taste,preferences:preferenceSummary(book.data.projects,genre)});
+        }
         if(path==='/sidecar-plan'){
           if(!p)throw Error('请先选择项目');
           const plan=await planLightroomSync(p,{
+            computeHash:true,
             mark:q('mark')==='all'?'all':'edit',
             includeLabel:q('includeLabel')==='1',
-            mergeExisting:q('mergeExisting')!=='0'
+            mergeExisting:q('mergeExisting')!=='0',
+            skipUnmergeable:q('skipUnmergeable')==='1'
           });
           return send(res,plan);
         }
@@ -364,20 +371,31 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         return send(res,{id:project?.id||'',...summary,profiles:profiles.list()});
       }else if(a.op==='exportSidecar'){
         if(!p)throw Error('请先选择项目');
+        if(typeof a.planDigest!=='string'||!/^[a-f0-9]{64}$/.test(a.planDigest)){
+          res.statusCode=409;
+          return send(res,{code:'SIDECAR_STALE',error:'SIDECAR_STALE · 请先预检 / Review sidecars first'});
+        }
         if(projectLocks.has(p.id))throw Error('该项目正在执行导出或归档操作，请稍候');
         book.assertEditable(p);
         projectLocks.add(p.id);
         try{
           const outDir=join(root,p.id,'sidecar-'+randomUUID());
           const exported=await exportSidecarBundle(p,outDir,{
+            planDigest:a.planDigest,
             mark:a.mark==='all'?'all':'edit',
             includeLabel:Boolean(a.includeLabel),
-            mergeExisting:a.mergeExisting!==false
+            mergeExisting:a.mergeExisting!==false,
+            skipUnmergeable:a.skipUnmergeable===true
           });
           if(!Array.isArray(p.sidecars))p.sidecars=[];
-          p.sidecars.unshift({dir:exported.dir,count:exported.count,conflictCount:exported.conflictCount,created:Date.now()});
+          p.sidecars.unshift({dir:exported.dir,count:exported.count,mergeExisting:exported.manifest.mergeExisting,
+            skippedCount:exported.manifest.skipped?.length||0,conflictCount:exported.conflictCount,created:Date.now()});
           book.save();
           return send(res,{id:p.id,...exported});
+        }catch(err){
+          if(err.code!=='SIDECAR_STALE')throw err;
+          res.statusCode=409;
+          return send(res,{code:err.code,error:err.message});
         }finally{projectLocks.delete(p.id);}
       }else if(a.op==='saveWorkflow'){
         const saved=workflows.save(a.workflow||a);

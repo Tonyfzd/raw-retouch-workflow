@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, copyFil
 import { copyFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { dirname, join, parse, resolve } from 'node:path';
 import { genres } from './ui/genres.js';
+import { makePreference } from './ui/preference.js';
 import { settings, hasTone, hasCrop } from './ui/color.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
@@ -410,6 +411,12 @@ export class Book {
     else if(a.op==='genre'){
       if(typeof a.genre!=='string'||!Object.hasOwn(genres,a.genre))throw Error('Unknown QA genre');
       p.genre=a.genre;
+    }else if(a.op==='setPreference'){
+      const f=get(p.items,a.frame);
+      if(f.mark==='skip')throw Error('已跳过的照片不参与偏好学习');
+      f.preference=makePreference(a.genre,a.preferred,a.other);
+    }else if(a.op==='clearPreference'){
+      delete get(p.items,a.frame).preference;
     }else if(a.op==='rename'){
       const name=typeof a.name==='string'?a.name.trim().slice(0,80):'';
       if(!name)throw Error('请输入项目名称');
@@ -753,7 +760,8 @@ export class Book {
     const {paused,rev}=this.data;
     if(!p)return {projects,paused,rev};
     const items=p.items.map(f=>{
-      const {source,delivery,thumb,preview,versions,analysis,candidate,recovery,photoshop,...rest}=f;
+      const {source,delivery,thumb,preview,versions,analysis,candidate,recovery,photoshop,preference,...rest}=f;
+      if(preference)rest.preferenceGenre=preference.genre;
       const a=analysis&&{...analysis,signature:undefined};
       return {...rest,raw:isRaw(source),analysis:a,candidate:candidate?.info,recovery:recovery?.method,
         photoshop:photoshop?{version:photoshop.version,returned:photoshop.returned,time:photoshop.time}:null,

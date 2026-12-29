@@ -133,7 +133,20 @@ External modes require a signed-in CLI on PATH or trusted absolute paths in `SHI
 
 Choose a reviewer and a limit of one to three rounds. The editor proposes a grade once. Each reviewer compares the candidate with the retained preview and suggests the next adjustment. Only the winning parameters go to the full-resolution queue. If nothing improves, the draft is preserved. Open **Review details** to see the decisions.
 
-Both roles default to offline processing. Before review, Studio compares each RGB channel with the initial and retained previews. For new localized highlights or clipping it halves the proposed change up to four times, then keeps the earlier grade if needed. This check uses no external calls. Vision reviewers compare the retained version on the left with the candidate on the right. Pairwise decisions determine the winner. Scores are specific to each review. Check noise, highlights and detail at full resolution afterwards.
+Both roles default to offline processing. Before review, Studio compares each RGB channel with the initial and retained previews. For new localized highlights or clipping it halves the proposed change up to four times, then keeps the earlier grade if needed. This check uses no external calls. Vision reviewers compare the retained version on the left with the candidate on the right. Scores are specific to each review. Check noise, highlights and detail at full resolution afterwards.
+
+## Compare and learn (v2.4 preview)
+
+1. Grade a photo in whole-image mode, match a reference or run **Auto retouch**. Open **Compare & learn** and choose two versions. The current draft, base image, starting grade and reviewed rounds from the latest run are available. Duplicate looks are merged. Round history lasts for this page session.
+2. Choose **Prefer A** or **Prefer B**. The draft, pick status and delivery stay unchanged. Each photo gets one vote. Vote again to replace it or select **Undo vote** to remove it. Skipped photos are excluded.
+3. Set **Preference strength** for the same genre in whole-image mode. At 0%, **My Style** ignores votes but can still use saved profiles and selected grades. 50% is standard. 100% prioritizes your choices within per-control limits.
+4. Enable **Use these preferences for Auto retouch** to apply this strength every round. The switch defaults to off. Both controls last for the page session per genre. Each round applies the preference once to the underlying proposal, including after a rejected candidate. Batch workflows are unchanged.
+
+**Alpha 2 review** checks RGB shadows as well as highlights against the initial and retained previews. Studio lifts shadows or reduces the adjustment before review and skips candidates that remain unsafe. For eligible candidates it combines the reviewer’s choice, change in preference fit and change in clipping. At maximum strength, preference fit accounts for up to 75% of the combined reviewer and preference weight. Review details show nonzero settings and flag any override. Repeated looks or an empty next adjustment can end a run early. Check full-resolution results separately.
+
+After confirmation, vision reviewers can receive preference strength and directions for basic lighting and color controls. Exact targets, votes, curves and HSL goals stay local. Editors and stats-only reviewers receive no preference hints.
+
+The local catalog records the genre and winning values only for changed light, curve, basic color and HSL controls. Both previews use the current framing and split toning. Studio applies a bounded adjustment toward the median for each control within the genre. Expand the recommendation to see which available look has the closest settings. Ties show no recommendation. Voting history stays local. Authorized vision reviewers can see the adjusted preview.
 
 ## Subject review and MCP
 
@@ -172,6 +185,12 @@ For an existing MCP setup, add `RETOUCH_STUDIO = "1"` to the environment of `raw
 > Read my picks from the airshow project. Try refine on the first pick only. Review shadow chroma and wing edges under Airshow. Leave delivery unchanged.
 
 ### Engines and XMP
+
+Use **Delivery → Lightroom XMP Sync** to review ratings, labels and grading conflicts for picks. When preserving metadata, one unsupported sidecar (for example non-UTF-8, over 256 KiB or containing a DTD) blocks the batch by default. Fix the issue and review again, or skip only unsafe merges. See `skipped` in `sidecar-manifest.json` for omitted photos. If every photo is skipped, no bundle is created. Turning off preservation creates fresh sidecars for the entire batch without existing keywords or edits.
+
+Studio exports to a separate folder and leaves originals, adjacent XMP, embedded JPEG metadata and Lightroom catalogs untouched. Local masks do not transfer. Their grading controls apply globally, so verify the result in the target application.
+
+Studio HTTP clients must call `GET /sidecar-plan?id=…&mark=edit&includeLabel=0&mergeExisting=1&skipUnmergeable=0`, check `blocked` and review conflicts. Pass the resulting `planDigest` and matching options (boolean switches) to the `exportSidecar` operation on `POST /action`. A missing digest, stale review or blocked merge returns HTTP 409 `SIDECAR_STALE`. Review again before submitting. The read-only MCP preview cannot authorize export.
 
 The [adapter registry](../studio/engines.js) handles three local filters, two Z Process recipes and waifu2x. Adapters provide `id`, `provider`, `available` and `run({input,dir,model})`, returning `{file,warnings}` at the original dimensions in 16-bit RGB. Add translations, recipe allowlisting and tests for new adapters. Community files cannot register executables.
 
