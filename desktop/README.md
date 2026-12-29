@@ -55,6 +55,38 @@ Open **Models & Runtime → Verify offline package**. Keep the original installe
 - 仅用合成图完成 U2NetP + DRUNet DirectML + SCUNet DirectML 导出后正常关闭，连续五轮手动或脚本复测。可选用 `SHIBARAW_EXIT_DIAG=1` 记录退出阶段与活动资源。
 - 每轮自主退出、无残留进程，无需强制结束即可完成 NSIS 卸载。任一项失败不得发布。
 
+## GitHub artifact attestations / GitHub 构建证明
+
+The desktop workflow signs the installers, checksums and update manifest together on GitHub-hosted runners. A separate job checks the artifacts from the same run and issues SLSA build provenance on main or v2 tags. It cannot publish a release. Check the exact workflow, source ref and commit before running an installer. Use the tag for a tag build or `refs/heads/main` for a manual build.
+
+桌面构建完成后，独立任务会为安装包、校验文件和更新清单生成 GitHub 构建证明。请从可信的发布说明确认构建提交和引用，再用 GitHub CLI 逐个验证。以下示例用于从 main 手动构建的 Windows x64 候选包，在只包含这四个文件的下载目录运行。标签构建请改用对应的标签引用。
+
+```powershell
+$repo = 'Tonyfzd/raw-retouch-workflow'
+$commit = Read-Host 'Expected full build commit SHA'
+if ($commit -notmatch '^[0-9a-f]{40}$') { throw 'Invalid commit' }
+$files = @(Get-ChildItem -File -Filter 'ShibaRAW-*.exe')
+if ($files.Count -ne 2) { throw 'Expected Setup and Portable' }
+$files += Get-Item -ErrorAction Stop SHA256SUMS.txt, update-manifest.json
+foreach ($file in $files) {
+  gh attestation verify $file.FullName -R $repo --deny-self-hosted-runners --signer-workflow "$repo/.github/workflows/release-desktop.yml" --source-ref refs/heads/main --source-digest $commit
+  if ($LASTEXITCODE -ne 0) { throw "Verification failed for $file" }
+}
+```
+
+### Existing Windows v2.9.0-rc.1 downloads / 旧版下载
+
+The locally built RC1 files use a separate release-integrity statement. It checks the original four SHA-256 digests and the manifest, without claiming the binaries were built by Actions. To verify one of these files, run the following in its download directory.
+
+本机生成的 RC1 仅有单独的完整性核验流程，核对固定的四份摘要及更新清单。下例验证安装版，可替换为同一预发布版的便携包或清单文件。
+
+```powershell
+$repo = 'Tonyfzd/raw-retouch-workflow'
+gh attestation verify .\ShibaRAW-Setup-2.9.0-rc.1-x64.exe -R $repo --deny-self-hosted-runners --signer-workflow "$repo/.github/workflows/verify-rc1.yml" --source-ref refs/heads/main --predicate-type "https://github.com/$repo/attestations/release-integrity/v1"
+```
+
+[GitHub attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations) do not replace Windows Authenticode, Apple code signing, notarization or the release checks above. 正式版仍须单独通过平台签名与运行验收。
+
 ## Preparing offline updates / 准备离线更新
 
 From the repository root, set `TARGET_PLATFORM` to `win32` or `darwin`, set `RELEASE_VERSION` to the built version and run `node scripts/prepare-desktop-release.js`. If set, `RELEASE_CHANNEL` must match the version. The command checks filenames in `work/dist-desktop` before writing SHA256SUMS.txt and update-manifest.json. Windows requires Setup and Portable x64 executables. macOS requires a DMG and ZIP for both arm64 and x64. Keep other versions and platforms in separate directories. Verify publisher signatures separately.

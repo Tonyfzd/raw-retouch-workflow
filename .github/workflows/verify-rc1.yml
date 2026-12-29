@@ -1,0 +1,68 @@
+name: Verify and attest the existing Windows RC1 downloads
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      # These files were built locally. Do not issue SLSA build provenance for them.
+      - name: Verify exact release assets against locally validated SHA-256 digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir dist
+          cd dist
+          cat > ../pinned.sha256 <<'EOF'
+          fc161663fd4c65c8dc1b2a3eb6a45969a3763a92834fa6909454eab91775cb64  ShibaRAW-Portable-2.9.0-rc.1-x64.exe
+          fa4256db08e2bdf26dfdd6bde15d4b891d6b308c980522810ed6ea5de39cf541  ShibaRAW-Setup-2.9.0-rc.1-x64.exe
+          158b3ede7ac2a7d30195d2b54176b79d8d81072eeaaa2dafb6634223d4cb8ab8  SHA256SUMS.txt
+          94839a31de1e335e162b212bf3644d2e050c9e5bb0edbc4a9f7df5accf481810  update-manifest.json
+          EOF
+          gh release download v2.9.0-rc.1 -R "$GITHUB_REPOSITORY" \
+            -p 'ShibaRAW-Portable-2.9.0-rc.1-x64.exe' -p 'ShibaRAW-Setup-2.9.0-rc.1-x64.exe' \
+            -p SHA256SUMS.txt -p update-manifest.json
+          sha256sum --check --strict ../pinned.sha256
+          sha256sum --check --strict SHA256SUMS.txt
+          jq -e '.version == "2.9.0-rc.1" and .channel == "rc" and (.artifacts|length) == 2' update-manifest.json
+          jq -r '.artifacts[] | "\(.sha256)  \(.filename)"' update-manifest.json | diff - SHA256SUMS.txt
+      - name: Sign a release integrity statement
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: 'dist/*'
+          create-storage-record: false
+          predicate-type: https://github.com/Tonyfzd/raw-retouch-workflow/attestations/release-integrity/v1
+          predicate: |
+            {
+              "release": "https://github.com/Tonyfzd/raw-retouch-workflow/releases/tag/v2.9.0-rc.1",
+              "verification": "Matched pinned SHA-256 digests, published checksums and manifest.",
+              "origin": "Locally built Windows preview; no GitHub build provenance or Authenticode claim."
+            }
+      - name: Verify the signed statement for every subject
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          for file in dist/*; do
+            gh attestation verify "$file" -R "$GITHUB_REPOSITORY" --bundle "$BUNDLE" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/verify-rc1.yml" \
+              --predicate-type "https://github.com/$GITHUB_REPOSITORY/attestations/release-integrity/v1" \
+              --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+          done
+          cp "$BUNDLE" release-integrity.jsonl
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-rc1-integrity
+          path: release-integrity.jsonl
+          if-no-files-found: error
