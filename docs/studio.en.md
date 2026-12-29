@@ -186,6 +186,12 @@ For an existing MCP setup, add `RETOUCH_STUDIO = "1"` to the environment of `raw
 
 ### Engines and XMP
 
+Use **Delivery → Lightroom XMP Sync** to review ratings, labels and grading conflicts for picks. When preserving metadata, one unsupported sidecar (for example non-UTF-8, over 256 KiB or containing a DTD) blocks the batch by default. Fix the issue and review again, or skip only unsafe merges. See `skipped` in `sidecar-manifest.json` for omitted photos. If every photo is skipped, no bundle is created. Turning off preservation creates fresh sidecars for the entire batch without existing keywords or edits.
+
+Studio exports to a separate folder and leaves originals, adjacent XMP, embedded JPEG metadata and Lightroom catalogs untouched. Local masks do not transfer. Their grading controls apply globally, so verify the result in the target application.
+
+Studio HTTP clients must call `GET /sidecar-plan?id=…&mark=edit&includeLabel=0&mergeExisting=1&skipUnmergeable=0`, check `blocked` and review conflicts. Pass the resulting `planDigest` and matching options (boolean switches) to the `exportSidecar` operation on `POST /action`. A missing digest, stale review or blocked merge returns HTTP 409 `SIDECAR_STALE`. Review again before submitting. The read-only MCP preview cannot authorize export.
+
 The [adapter registry](../studio/engines.js) handles three local filters, two Z Process recipes and waifu2x. Adapters provide `id`, `provider`, `available` and `run({input,dir,model})`, returning `{file,warnings}` at the original dimensions in 16-bit RGB. Add translations, recipe allowlisting and tests for new adapters. Community files cannot register executables.
 
 A ShibaRAW airshow preset was imported into Lightroom Classic 15.2.1. Look up the UUID again by group and name after import, then read back the settings with `get_develop_preset`. The reverse mapping uses supported fields present in the exported preset. Matching settings do not imply identical rendering.

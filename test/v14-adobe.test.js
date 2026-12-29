@@ -418,11 +418,36 @@ test('Studio HTTP endpoints and MCP studio_sidecar_plan support batch XMP import
   assert.equal(mcpPlan.items[0].pickFlag, 'pick');
   assert.equal(JSON.stringify(mcpPlan).includes(root), false);
 
-  const exportRes = await post(`/action?id=${id}`, { op: 'exportSidecar', mark: 'edit', includeLabel: true, mergeExisting: true });
+  const digestRe = /^[0-9a-f]{64}$/;
+  assert.match(plan.planDigest, digestRe);
+  const { readdirSync } = await import('node:fs');
+  const listSidecars = () => readdirSync(root, { recursive: true })
+    .filter(f => /(?:sidecar-manifest\.json|\.xmp)$/i.test(String(f)));
+  const assertStale = async (body) => {
+    const res = await post(`/action?id=${id}`, body);
+    assert.equal(res.status, 409);
+    assert.equal((await res.json()).code, 'SIDECAR_STALE');
+    assert.deepEqual(listSidecars(), []);
+  };
+  await assertStale({ op: 'exportSidecar', mark: 'edit', includeLabel: true, mergeExisting: true });
+  const mark2Res = await post(`/action?id=${id}`, { op: 'mark', frame: f1.id, mark: 'edit', stars: 4 });
+  assert.equal(mark2Res.status, 200);
+  await assertStale({ op: 'exportSidecar', mark: 'edit', includeLabel: true, mergeExisting: true, planDigest: plan.planDigest });
+  const plan2Res = await fetch(`${url}/sidecar-plan?id=${id}&mark=edit&includeLabel=1`);
+  assert.equal(plan2Res.status, 200);
+  const plan2 = await plan2Res.json();
+  assert.equal(plan2.items[0].stars, 4);
+  assert.match(plan2.planDigest, digestRe);
+  assert.notEqual(plan2.planDigest, plan.planDigest);
+  await assertStale({ op: 'exportSidecar', mark: 'edit', includeLabel: false, mergeExisting: true, planDigest: plan2.planDigest });
+  const exportRes = await post(`/action?id=${id}`, {
+    op: 'exportSidecar', mark: 'edit', includeLabel: true, mergeExisting: true, planDigest: plan2.planDigest,
+  });
   assert.equal(exportRes.status, 200);
   const exported = await exportRes.json();
   assert.equal(exported.count, 1);
   assert.equal(existsSync(join(exported.dir, 'sidecar-manifest.json')), true);
+  assert.equal(exported.manifest.planDigest,plan2.planDigest);
 
   // Cache cleanup must preserve exported sidecar bundle
   await book.clearCache(p);

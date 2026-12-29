@@ -190,6 +190,12 @@ npm.cmd run studio:agent -- --open
 
 ### 引擎和 XMP
 
+在「交付 → Lightroom XMP 同步」检查要修照片的星级、色标和调色冲突。保留已有元数据时，无法安全合并的旁车（例如非 UTF-8、超过 256 KiB 或含 DTD）默认阻止整批导出。可修复后重新预检，也可只跳过异常照片，在 `sidecar-manifest.json` 的 `skipped` 中核对名单。全部跳过时不会生成空包。取消保留会为整批生成新旁车，已有关键词和其他编辑不会带入。
+
+导出只写独立目录，不改原片、原旁车或 JPEG 内嵌信息，也不自动更新 Lightroom 目录。局部蒙版无法传递，对应的参数会作用于全图。请在目标应用里核对效果。
+
+Studio HTTP 客户端需先调用 `GET /sidecar-plan?id=…&mark=edit&includeLabel=0&mergeExisting=1&skipUnmergeable=0`，检查 `blocked` 与冲突，再将返回的 `planDigest` 和相同选项（开关使用布尔值）传给 `POST /action` 的 `exportSidecar`。缺少摘要、预检失效或合并受阻时会返回 HTTP 409 `SIDECAR_STALE`，须重新预检并确认。只读 MCP 预览不能代替此步骤。
+
 [适配器表](../studio/engines.js) 管理三种本地滤镜、两种 Z Process 配方与 waifu2x。适配器实现 `id`、`provider`、`available` 和 `run({input,dir,model})`，返回 `{file,warnings}`。输出须保持原尺寸和 16 位 RGB。新增引擎还需补齐界面翻译、配方允许列表和测试。社区文件不能注册可执行程序。
 
 Lightroom Classic 15.2.1 实测可导入 ShibaRAW 航展预设。导入后按预设组与名称重新查询 UUID，再用 `get_develop_preset` 核对设置。反向导入以 Lightroom 实际保存的支持字段为准。参数一致不保证显影效果相同。

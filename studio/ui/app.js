@@ -505,7 +505,7 @@ function deliver(){
  <div class="toolbar">${btn('export',t('exportMissing',{n:rows.length-ready}),'primary',ready===rows.length?'disabled':'')}
  ${btn('pack',t('packVerify'),'',!rows.length||ready!==rows.length?'disabled':'')}${btn('sidecarSync',t('sidecarSyncBtn'),'',!state.items?.length?'disabled':'')}${btn('inventory',t('downloadInventory'))}${btn('verify',t('refreshVerify'))}</div></div>
  ${deliveryPanel({rows,prefs:{...deliveryPrefs,wmId:activeWatermarkId()},lang:getLang(),btn,esc,preview,firstFrame,watermarks:state.watermarks||[]})}
- ${(state.sidecars||[]).map((s,i)=>`<div class="panel"><b>${t('sidecarSnapshot',{n:s.count,time:new Date(s.created).toLocaleString()})}</b><p>${s.conflictCount?t('sidecarConflicts',{n:s.conflictCount}):t('sidecarNoConflicts')} · SHA-256 ✓</p><p>${esc(s.dir)}</p>${!i&&canReveal?btn('revealSidecar',t('openLatestFolder')):''}</div>`).join('')}
+ ${(state.sidecars||[]).map((s,i)=>`<div class="panel"><b>${t('sidecarSnapshot',{n:s.count,time:new Date(s.created).toLocaleString()})}</b><p>${s.mergeExisting===false?t('scNewBundle'):s.conflictCount?t('sidecarConflicts',{n:s.conflictCount}):t('sidecarNoConflicts')}${s.skippedCount?' · '+t('scSkipped',{n:s.skippedCount}):''} · SHA-256 ✓</p><p>${esc(s.dir)}</p>${!i&&canReveal?btn('revealSidecar',t('openLatestFolder')):''}</div>`).join('')}
  ${state.batches.map((b,i)=>`<div class="panel"><b>${t('batchSnapshot',{n:b.count,time:new Date(b.created).toLocaleString()})}</b>${b.options?`<p>${esc(b.options.sizes.map(n=>n||t('fullSize')).join(' · '))} · ${b.totalFiles} JPEG · SHA-256 ✓</p>`:''}<p>${esc(b.dir)}</p>${!i&&canReveal?btn('reveal',t('openLatestFolder')):''}</div>`).join('')}
  <div class="table">${rows.map(r=>`<div class="tr"><div><b>${esc(r.name)}</b><p>${titleOf(state.items[r.id-1],r.engine,E)} · ${r.ready?r.width+' × '+r.height:t('waitExport')}</p></div><em class="${r.ready?'done':'pending'}">${r.ready?t('statusReady'):t('statusMissing')}</em>
  ${btn('edit',t('changeVersion'),'',`data-value="${r.id}"`)}${r.ready?`<a href="${photo({id:r.id},'final')}" download>${t('download')}</a>`:'<span></span>'}</div>`).join('')||`<p>${t('deliverEmpty')}</p>`}</div>`
@@ -543,6 +543,72 @@ function walk(n){
  const idx=Math.max(0,Math.min(l.length-1,l.findIndex(f=>f.id===focus)+n))
  focus=l[idx].id;variant='';cullPreview=null;page=Math.floor(idx/pageSize);render()
  main.querySelector('.selected')?.scrollIntoView({block:'nearest'})
+}
+function openSidecarReview(){
+ const project=id
+ modal(`<small>LIGHTROOM CLASSIC · XMP SIDECAR</small><h2>${t('sidecarTitle')}</h2>
+  <p>${t('sidecarDesc')}</p>
+  <label class="dc-opt"><input type="checkbox" id="scIncludeLabel"><span>${t('sidecarIncludeLabel')}</span></label>
+  <label class="dc-opt"><input type="checkbox" id="scMergeExisting" checked><span>${t('sidecarMergeExisting')}</span></label>
+  <div id="scSkipRow" hidden><label class="dc-opt"><input type="checkbox" id="scSkip"><span>${t('scSkip')}</span></label></div>
+  <div id="scReview" aria-live="polite"></div>
+  <div class="row"><button type="button" class="primary" id="scConfirm" disabled>${t('sidecarExportBtn')}</button>
+  <button type="button" id="scRefresh">${t('scRefresh')}</button>${btn('close',t('cancel'))}</div>`)
+ const panel=$('#scReview'),confirm=$('#scConfirm'),refreshPlan=$('#scRefresh')
+ const label=$('#scIncludeLabel'),merge=$('#scMergeExisting'),skip=$('#scSkip'),skipRow=$('#scSkipRow')
+ const current=()=>panel.isConnected&&dialog.open&&id===project
+ let review=null,serial=0
+ async function update(){
+  const request=++serial
+  review=null
+  confirm.disabled=true
+  refreshPlan.disabled=true
+  panel.textContent=t('scChecking')
+  if(!merge.checked){skip.checked=false;skipRow.hidden=true}
+  const options={mark:'edit',includeLabel:label.checked,mergeExisting:merge.checked,skipUnmergeable:skip.checked}
+  try{
+   const plan=await api(path('sidecar-plan')+'&mark=edit&includeLabel='+Number(options.includeLabel)
+    +'&mergeExisting='+Number(options.mergeExisting)+'&skipUnmergeable='+Number(options.skipUnmergeable))
+   if(!current()||request!==serial)return
+   skipRow.hidden=!plan.warningCount&&!skip.checked
+   const rows=plan.items.filter(x=>x.warning||x.conflicts.length||x.localGradeScope)
+    .map(x=>{
+     const notes=x.warning?[t('scUnreadable')]:x.conflicts.map(c=>c.key+' '+String(c.existing).slice(0,80)+' → '+c.incoming)
+     if(x.skipped)notes.unshift(t('scSkipped',{n:1}))
+     else if(x.localGradeScope)notes.push(t('scLocal'))
+     return `<li><code>${esc(x.sidecarName)}</code> — ${esc(notes.join(' · '))}</li>`
+    }).join('')
+   panel.innerHTML=`<p><b>${t('sidecarSummary',{total:plan.total,graded:plan.withGrade,rated:plan.withRating,existing:plan.existingCount})}</b></p>
+    ${plan.items.some(x=>/\.jpe?g$/i.test(x.name))?`<p>${t('scJpeg')}</p>`:''}
+    ${plan.skippedCount?`<p class="warn">${t('scPartial',{n:plan.skippedCount,out:plan.total-plan.skippedCount})}</p>`
+     :plan.warningCount?`<p class="warn">${t('scWarnings',{n:plan.warningCount})}</p>`:''}
+    ${!options.mergeExisting&&plan.existingCount?`<p class="warn">${t('scFresh')}</p>`:''}
+    ${plan.conflictCount?`<p class="warn">${t('sidecarConflicts',{n:plan.conflictCount})}</p>`:options.mergeExisting&&!plan.warningCount?`<p>${t('sidecarNoConflicts')}</p>`:''}
+    ${rows?`<ul class="dc-notes">${rows}</ul>`:''}`
+   if(plan.total&&plan.planDigest&&!plan.blocked){
+    review={...options,planDigest:plan.planDigest}
+    confirm.disabled=false
+   }
+  }catch(e){if(current()&&request===serial)panel.textContent=e.message}
+  finally{if(current()&&request===serial)refreshPlan.disabled=false}
+ }
+ label.onchange=merge.onchange=skip.onchange=refreshPlan.onclick=update
+ confirm.onclick=async()=>{
+  if(!current()||!review||confirm.disabled)return
+  confirm.disabled=label.disabled=merge.disabled=skip.disabled=refreshPlan.disabled=true
+  const approved=review
+  review=null
+  try{
+   const res=await action('exportSidecar',approved)
+   if(current())dialog.close()
+   toast(t('sidecarExported',{n:res.count}))
+  }catch(e){
+   if(!current())return
+   panel.textContent=e.message.includes('SIDECAR_STALE')?t('scStale'):e.message
+   label.disabled=merge.disabled=skip.disabled=refreshPlan.disabled=false
+  }
+ }
+ return update()
 }
 async function dispatch(op,value,el=null){
  const f=get()
@@ -1054,25 +1120,7 @@ async function dispatch(op,value,el=null){
   return toast(t('photoshopQueued'))
  }
  if(op==='revealPs')return action('revealPs',{frame:focus,version:variant})
- if(op==='sidecarSync'){
-  const plan=await api(path('sidecar-plan')+'&mark=edit&mergeExisting=1')
-  const conflictRows=(plan.items||[]).filter(x=>x.conflicts?.length).slice(0,8)
-   .map(x=>`<li><code>${esc(x.sidecarName)}</code>: ${esc(x.conflicts.map(c=>c.key).join(', '))}</li>`).join('')
-  return modal(`<small>LIGHTROOM CLASSIC · XMP SIDECAR</small><h2>${t('sidecarTitle')}</h2>
-   <p>${t('sidecarDesc')}</p>
-   <p><b>${t('sidecarSummary',{total:plan.total,graded:plan.withGrade,rated:plan.withRating,existing:plan.existingCount})}</b></p>
-   ${plan.conflictCount?`<p class="warn">${t('sidecarConflicts',{n:plan.conflictCount})}</p><ul class="dc-notes">${conflictRows}</ul>`:`<p>${t('sidecarNoConflicts')}</p>`}
-   <label class="dc-opt"><input type="checkbox" id="scIncludeLabel" name="scIncludeLabel"><span>${t('sidecarIncludeLabel')}</span></label>
-   <label class="dc-opt"><input type="checkbox" id="scMergeExisting" name="scMergeExisting" checked><span>${t('sidecarMergeExisting')}</span></label>
-   <div class="row">${btn('confirmSidecar',t('sidecarExportBtn'),'primary',plan.total?'':'disabled')}${btn('close',t('cancel'))}</div>`)
- }
- if(op==='confirmSidecar'){
-  const includeLabel=Boolean($('#scIncludeLabel')?.checked)
-  const mergeExisting=$('#scMergeExisting')?.checked!==false
-  const res=await action('exportSidecar',{mark:'edit',includeLabel,mergeExisting})
-  dialog.close()
-  return toast(t('sidecarExported',{n:res.count}))
- }
+ if(op==='sidecarSync')return openSidecarReview()
  if(op==='export'||op==='pack'||op==='reveal'||op==='revealSidecar')return action(op)
  render()
 }

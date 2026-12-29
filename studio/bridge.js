@@ -80,6 +80,8 @@ export function handleStudio(book,body){
       withRating:plan.withRating,
       existingCount:plan.existingCount,
       conflictCount:plan.conflictCount,
+      warningCount:plan.warningCount,
+      blocked:plan.blocked,
       items:slice(plan.items).map(item=>({
         ...item,
         conflicts:(item.conflicts||[]).map(c=>({
