@@ -7,9 +7,10 @@ import { toXmp, fromXmp, exportRecipe, parseRecipe, GENRES } from './xmp.js'
 import { t } from './i18n.js'
 import { assistantPanel, runAssistant, checkAssistant, assistantPreference, selectRoles, highlightRisk, shadowRisk, ASPECT_LABELS, formatControl as fmt } from './assistant.js'
 import { comparePreference, personalize } from './preference.js'
-import { applyRegionEdits, hasActiveRegionEdits, normalizeRegionList } from './regions.js'
-import { regionToolbarHtml, regionPanelHtml, mountRegionOverlay, paintRegionOverlay, handleRegionCommand, handleRegionInput, cloneRegions } from './region-editor.js'
-import { previewRegionsWithPending } from './region-review.js'
+import { applyRegionEdits, hasActiveRegionEdits, REGION_DRAFT_SCHEMA } from './regions.js'
+import { createRevisionState, bumpEditorEpoch, syncRevisionState, resolveDraftRecovery, bindingsEqual } from './region-safety.js'
+import { regionToolbarHtml, regionPanelHtml, mountRegionOverlay, paintRegionOverlay, handleRegionCommand, handleRegionInput, cloneRegions, fetchRegionBinding } from './region-editor.js'
+import { previewRegionsWithPending, markReviewsStale } from './region-review.js'
 
 const $=s=>document.querySelector(s)
 const BAND_SWATCHES={
@@ -53,18 +54,29 @@ function activeMask(d,f){
  if(d.maskScope==='full')return null
  return {version:d.maskVersion,scope:d.maskScope}
 }
+let projectIdCurrent=''
 function load(key,f,force){
  let d=drafts.get(key)
  if(!d){
+   const unsupportedSchema=f.regions?.unsupportedSchema?f.regions.schema:''
    const initial=f.versions[f.choice]?.grade??{base:f.choice,params:settings()}
-   const initialRegions=cloneRegions(initial.regions||f.regions?.objects||[])
+   // Server draft (including an explicit cleared empty draft) always takes precedence over old version snapshots.
+   const serverRegions=unsupportedSchema?[]:cloneRegions(f.regions?.objects??initial.regions??[])
+   const serverDraftRev=Number.isInteger(f.regions?.draftRev)?f.regions.draftRev:0
+   const serverBinding=unsupportedSchema?null:(f.regions?.binding||null)
    d={
+     projectId:projectIdCurrent,frameId:f.id,
      base:initial.base,params:settings(initial.params),genre:null,
-     maskScope:initialRegions.length?'full':(initial.mask?.scope||'full'),maskVersion:initial.mask?.version||'',
-     regions:initialRegions,regionMode:initialRegions.length>0,activeRegionId:initialRegions[0]?.id??null,
+     maskScope:serverRegions.length?'full':(initial.mask?.scope||'full'),maskVersion:initial.mask?.version||'',
+     regions:serverRegions,regionMode:serverRegions.length>0||Boolean(unsupportedSchema),activeRegionId:serverRegions[0]?.id??null,
      regionTool:'rect',regionExtend:false,regionShow:true,regionTolerance:26,regionBrushRadius:0.05,
      regionUseLocalVision:false,regionAssistResult:null,
-     regionReviews:{},regionPreviewPendingId:null,regionAgentEditor:'local',regionAgentReviewer:'local',regionAgentRounds:2,
+     regionReviews:{},regionStaleHistory:[],regionPreviewPendingId:null,
+     regionAgentEditor:'local',regionAgentReviewer:'local',regionAgentRounds:2,
+     regionUnsupportedSchema:unsupportedSchema,regionDraftRev:serverDraftRev,regionsDirty:false,
+     regionServerBinding:serverBinding,regionBinding:serverBinding,regionBindingStatus:unsupportedSchema?null:(serverBinding?'verified':(serverRegions.length?'unverified':'pending')),
+     regionBindingKey:'',localRecoveryCandidate:null,localRecoveryOffer:null,
+     regionRevState:null,
      undo:[],redo:[],section:0,hslAxis:'sat',compare:false,split:50,clipping:false,
      refStrength:78,refSkinGuard:true,refAnalysis:null,refName:'',refPalette:null,refNote:''
    }
@@ -75,22 +87,74 @@ function load(key,f,force){
        if(GENRES.includes(v.genre))d.genre=v.genre
        if(['full','subject','background'].includes(v.maskScope))d.maskScope=v.maskScope
        if(typeof v.maskVersion==='string')d.maskVersion=v.maskVersion
-       if(Array.isArray(v.regions)){
-         try{
-           d.regions=normalizeRegionList(v.regions)
-           if(d.regions.length){d.maskScope='full';d.activeRegionId=d.regions[0].id}
-         }catch{}
+       // Server draft always wins. Align binding status to loaded d.base before considering local recovery.
+       const matchedBinding=serverBinding&&serverBinding.baseVersion===d.base?serverBinding:null
+       if(!unsupportedSchema){
+         d.regionBinding=matchedBinding
+         d.regionBindingStatus=serverBinding?(matchedBinding?'verified':'mismatch'):(serverRegions.length?'unverified':'pending')
+       }
+       const localDraft=v.regionsDraft||(Array.isArray(v.regions)?{schema:REGION_DRAFT_SCHEMA,binding:null,objects:v.regions}:null)
+       if(localDraft&&!unsupportedSchema){
+         if(serverBinding){
+           const rec=matchedBinding?resolveDraftRecovery({serverDraft:f.regions,localDraft,currentBinding:matchedBinding}):{canOfferLocalRecovery:false}
+           if(rec.canOfferLocalRecovery){
+             d.localRecoveryCandidate=localDraft
+             d.localRecoveryOffer=localDraft
+           }else{
+             d.localRecoveryCandidate=null
+             d.localRecoveryOffer=null
+           }
+         }else{
+           // Defer decision until ensureRegionBinding fetches authoritative binding for d.base.
+           d.localRecoveryCandidate=localDraft
+         }
        }
      }
    }catch{}
+   // Initialize revision state AFTER localStorage tone/crop/base fields are loaded so geometry matches!
+   d.regionRevState=createRevisionState({
+     projectId:projectIdCurrent,frameId:f.id,baseVersion:d.base,
+     baseSha256:d.base===serverBinding?.baseVersion?(serverBinding?.baseSha256||''):'',
+     geometry:d.params,regions:serverRegions
+   })
    drafts.set(key,d)
+ }else if(f.regions?.unsupportedSchema){
+   d.regionUnsupportedSchema=f.regions.schema
+   d.regions=[]
+   d.regionsDirty=false
+   d.localRecoveryCandidate=null
+   d.localRecoveryOffer=null
+ }else if(!d.regionsDirty&&Number.isInteger(f.regions?.draftRev)&&f.regions.draftRev>d.regionDraftRev){
+   const own=d.inFlightRegionAction&&f.regions.draftRev===d.inFlightRegionAction.expectedRev+1
+   if(own){
+     // Refresh triggered by our own save/clear/restore: keep editorEpoch, undo stack, and in-flight edits intact!
+     d.regionDraftRev=f.regions.draftRev
+     if(f.regions.binding&&f.regions.binding.baseVersion===d.base){
+       d.regionServerBinding=f.regions.binding;d.regionBinding=f.regions.binding;d.regionBindingStatus='verified'
+     }else if(f.regions.binding){
+       d.regionServerBinding=f.regions.binding;d.regionBindingStatus='mismatch'
+     }
+   }else{
+     const nextRegs=cloneRegions(f.regions.objects||[])
+     const prevRegs=cloneRegions(d.regions||[])
+     d.regionDraftRev=f.regions.draftRev
+     d.regionServerBinding=f.regions.binding||null
+     if(f.regions.binding&&f.regions.binding.baseVersion===d.base){
+       d.regionBinding=f.regions.binding;d.regionBindingStatus='verified'
+     }else if(f.regions.binding){
+       d.regionBinding=null;d.regionBindingKey='';d.regionBindingStatus='mismatch'
+     }
+     d.regions=nextRegs
+     d.activeRegionId=nextRegs[0]?.id??null
+     syncRegionSafety(d,prevRegs,nextRegs,{isReplace:true})
+   }
  }
  normalizeMask(d,f)
- if(force&&Object.hasOwn(f.versions,force)){
+ if(force&&Object.hasOwn(f.versions,force)&&!d.regionUnsupportedSchema){
    const g=f.versions[force].grade
    if(g){
      const nextRegs=cloneRegions(g.regions||[])
-     update(d,settings(g.params),g.base,d.genre,nextRegs.length?'full':(g.mask?.scope||'full'),g.mask?.version||d.maskVersion,nextRegs)
+     update(d,settings(g.params),g.base,d.genre,nextRegs.length?'full':(g.mask?.scope||'full'),g.mask?.version||d.maskVersion,nextRegs,{isReplace:true})
      if(nextRegs.length){d.regionMode=true;d.activeRegionId=nextRegs[0].id}
    }else{
      update(d,d.params,force)
@@ -98,19 +162,57 @@ function load(key,f,force){
  }
  return d
 }
-function persist(d){
- try{localStorage.setItem(editor.key,JSON.stringify({
-   base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion,regions:d.regions||[]
- }))}
- catch{editor.toast(t('draftSaveFailed'))}
+function persist(d,targetKey=editor?.key,toastFn=editor?.toast){
+ if(!targetKey)return
+ // Never overwrite local recovery data before the user decides; never persist region edits for unknown future schemas.
+ const payload={base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion}
+ if(!d.regionUnsupportedSchema){
+   payload.regionsDraft=d.localRecoveryOffer?.objects?.length?d.localRecoveryOffer
+     :(d.localRecoveryCandidate?.objects?.length?d.localRecoveryCandidate
+     :{schema:REGION_DRAFT_SCHEMA,binding:d.regionBinding||d.regionServerBinding||null,objects:d.regions||[]})
+ }
+ try{localStorage.setItem(targetKey,JSON.stringify(payload))}
+ catch{toastFn?.(t('draftSaveFailed'))}
 }
-function update(d,params,base=d.base,genre=d.genre,maskScope=d.maskScope,maskVersion=d.maskVersion,regions=d.regions){
+function syncRegionSafety(d,prevRegions,nextRegions,opts={}){
+ if(!d.regionRevState)return
+ const prev=d.regionRevState
+ let next
+ if(opts.baseChanged){
+   const bumped=bumpEditorEpoch(prev,{
+     projectId:d.projectId,frameId:d.frameId,baseVersion:d.base,
+     baseSha256:d.regionBinding?.baseSha256||'',geometry:opts.geometry??d.params
+   })
+   // Rebuild object epochs whenever base changes so stale reviews on old base never match.
+   next=syncRevisionState(bumped,prevRegions,nextRegions,{isReplace:true,geometry:opts.geometry??d.params})
+ }else{
+   next=syncRevisionState(prev,prevRegions,nextRegions,{isReplace:Boolean(opts.isReplace),geometry:opts.geometry??d.params})
+ }
+ d.regionRevState=next
+ const stale=markReviewsStale(d.regionReviews||{},d.regionStaleHistory||[],next)
+ d.regionReviews=stale.reviewMap
+ d.regionStaleHistory=stale.staleHistory
+ if(d.regionPreviewPendingId&&d.regionReviews?.[d.regionPreviewPendingId]?.status!=='pending'){
+   d.regionPreviewPendingId=null
+ }
+}
+function update(d,params,base=d.base,genre=d.genre,maskScope=d.maskScope,maskVersion=d.maskVersion,regions=d.regions,opts={}){
  const nextRegions=cloneRegions(regions||[])
- if(base===d.base&&d.genre===genre&&maskScope===d.maskScope&&maskVersion===d.maskVersion&&
-    JSON.stringify(d.params)===JSON.stringify(params)&&JSON.stringify(d.regions||[])===JSON.stringify(nextRegions))return
- d.undo.push({base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion,regions:cloneRegions(d.regions)})
+ const baseChanged=base!==d.base
+ const regionsChanged=JSON.stringify(d.regions||[])!==JSON.stringify(nextRegions)
+ if(d.regionUnsupportedSchema&&(regionsChanged||opts.isReplace))return
+ if(!opts.isReplace&&!baseChanged&&d.genre===genre&&maskScope===d.maskScope&&maskVersion===d.maskVersion&&
+    JSON.stringify(d.params)===JSON.stringify(params)&&!regionsChanged)return
+ const prevRegions=opts.prevRegions?cloneRegions(opts.prevRegions):cloneRegions(d.regions||[])
+ d.undo.push({base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion,regions:prevRegions})
  if(d.undo.length>40)d.undo.shift()
  d.redo=[];d.params=params;d.base=base;d.genre=genre;d.maskScope=maskScope;d.maskVersion=maskVersion;d.regions=nextRegions
+ if(regionsChanged&&!opts.clean)d.regionsDirty=true
+ if(baseChanged){
+   d.regionBinding=null;d.regionBindingKey='';d.regionBindingStatus='pending'
+   d.localRecoveryCandidate=null;d.localRecoveryOffer=null
+ }
+ syncRegionSafety(d,prevRegions,nextRegions,{baseChanged,isReplace:opts.isReplace,geometry:params})
 }
 function sliderHtml(k,v,swatch=''){
  const label=t('tone_'+k)
@@ -207,6 +309,7 @@ function formatNote(d){
 function gradePage(opts){
  const {f,id,engines,btn,icon,esc,photo,selected,force}=opts
  if(!f?.analysis){editor=null;return `<div class="blank">${t('gradePickFirst')}${btn('select',t('goSelect'))}</div>`}
+ projectIdCurrent=id
  const key='ShibaRAW:'+id+':'+f.id
  const d=load(key,f,force)
  editor={...opts,d,key}
@@ -405,7 +508,7 @@ function gradedPixels({d,input,maskAlpha},params){
  const copy=new ImageData(new Uint8ClampedArray(input.data),input.width,input.height)
  const data=copy.data
  if(d.regions?.length){
-  const activeRegions=previewRegionsWithPending(d.regions,d.regionReviews,d.regionPreviewPendingId)
+  const activeRegions=previewRegionsWithPending(d.regions,d.regionReviews,d.regionPreviewPendingId,d.regionRevState||null)
   applyRegionEdits(data,input.width,input.height,4,activeRegions,hasTone(params)?params:null)
   return copy
  }
@@ -511,28 +614,82 @@ function applyRefMatch(target,recordUndo=true){
  else d.params=params
  persist(d)
 }
-function regionHelpers(){
- return {
-  commitRegions(next,recordUndo){
-   if(!editor)return
-   const {d}=editor
-   if(recordUndo){
-    update(d,d.params,d.base,d.genre,next.length?'full':d.maskScope,d.maskVersion,next)
-   }else{
-    d.regions=next
-    if(next.length)d.maskScope='full'
+async function ensureRegionBinding(target){
+ const {d,f,id}=target
+ if(!f?.versions?.[d.base]||d.regionUnsupportedSchema)return
+ const bKey=id+':'+f.id+':'+d.base
+ if(d.regionBindingKey===bKey&&d.regionBinding)return
+ const reqSeq=(d.regionBindingSeq=(d.regionBindingSeq||0)+1)
+ try{
+  const binding=await fetchRegionBinding(id,f.id,d.base)
+  if(editor?.key!==target.key||editor?.d!==d||d.regionBindingSeq!==reqSeq||d.base!==binding.baseVersion)return
+  d.regionBindingKey=bKey
+  d.regionBinding=binding
+  if(d.regionServerBinding){
+   d.regionBindingStatus=bindingsEqual(d.regionServerBinding,binding)?'verified':'mismatch'
+  }else{
+   d.regionBindingStatus=d.regions?.length?'unverified':'verified'
+  }
+  if(d.regionRevState){
+   const hashChanged=d.regionRevState.baseSha256&&d.regionRevState.baseSha256!==binding.baseSha256
+   d.regionRevState=hashChanged
+     ? bumpEditorEpoch(d.regionRevState,{projectId:id,frameId:f.id,baseVersion:d.base,baseSha256:binding.baseSha256})
+     : {...d.regionRevState,baseSha256:binding.baseSha256}
+   if(hashChanged){
+    const stale=markReviewsStale(d.regionReviews||{},d.regionStaleHistory||[],d.regionRevState)
+    d.regionReviews=stale.reviewMap
+    d.regionStaleHistory=stale.staleHistory
    }
-   persist(d)
+  }
+  if(d.localRecoveryCandidate&&!d.localRecoveryOffer){
+   const rec=resolveDraftRecovery({serverDraft:f.regions,localDraft:d.localRecoveryCandidate,currentBinding:binding})
+   if(rec.canOfferLocalRecovery)d.localRecoveryOffer=d.localRecoveryCandidate
+   else d.localRecoveryCandidate=null
+  }
+  if($('#regionPanel')?.isConnected)editor.render()
+ }catch{
+  if(editor?.key===target.key&&editor?.d===d&&d.regionBindingSeq===reqSeq){d.regionBindingKey='';d.regionBindingStatus='unverified'}
+ }
+}
+function regionHelpers(target=editor){
+ const targetKey=target?.key
+ const targetD=target?.d
+ return {
+  isCurrent(startKey,startFrame,startBase,startEpoch){
+   if(!editor||editor.key!==startKey||editor.d!==targetD||editor.f?.id!==startFrame||editor.d?.base!==startBase)return false
+   if(startEpoch!=null&&(editor.d?.regionRevState?.editorEpoch??0)!==startEpoch)return false
+   return true
+  },
+  commitRegions(next,recordUndo,opts={}){
+   if(!targetD||targetD.regionUnsupportedSchema)return
+   const prevRegs=opts.prevRegions?cloneRegions(opts.prevRegions):cloneRegions(targetD.regions||[])
+   if(recordUndo){
+    update(targetD,targetD.params,targetD.base,targetD.genre,next.length?'full':targetD.maskScope,targetD.maskVersion,next,opts)
+   }else{
+    targetD.regions=next
+    if(next.length)targetD.maskScope='full'
+    targetD.regionsDirty=true
+    syncRegionSafety(targetD,prevRegs,next,opts)
+   }
+   persist(targetD,targetKey,target?.toast)
   },
   recordUndoOnce(el){
-   if(!editor||point===el)return
+   if(!targetD||targetD.regionUnsupportedSchema||point===el)return
    point=el
-   const {d}=editor
-   d.undo.push({base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion,regions:cloneRegions(d.regions)})
-   if(d.undo.length>40)d.undo.shift()
-   d.redo=[]
+   targetD.undo.push({base:targetD.base,params:targetD.params,genre:targetD.genre,maskScope:targetD.maskScope,maskVersion:targetD.maskVersion,regions:cloneRegions(targetD.regions)})
+   if(targetD.undo.length>40)targetD.undo.shift()
+   targetD.redo=[]
+  },
+  persistDraft(){
+   if(targetD)persist(targetD,targetKey,target?.toast)
+  },
+  clearLocalRecovery(){
+   if(!targetD)return
+   targetD.localRecoveryCandidate=null
+   persist(targetD,targetKey,target?.toast)
   },
   repaint(){
+   if(editor!==target)return
    cancelAnimationFrame(frameRequest)
    frameRequest=requestAnimationFrame(paint)
   }
@@ -544,6 +701,7 @@ function mountEditor(){
  const {d}=editor
  const target=editor
  void ensureTaste(target)
+ if(d.regionMode)void ensureRegionBinding(target)
  mountRegionOverlay(target,regionHelpers())
  $('#regionLayer')?.addEventListener('region-escape',()=>paintRegionOverlay(target))
  $('#recipeInput').onchange=async e=>{
@@ -671,7 +829,7 @@ function toneInput(el){
    $('.review-result')?.remove()
    if(point!==el){
      point=el
-     d.undo.push({base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion})
+     d.undo.push({base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion,regions:cloneRegions(d.regions)})
      if(d.undo.length>40)d.undo.shift()
      d.redo=[]
    }
@@ -693,12 +851,13 @@ function toneInput(el){
  $('.review-result')?.remove()
  if(point!==el){
    point=el
-   d.undo.push({base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion})
+   d.undo.push({base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion,regions:cloneRegions(d.regions)})
    if(d.undo.length>40)d.undo.shift()
    d.redo=[]
  }
  d.params={...d.params,[k]:Number(el.value)}
  el.previousElementSibling.querySelector('button').textContent=fmt(k,d.params[k])
+ syncRegionSafety(d,d.regions||[],d.regions||[],{geometry:d.params})
  persist(d)
  cancelAnimationFrame(frameRequest)
  frameRequest=requestAnimationFrame(paint)
@@ -851,11 +1010,24 @@ async function toneCommand(op,value){
  if(op==='undo'||op==='redo'){
    const prior=d[op].pop()
    if(!prior)return
-   d[op==='undo'?'redo':'undo'].push({params,base:d.base,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion,regions:cloneRegions(d.regions)})
+   const prevBase=d.base
+   const prevRegions=cloneRegions(d.regions||[])
+   const keepUnsupported=Boolean(d.regionUnsupportedSchema)
+   d[op==='undo'?'redo':'undo'].push({params,base:prevBase,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion,regions:keepUnsupported?[]:prevRegions})
    Object.assign(d,prior)
-   d.regions=cloneRegions(prior.regions||[])
+   // Unknown future schema stays read-only: undo/redo must never resurrect old regions.
+   d.regions=keepUnsupported?[]:cloneRegions(prior.regions||[])
    if(d.regions.length&&!d.regions.some(r=>r.id===d.activeRegionId))d.activeRegionId=d.regions[0].id
    d.regionAssistResult=null
+   const baseChanged=prior.base!==prevBase
+   if(baseChanged){
+     d.regionBinding=null;d.regionBindingKey='';d.regionBindingStatus='pending'
+     d.localRecoveryCandidate=null;d.localRecoveryOffer=null
+   }
+   if(!keepUnsupported){
+     d.regionsDirty=true
+     syncRegionSafety(d,prevRegions,d.regions,{baseChanged,geometry:d.params})
+   }
  }
  if(op==='reset')update(d,settings(),d.base,null,'full',d.maskVersion)
  if(op==='resetCrop')update(d,{...params,straighten:0,cropAspect:0,cropZoom:0,cropX:0,cropY:0})
@@ -870,9 +1042,10 @@ async function toneCommand(op,value){
    update(d,settings(m[1]),d.base,d.genre)
  }
  if(op==='restore'){
+   if(d.regionUnsupportedSchema)return toast(t('regUnsupportedSchema',{schema:d.regionUnsupportedSchema}))
    const v=f.versions[value].grade
    const nextRegs=cloneRegions(v.regions||[])
-   update(d,settings(v.params),v.base,d.genre,nextRegs.length?'full':(v.mask?.scope||'full'),v.mask?.version||d.maskVersion,nextRegs)
+   update(d,settings(v.params),v.base,d.genre,nextRegs.length?'full':(v.mask?.scope||'full'),v.mask?.version||d.maskVersion,nextRegs,{isReplace:true})
    if(nextRegs.length){d.regionMode=true;d.activeRegionId=nextRegs[0].id}
  }
  if(op==='auto'){
@@ -885,7 +1058,12 @@ async function toneCommand(op,value){
  if(op==='compare')d.compare=!d.compare
  if(op==='clip')d.clipping=!d.clipping
  if(op==='save'||op==='batch'){
-   const regions=d.regions?.length?d.regions:null
+   const target=editor, startKey=target.key, startFrame=f.id, startBase=d.base, startEpoch=d.regionRevState?.editorEpoch??0
+   if(d.regionUnsupportedSchema)return toast(t('regUnsupportedSchema',{schema:d.regionUnsupportedSchema}))
+   if(d.regionBindingStatus==='mismatch'&&d.regions?.length)return toast(t('regImportMismatchBlock'))
+   const regions=d.regions?.length?cloneRegions(d.regions):null
+   const sentParams=settings(d.params)
+   const sentFingerprint=regions?JSON.stringify({e:startEpoch,g:d.regionRevState?.geometryRev??0,l:d.regionRevState?.lockRev??0,o:d.regionRevState?.objectState||{},r:regions}):''
    const mask=regions?null:activeMask(d,f)
    if(mask&&(!f.versions[mask.version]?.subject||f.versions[d.base]?.cropped||!editor.maskAlpha))
      return toast(t('missingGradeMask'))
@@ -894,8 +1072,45 @@ async function toneCommand(op,value){
      if(!selected)return toast(t('markPicksFirst'))
      if(!await ask(t('syncBatchConfirm',{n:selected})+(mask?' '+t('syncMaskConfirm'):'')))return
    }
-   if(op==='save'&&regions)await action('saveRegions',{frame:f.id,objects:regions})
-   const result=await action(op==='save'?'grade':'gradeBatch',{frame:f.id,base:d.base,params,...(mask&&{mask}),...(regions&&{regions})})
+   if(op==='save'&&regions){
+     const expectedDraftRev=Number.isInteger(d.regionDraftRev)?d.regionDraftRev:(Number.isInteger(f.regions?.draftRev)?f.regions.draftRev:0)
+     d.inFlightRegionAction={expectedRev:expectedDraftRev,op:'save'}
+     try{
+       const saved=await action('saveRegions',{
+         frame:Number(startFrame),
+         baseVersion:startBase,
+         expectedBaseSha256:d.regionBinding?.baseSha256||undefined,
+         expectedDraftRev,
+         objects:regions
+       })
+       // Check stable editor identity (not object ref, since action() refreshes -> gradePage()) BEFORE mutating state.
+       if(editor?.key!==startKey||editor?.d!==d||editor?.f?.id!==startFrame||d.base!==startBase||(d.regionRevState?.editorEpoch??0)!==startEpoch)return
+       if(saved?.regions){
+         d.regionDraftRev=saved.regions.draftRev
+         if(saved.regions.binding&&saved.regions.binding.baseVersion===d.base){
+           d.regionBinding=saved.regions.binding
+           d.regionServerBinding=saved.regions.binding
+           d.regionBindingStatus='verified'
+         }else if(saved.regions.binding){
+           d.regionServerBinding=saved.regions.binding
+           d.regionBindingStatus='mismatch'
+         }
+       }
+       const curFp=JSON.stringify({e:d.regionRevState?.editorEpoch??0,g:d.regionRevState?.geometryRev??0,l:d.regionRevState?.lockRev??0,o:d.regionRevState?.objectState||{},r:d.regions||[]})
+       d.regionsDirty=curFp!==sentFingerprint
+       persist(d,startKey,target.toast)
+     }catch(err){
+       if(editor?.key!==startKey||editor?.d!==d||editor?.f?.id!==startFrame||d.base!==startBase||(d.regionRevState?.editorEpoch??0)!==startEpoch)return
+       d.regionsDirty=true
+       render()
+       return toast(String(err?.message||'').includes('DRAFT_REV_CONFLICT')?t('regDraftConflict'):(err?.message||t('regDraftSaveFailed')))
+     }finally{
+       d.inFlightRegionAction=null
+     }
+   }
+   if(op==='save'&&(editor?.key!==startKey||editor?.d!==d||editor?.f?.id!==startFrame||d.base!==startBase))return
+   if(op==='save'&&regions&&(d.regionRevState?.editorEpoch??0)!==startEpoch)return
+   const result=await action(op==='save'?'grade':'gradeBatch',{frame:startFrame,base:startBase,params:sentParams,...(mask&&{mask}),...(regions&&{regions})})
    if(result?.skipped?.length)return toast(t('masksSkipped',{n:result.skipped.length,m:result.matched}))
    return toast(t('queuedGrade'))
  }

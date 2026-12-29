@@ -8,10 +8,15 @@ import { t, getLang } from './i18n.js';
 import {
   REGION_NOTE_TYPES, MAX_REGION_OBJECTS, MAX_NOTES_PER_OBJECT, MAX_STROKES_PER_OBJECT,
   isLockedObject, hasPreserveNote, hasCheckNote, hasAdjustNote,
-  exportRegionNotes, parseRegionNotes, rasterizeRegionMask, sparseLocalParams
+  exportRegionNotes, parseRegionNotesWithMeta, rasterizeRegionMask, sparseLocalParams
 } from './regions.js';
 import {
+  planRegionImport, createRevisionState, nextRequestSnapshot, validateResultSnapshot,
+  appendStaleHistory, pickFirstPendingObjectId, resolveDraftRecovery
+} from './region-safety.js';
+import {
   mergeRegionReviews, acceptObjectReview, rejectObjectReview,
+  quarantineStaleReview, markReviewsStale, recordAcceptedParamsRev,
   renderObjectReviewCard, reviewStatusBadge
 } from './region-review.js';
 
@@ -44,29 +49,134 @@ function hexToRgb(hex){
   return [(n>>16)&255,(n>>8)&255,n&255];
 }
 
+function staleReasonText(code){
+  if(!code)return '';
+  const key='regStaleReason_'+code;
+  const translated=t(key);
+  return translated!==key?translated:String(code);
+}
+
+function bindingReasonText(code){
+  if(!code)return '';
+  const key='regBindingReason_'+code;
+  const translated=t(key);
+  return translated!==key?translated:String(code);
+}
+
+function bindingStatusBadge(d,f){
+  if(d.regionUnsupportedSchema||f?.regions?.unsupportedSchema)return null;
+  const st=d.regionBindingStatus||(d.regionBinding?'verified':(f?.regions?.objects?.length&&!f?.regions?.binding?'unverified':'pending'));
+  if(st==='verified')return {cls:'reg-badge-ok',label:t('regBindingVerified')};
+  if(st==='mismatch')return {cls:'reg-badge-warn',label:t('regBindingMismatch')};
+  if(st==='unverified')return {cls:'reg-badge-warn',label:t('regBindingUnverified')};
+  return {cls:'reg-badge-muted',label:t('regBindingPending')};
+}
+
+export function buildImportOverlaySvg(objects,dimensions=null){
+  const w=dimensions?.[0]>0?dimensions[0]:960;
+  const h=dimensions?.[1]>0?dimensions[1]:640;
+  const escAttr=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const shapes=(objects||[]).map((obj,idx)=>{
+    const color=REGION_COLORS[((obj.id||idx+1)-1)%REGION_COLORS.length];
+    const locked=isLockedObject(obj);
+    const paths=(obj.polygons||[]).filter(p=>p.length>=3).map(poly=>{
+      const dAttr='M'+poly.map(([u,v])=>`${(u*w).toFixed(1)},${(v*h).toFixed(1)}`).join(' L')+' Z';
+      return `<path d="${dAttr}" stroke="${color}" fill="${color}" fill-opacity="0.18" stroke-width="2" stroke-dasharray="${locked?'6 3':'none'}" vector-effect="non-scaling-stroke"/>`;
+    }).join('');
+    const anchor=obj.polygons?.[0]?.[0]||obj.clickMask?.seed||obj.strokes?.find(s=>s.op==='add')?.center||[0.5,0.5];
+    const ax=clamp(anchor[0]*w,14,Math.max(14,w-14)).toFixed(1);
+    const ay=clamp(anchor[1]*h,14,Math.max(14,h-14)).toFixed(1);
+    return `${paths}<g transform="translate(${ax} ${ay})"><circle r="11" fill="${color}" stroke="#111" stroke-width="1.5"/><text font-size="11" y="4" text-anchor="middle" fill="#0e1714" font-weight="700">${escAttr(obj.id)}</text></g>`;
+  }).join('');
+  return `<svg class="reg-import-preview" viewBox="0 0 ${w} ${h}" role="img" aria-label="${escAttr(t('regOverlayLabel'))}">${shapes}</svg>`;
+}
+
+export function buildImportPreflightHtml(replacePlan,mergePlan,incomingMeta,btn,esc,aligned=false){
+  const status=replacePlan.status;
+  const badgeCls=status==='verified'?'reg-badge-ok':'reg-badge-warn';
+  const badgeLabel=status==='verified'?t('regBindingVerified'):status==='mismatch'?t('regBindingMismatch'):t('regBindingUnverified');
+  const blocked=status==='mismatch';
+  const needConfirm=status==='unverified';
+  const canApply=!blocked&&(!needConfirm||aligned);
+  const canMerge=canApply&&Boolean(mergePlan?.ok);
+  const reasons=(replacePlan.reasons||[]).map(r=>`<li>${esc(bindingReasonText(r))}</li>`).join('');
+  const canvasLine=replacePlan.canvasDiff
+    ? `<small class="reg-roi-line">${esc(t('regImportCanvasDiff',{
+        from:`${replacePlan.canvasDiff.from[0]}×${replacePlan.canvasDiff.from[1]}`,
+        to:`${replacePlan.canvasDiff.to[0]}×${replacePlan.canvasDiff.to[1]}`
+      }))}</small>`
+    : '';
+  const geomLine=replacePlan.geometryDiff?.length
+    ? `<small class="reg-roi-line">${esc(t('regImportGeometryDiff',{fields:replacePlan.geometryDiff.join(', ')}))}</small>`
+    : '';
+  const mergeLimitMsg=!mergePlan?.ok&&mergePlan?.errorCode==='max_objects'
+    ? `<p class="reg-gate-note">${esc(t('regImportMaxObjects',{max:MAX_REGION_OBJECTS,old:mergePlan.oldCount,add:mergePlan.newCount}))}</p>`
+    : '';
+  const previewObjs=mergePlan?.ok?mergePlan.previewObjects:replacePlan.previewObjects;
+  const dims=incomingMeta?.dimensions||null;
+  return `<div class="reg-import-body" data-import-status="${esc(status)}">
+    <div class="reg-import-head">
+      <strong>${esc(t('regImportTitle'))}</strong>
+      <span class="reg-badge ${badgeCls}">${esc(badgeLabel)}</span>
+    </div>
+    <small class="reg-roi-line">${esc(t('regImportCounts',{
+      old:replacePlan.oldCount,
+      add:replacePlan.newCount,
+      total:mergePlan?.ok?mergePlan.resultCount:replacePlan.resultCount
+    }))}</small>
+    ${canvasLine}
+    ${geomLine}
+    ${reasons?`<ul class="reg-import-reasons">${reasons}</ul>`:''}
+    ${buildImportOverlaySvg(previewObjs,dims)}
+    ${blocked?`<p class="reg-gate-note">${esc(t('regImportMismatchBlock'))}</p>`:''}
+    ${mergeLimitMsg}
+    ${needConfirm?`<label class="reg-import-confirm"><input type="checkbox" id="regImportAlignChk" ${aligned?'checked':''}><span>${esc(t('regImportAlignConfirm'))}</span></label>`:''}
+    <div class="reg-import-actions">
+      <button type="button" data-import-action="cancel">${esc(t('regImportCancel'))}</button>
+      <button type="button" data-import-action="merge" ${canMerge?'':'disabled'}>${esc(t('regImportMergeCopy'))}</button>
+      <button type="button" class="primary" data-import-action="replace" ${canApply?'':'disabled'}>${esc(t('regImportReplace'))}</button>
+    </div>
+  </div>`;
+}
+
+function summarizeReviews(regions,reviewMap){
+  const entries=Object.values(reviewMap||{});
+  const pendingId=pickFirstPendingObjectId(regions||[],reviewMap||{});
+  return {
+    total:entries.length,
+    pending:entries.filter(r=>r?.status==='pending'&&!r.conflict&&!r.lowConfidence).length,
+    accepted:entries.filter(r=>r?.status==='accepted').length,
+    failed:entries.filter(r=>r?.status==='failed').length,
+    stale:entries.filter(r=>r?.status==='stale').length,
+    pendingId
+  };
+}
+
 export function regionToolbarHtml(d,btn){
   const tool=d.regionTool||'rect';
   const extend=Boolean(d.regionExtend&&activeObj(d));
   const show=d.regionShow!==false;
   const tol=d.regionTolerance??26;
   const brushPct=Math.round((d.regionBrushRadius??0.05)*100);
-  const b=(op,label,cls='',val='')=>btn('reg-'+op,label,cls,`data-value="${val}"`);
+  const readOnly=Boolean(d.regionUnsupportedSchema);
+  const dis=readOnly?'disabled':'';
+  const b=(op,label,cls='',val='',extra='')=>btn('reg-'+op,label,cls,`data-value="${val}" ${extra}`);
   return `<div class="region-toolbar" role="toolbar" aria-label="${t('regToolsLabel')}">
     <div class="region-tool-row">
-      ${b('extend',t('regNewObj'),!extend?'active':'','0')}
-      ${b('extend',t('regExtendObj'),extend?'active':'','1')}
+      ${b('extend',t('regNewObj'),!extend?'active':'','0',dis)}
+      ${b('extend',t('regExtendObj'),extend?'active':'','1',dis)}
       <span class="reg-sep"></span>
-      ${b('tool',t('regToolRect'),tool==='rect'?'active':'','rect')}
-      ${b('tool',t('regToolLasso'),tool==='lasso'?'active':'','lasso')}
-      ${b('tool',t('regToolClick'),tool==='click'?'active':'','click')}
-      ${b('tool',t('regToolBrushAdd'),tool==='brushAdd'?'active':'','brushAdd')}
-      ${b('tool',t('regToolBrushSub'),tool==='brushSub'?'active':'','brushSub')}
+      ${b('tool',t('regToolRect'),tool==='rect'?'active':'','rect',dis)}
+      ${b('tool',t('regToolLasso'),tool==='lasso'?'active':'','lasso',dis)}
+      ${b('tool',t('regToolClick'),tool==='click'?'active':'','click',dis)}
+      ${b('tool',t('regToolBrushAdd'),tool==='brushAdd'?'active':'','brushAdd',dis)}
+      ${b('tool',t('regToolBrushSub'),tool==='brushSub'?'active':'','brushSub',dis)}
       <span class="reg-sep"></span>
       ${b('toggleShow',show?t('regHideOverlay'):t('regShowOverlay'))}
-      ${b('importJson',t('regImportJson'))}
+      ${b('importJson',t('regImportJson'),'','',dis)}
       <input type="file" id="regionJsonInput" accept=".json,application/json" hidden>
       ${b('exportJson',t('regExportJson'))}
-      ${d.regions?.length?b('clearAll',t('regClearAll'),'danger-link'):''}
+      ${d.regions?.length?b('clearAll',t('regClearAll'),'danger-link','',dis):''}
     </div>
     ${tool==='click'?`<div class="region-sub-row"><label>${t('regTolerance')} <b id="regTolVal">${tol}</b><input type="range" id="regionTol" min="8" max="65" step="1" value="${tol}"></label><small>${t('regClickHint')}</small></div>`:''}
     ${(tool==='brushAdd'||tool==='brushSub')?`<div class="region-sub-row"><label>${t('regBrushSize')} <b id="regBrushVal">${brushPct}%</b><input type="range" id="regionBrush" min="1" max="25" step="1" value="${brushPct}"></label><small>${t('regBrushHint')}</small></div>`:''}
@@ -109,12 +219,47 @@ export function regionPanelHtml(d,f,state,btn,esc){
   const regEditor=d.regionAgentEditor||'local';
   const regReviewer=d.regionAgentReviewer||'local';
   const regRounds=d.regionAgentRounds||2;
+  const unsupported=d.regionUnsupportedSchema||(f?.regions?.unsupportedSchema?f.regions.schema:'');
+  const draftRev=Number.isInteger(d.regionDraftRev)?d.regionDraftRev:(Number.isInteger(f?.regions?.draftRev)?f.regions.draftRev:0);
+  const hasPrev=Boolean(!unsupported&&Array.isArray(f?.regions?.previous?.objects)&&f.regions.previous.objects.length);
+  const bindBadge=bindingStatusBadge(d,f);
+  const revSum=summarizeReviews(list,reviewMap);
+  const staleList=d.regionStaleHistory||[];
   const providerOpts={
     local:t('assistLocal'),
     codex:'Codex · '+t('assistVision'),
     agyVision:'Antigravity · '+t('assistVision'),
     agy:'Antigravity · '+t('assistStats')
   };
+  const unsupportedBanner=unsupported
+    ? `<div class="region-unsupported-banner" role="alert"><span>${esc(t('regUnsupportedSchema',{schema:unsupported}))}</span></div>`
+    : '';
+  const recoveryBar=d.localRecoveryOffer?.objects?.length&&!unsupported
+    ? `<div class="region-recovery-bar" role="status">
+        <span>${esc(t('regLocalRecoveryOffer',{n:d.localRecoveryOffer.objects.length}))}</span>
+        <div class="row">${btn('reg-useLocalRecovery',esc(t('regLocalRecoveryUse')),'primary')}${btn('reg-dropLocalRecovery',esc(t('regLocalRecoveryDrop')))}</div>
+      </div>`
+    : '';
+  const draftBar=`<div class="region-draft-bar">
+    ${d.regionsDirty?`<span class="reg-badge reg-badge-unsaved">${esc(t('regDraftUnsaved'))}</span>`:(draftRev>0?`<span class="reg-badge reg-badge-saved">${esc(t('regDraftSaved',{rev:draftRev}))}</span>`:'')}
+    ${bindBadge?`<span class="reg-badge ${bindBadge.cls}">${esc(bindBadge.label)}</span>`:''}
+    ${hasPrev?btn('reg-restorePrev',esc(t('regDraftRestorePrev')),'link'):''}
+  </div>`;
+  const summaryBar=revSum.total
+    ? `<div class="region-summary-bar" role="group" aria-label="${esc(t('regSummaryBarLabel'))}">
+        ${revSum.pending&&revSum.pendingId!=null?`<button class="region-summary-btn" data-do="reg-jumpPending" data-value="${revSum.pendingId}">${esc(t('regSummaryPendingJump',{n:revSum.pending}))}</button>`:''}
+        ${revSum.accepted?`<span class="reg-badge reg-badge-ok">${esc(t('regSummaryAccepted',{n:revSum.accepted}))}</span>`:''}
+        ${revSum.failed?`<span class="reg-badge reg-badge-warn">${esc(t('regSummaryFailed',{n:revSum.failed}))}</span>`:''}
+        ${revSum.stale?`<span class="reg-badge reg-badge-stale">${esc(t('regSummaryStale',{n:revSum.stale}))}</span>`:''}
+      </div>`
+    : '';
+  const staleHtml=staleList.length
+    ? `<details class="region-stale-box"><summary>${esc(t('regStaleHistoryTitle',{n:staleList.length}))}</summary>
+        <ul class="region-stale-list">${staleList.slice().reverse().map(item=>
+          `<li>#${esc(item.id)} ${esc(item.name||'')} · ${esc(staleReasonText(item.reason))} · #${esc(item.attempt||1)}</li>`
+        ).join('')}</ul>
+      </details>`
+    : '';
 
   const listHtml=list.length
     ? list.map(r=>{
@@ -194,11 +339,15 @@ export function regionPanelHtml(d,f,state,btn,esc){
       <strong>${t('regPanelTitle')}</strong>
       <small>${t('regCountSummary',{objs:list.length,notes:noteCount})}</small>
     </div>
+    ${unsupportedBanner}
+    ${recoveryBar}
+    ${draftBar}
+    ${summaryBar}
     <p class="reg-model-hint">${modelStatus.subjectModelInstalled?t('regModelReady'):t('regModelMissingHint')}</p>
     <div class="row region-assist-bar">
-      ${btn('reg-assist',t('regAssistBtn'),'wide-half',list.length?'':'disabled')}
-      ${safeCount?btn('reg-applyAllSafe',t('regApplyAllSafe',{n:safeCount}),'primary wide-half'):''}
-      ${btn('reg-save',t('regSaveDraft'),'wide-half',list.length||f.regions?'':'disabled')}
+      ${btn('reg-assist',t('regAssistBtn'),'wide-half',list.length&&!unsupported?'':'disabled')}
+      ${safeCount&&!unsupported?btn('reg-applyAllSafe',t('regApplyAllSafe',{n:safeCount}),'primary wide-half'):''}
+      ${btn('reg-save',t('regSaveDraft'),'wide-half',(list.length||f.regions)&&!unsupported?'':'disabled')}
     </div>
     <div class="region-agent-bar">
       <div class="row reg-agent-selects">
@@ -207,12 +356,13 @@ export function regionPanelHtml(d,f,state,btn,esc){
         <label><span>${t('assistRounds')}</span><select id="regAgentRounds">${[1,2,3].map(n=>`<option value="${n}" ${regRounds===n?'selected':''}>${n}</option>`).join('')}</select></label>
       </div>
       <div class="row region-assist-bar">
-        ${btn('reg-agentOne',t('regRevRunOne'),'primary wide-half',obj?'':'disabled')}
-        ${btn('reg-agentAll',t('regRevRunAll'),'wide-half',list.length?'':'disabled')}
+        ${btn('reg-agentOne',t('regRevRunOne'),'primary wide-half',obj&&!unsupported?'':'disabled')}
+        ${btn('reg-agentAll',t('regRevRunAll'),'wide-half',list.length&&!unsupported?'':'disabled')}
       </div>
     </div>
     ${modelStatus.localVisionValid?`<label class="pref-use"><input type="checkbox" id="regUseLocalVision" ${d.regionUseLocalVision?'checked':''}>${t('regUseLocalVision',{model:esc(modelStatus.localVisionModel||'local-vision')})}</label>`:''}
     ${assist?.notice?`<p class="color-note">${esc(assist.notice)}</p>`:''}
+    ${staleHtml}
     <div class="region-list" id="regionList">${listHtml}</div>
     ${detailHtml}
   </div>`;
@@ -364,6 +514,133 @@ function polyArea(pts){
   return Math.abs(sum)/2;
 }
 
+function ensureRevState(d,f,id){
+  if(!d.regionRevState){
+    d.regionRevState=createRevisionState({
+      projectId:id,
+      frameId:f.id,
+      baseVersion:d.base,
+      baseSha256:d.regionBinding?.baseSha256||'',
+      geometry:d.params,
+      regions:d.regions||[]
+    });
+  }
+  return d.regionRevState;
+}
+
+export async function fetchRegionBinding(id,frameId,baseVersion){
+  const res=await fetch('/region-binding?id='+encodeURIComponent(id)+'&f='+encodeURIComponent(frameId)+'&v='+encodeURIComponent(baseVersion),{cache:'no-store'});
+  const data=await res.json();
+  if(!res.ok)throw Error(data.error||t('reqFailed'));
+  return data.binding;
+}
+
+function regionEditFingerprint(d){
+  return JSON.stringify({
+    e:d.regionRevState?.editorEpoch??0,
+    g:d.regionRevState?.geometryRev??0,
+    l:d.regionRevState?.lockRev??0,
+    o:d.regionRevState?.objectState||{},
+    r:d.regions||[]
+  });
+}
+
+function isSameRegionTarget(editorObj,helpers,targetKey,startFrame,startBase,startEpoch){
+  if(typeof helpers?.isCurrent==='function')return helpers.isCurrent(targetKey,startFrame,startBase,startEpoch);
+  if(!editorObj||editorObj.key!==targetKey||editorObj.f?.id!==startFrame||editorObj.d?.base!==startBase)return false;
+  if(startEpoch!=null&&(editorObj.d?.regionRevState?.editorEpoch??0)!==startEpoch)return false;
+  return true;
+}
+
+function showImportPreflightDialog(incomingMeta,currentBinding,editor,helpers){
+  const {d,f,toast,render,btn,esc}=editor;
+  const {commitRegions}=helpers;
+  const startKey=editor.key, startFrame=f.id, startBase=d.base;
+  const startDraftRev=Number.isInteger(d.regionDraftRev)?d.regionDraftRev:(Number.isInteger(f?.regions?.draftRev)?f.regions.draftRev:0);
+  const startEpoch=d.regionRevState?.editorEpoch??0;
+  const startSha=currentBinding?.baseSha256||'';
+  const startRegionsJson=JSON.stringify(d.regions||[]);
+  const replacePlan=planRegionImport({currentRegions:d.regions||[],incomingMeta,currentBinding,mode:'replace'});
+  const mergePlan=planRegionImport({currentRegions:d.regions||[],incomingMeta,currentBinding,mode:'merge-copy'});
+  let dlg=document.querySelector('#regionImportDialog');
+  if(!dlg){
+    dlg=document.createElement('dialog');
+    dlg.id='regionImportDialog';
+    document.body.append(dlg);
+  }
+  let aligned=false;
+  const close=()=>{
+    if(dlg.open)dlg.close();
+    dlg.replaceChildren();
+  };
+  const drawDialog=()=>{
+    dlg.innerHTML=buildImportPreflightHtml(replacePlan,mergePlan,incomingMeta,btn,esc,aligned);
+    const chk=dlg.querySelector('#regImportAlignChk');
+    if(chk){
+      chk.onchange=()=>{
+        aligned=Boolean(chk.checked);
+        drawDialog();
+      };
+    }
+    dlg.querySelectorAll('[data-import-action]').forEach(b=>{
+      b.onclick=()=>{
+        const act=b.dataset.importAction;
+        if(act==='cancel'){
+          close();
+          toast(t('regImportCancelled'));
+          return;
+        }
+        // Re-verify state at commit time so background refreshes cannot drop objects silently.
+        const curDraftRev=Number.isInteger(d.regionDraftRev)?d.regionDraftRev:(Number.isInteger(f?.regions?.draftRev)?f.regions.draftRev:0);
+        const curSha=d.regionBinding?.baseSha256||currentBinding?.baseSha256||'';
+        if(d.regionUnsupportedSchema||!isSameRegionTarget(editor,helpers,startKey,startFrame,startBase,startEpoch)||
+           curDraftRev!==startDraftRev||curSha!==startSha||JSON.stringify(d.regions||[])!==startRegionsJson){
+          close();
+          toast(t('regDraftConflict'));
+          render();
+          return;
+        }
+        const plan=planRegionImport({
+          currentRegions:d.regions||[],
+          incomingMeta,
+          currentBinding:d.regionBinding||currentBinding,
+          mode:act==='merge'?'merge-copy':'replace'
+        });
+        if(!plan.ok||plan.status==='mismatch'||(plan.status==='unverified'&&!aligned))return;
+        if(act==='merge'&&d.regionBindingStatus==='mismatch'){
+          close();
+          toast(t('regImportMismatchBlock'));
+          return;
+        }
+        close();
+        if(act==='replace'){
+          d.activeRegionId=plan.previewObjects[0]?.id??null;
+          d.regionAssistResult=null;
+          d.regionPreviewPendingId=null;
+          commitRegions(plan.previewObjects,true,{isReplace:true});
+          d.regionBindingStatus=plan.status==='verified'?'verified':'unverified';
+          render();
+          toast(t('regImported',{n:plan.newCount}));
+        }else{
+          if(!d.activeRegionId)d.activeRegionId=plan.previewObjects[0]?.id??null;
+          d.regionAssistResult=null;
+          commitRegions(plan.previewObjects,true,{isReplace:false});
+          d.regionBindingStatus=plan.status==='verified'?'verified':'unverified';
+          render();
+          toast(t('regImportMerged',{n:plan.newCount}));
+        }
+      };
+    });
+  };
+  dlg.oncancel=e=>{
+    e.preventDefault();
+    close();
+    toast(t('regImportCancelled'));
+  };
+  drawDialog();
+  if(!dlg.open)dlg.showModal();
+}
+
 export function mountRegionOverlay(editor,helpers){
   const layer=$('#regionLayer');
   if(!layer)return;
@@ -376,14 +653,19 @@ export function mountRegionOverlay(editor,helpers){
       const file=e.target.files?.[0];
       e.target.value='';
       if(!file)return;
+      if(d.regionUnsupportedSchema)return toast(t('regUnsupportedSchema',{schema:d.regionUnsupportedSchema}));
+      const startKey=editor.key, startFrame=f.id, startBase=d.base, startEpoch=d.regionRevState?.editorEpoch??0;
       try{
         if(file.size>512*1024)throw Error(t('recipeTooLarge'));
-        const parsed=parseRegionNotes(JSON.parse(await file.text()));
-        d.activeRegionId=parsed[0]?.id??null;
-        d.regionAssistResult=null;
-        commitRegions(parsed,true);
-        render();
-        toast(t('regImported',{n:parsed.length}));
+        const incomingMeta=parseRegionNotesWithMeta(JSON.parse(await file.text()));
+        if(!isSameRegionTarget(editor,helpers,startKey,startFrame,startBase,startEpoch))return;
+        let currentBinding=d.regionBinding;
+        if(!currentBinding||currentBinding.projectId!==id||currentBinding.frameId!==startFrame||currentBinding.baseVersion!==startBase){
+          currentBinding=await fetchRegionBinding(id,startFrame,startBase);
+          if(!isSameRegionTarget(editor,helpers,startKey,startFrame,startBase,startEpoch)||startBase!==currentBinding.baseVersion)return;
+          d.regionBinding=currentBinding;
+        }
+        showImportPreflightDialog(incomingMeta,currentBinding,editor,helpers);
       }catch(err){
         toast(err.message||t('recipeBadJson'));
       }
@@ -391,7 +673,7 @@ export function mountRegionOverlay(editor,helpers){
   }
 
   layer.onpointerdown=async e=>{
-    if(!d.regionMode||d.regionShow===false||e.button!==0)return;
+    if(!d.regionMode||d.regionShow===false||d.regionUnsupportedSchema||e.button!==0)return;
     const badge=e.target.closest?.('[data-rid]');
     if(badge){
       d.activeRegionId=Number(badge.getAttribute('data-rid'));
@@ -405,7 +687,12 @@ export function mountRegionOverlay(editor,helpers){
       if(!editor.input)return toast(t('waitBaseLoad'));
       const extend=Boolean(d.regionExtend&&activeObj(d));
       if(!extend&&(d.regions?.length||0)>=MAX_REGION_OBJECTS)return toast(t('regMaxObjects'));
-      const startFrame=f.id, startBase=d.base;
+      const startKey=editor.key, startFrame=f.id, startBase=d.base;
+      const targetId=extend?d.activeRegionId:null;
+      const revState=ensureRevState(d,f,id);
+      const startEpoch=revState.editorEpoch;
+      const {nextState,snapshot}=nextRequestSnapshot(revState,'segment',targetId);
+      d.regionRevState=nextState;
       toast(t('regSegmenting'));
       try{
         const res=await fetch('/region-segment?id='+encodeURIComponent(id),{
@@ -414,14 +701,26 @@ export function mountRegionOverlay(editor,helpers){
           body:JSON.stringify({
             frame:startFrame,
             version:startBase,
+            expectedBaseSha256:d.regionBinding?.baseSha256||undefined,
             point:pt,
             tolerance:d.regionTolerance??26,
-            useModel:true
+            useModel:true,
+            snapshot
           })
         });
         const data=await res.json();
         if(!res.ok)throw Error(data.error||t('reqFailed'));
-        if(!layer.isConnected||editor.f?.id!==startFrame||d.base!==startBase)return;
+        if(!layer.isConnected||!isSameRegionTarget(editor,helpers,startKey,startFrame,startBase,startEpoch))return;
+        const hashMismatch=Boolean(d.regionBinding?.baseSha256&&data.binding?.baseSha256&&data.binding.baseSha256!==d.regionBinding.baseSha256);
+        const check=hashMismatch?{valid:false,reason:'base_changed'}:validateResultSnapshot(snapshot,d.regionRevState,{mode:'segment'});
+        if(!check.valid){
+          d.regionStaleHistory=appendStaleHistory(d.regionStaleHistory,{
+            id:targetId??0,name:t('regToolClick'),reason:check.reason,at:Date.now(),attempt:snapshot.requestSeq
+          });
+          render();
+          return toast(t('regStaleIgnoredToast',{reason:staleReasonText(check.reason)}));
+        }
+        if(data.binding&&!d.regionBinding)d.regionBinding=data.binding;
         const next=cloneRegions(d.regions);
         if(extend){
           const target=next.find(r=>r.id===d.activeRegionId);
@@ -544,10 +843,62 @@ export async function handleRegionCommand(op,value,editor,helpers){
   if(op==='tool'){d.regionTool=value;d.regionShow=true;render();return;}
   if(op==='toggleShow'){d.regionShow=d.regionShow===false;render();return;}
   if(op==='select'){d.activeRegionId=Number(value);d.regionShow=true;render();return;}
+  if(op==='jumpPending'){
+    const pid=Number(value)||pickFirstPendingObjectId(d.regions||[],d.regionReviews||{});
+    if(pid==null)return;
+    d.activeRegionId=pid;
+    d.regionShow=true;
+    render();
+    document.querySelector('#regionReviewCard')?.scrollIntoView?.({block:'nearest'});
+    return;
+  }
+  if(op==='useLocalRecovery'){
+    if(d.regionUnsupportedSchema)return toast(t('regUnsupportedSchema',{schema:d.regionUnsupportedSchema}));
+    if(!d.localRecoveryOffer?.objects?.length)return;
+    // Require authoritative binding matching current d.base before applying local recovery.
+    if(d.regionBindingStatus==='mismatch'||!d.regionBinding||d.regionBinding.baseVersion!==d.base||
+       (d.regionServerBinding&&d.regionServerBinding.baseVersion!==d.base)){
+      return toast(d.regionBindingStatus==='mismatch'?t('regImportMismatchBlock'):t('regBindingPending'));
+    }
+    const rec=resolveDraftRecovery({serverDraft:f.regions,localDraft:d.localRecoveryOffer,currentBinding:d.regionBinding});
+    if(!rec.canOfferLocalRecovery){
+      d.localRecoveryOffer=null;
+      helpers.clearLocalRecovery?.();
+      render();
+      return toast(t('regImportMismatchBlock'));
+    }
+    const recovered=cloneRegions(d.localRecoveryOffer.objects);
+    d.localRecoveryOffer=null;
+    helpers.clearLocalRecovery?.();
+    d.activeRegionId=recovered[0]?.id??null;
+    commitRegions(recovered,true,{isReplace:true});
+    repaint();
+    render();
+    return toast(t('regLocalRecoveryApplied'));
+  }
+  if(op==='dropLocalRecovery'){
+    d.localRecoveryOffer=null;
+    helpers.clearLocalRecovery?.();
+    render();
+    return;
+  }
+  if(d.regionUnsupportedSchema&&!['exportJson','toggleShow','select'].includes(op)){
+    return toast(t('regUnsupportedSchema',{schema:d.regionUnsupportedSchema}));
+  }
   if(op==='importJson'){return $('#regionJsonInput')?.click();}
   if(op==='exportJson'){
     if(!d.regions?.length)return toast(t('regEmptyExport'));
-    const dims=editor.input?[editor.input.width,editor.input.height]:[0,0];
+    let dims=d.regionBinding?.canvas?[d.regionBinding.canvas.width,d.regionBinding.canvas.height]:[0,0];
+    if(!dims[0]&&f?.versions?.[d.base]){
+      try{
+        const b=await fetchRegionBinding(id,f.id,d.base);
+        d.regionBinding=b;
+        dims=[b.canvas.width,b.canvas.height];
+      }catch{
+        // Omit dimensions rather than exporting downscaled preview dims that falsely trigger canvas_mismatch.
+        dims=[0,0];
+      }
+    }
     const json=JSON.stringify(exportRegionNotes(d.regions,dims),null,2);
     const a=document.createElement('a');
     a.href=URL.createObjectURL(new Blob([json],{type:'application/json'}));
@@ -557,17 +908,119 @@ export async function handleRegionCommand(op,value,editor,helpers){
     return;
   }
   if(op==='save'){
-    await action('saveRegions',{frame:f.id,objects:d.regions||[]});
-    return toast(t('regSaved'));
+    if(d.regionBindingStatus==='mismatch')return toast(t('regImportMismatchBlock'));
+    const startKey=editor.key, startFrame=f.id, startBase=d.base, startEpoch=d.regionRevState?.editorEpoch??0;
+    const sentRegions=cloneRegions(d.regions||[]);
+    const sentFingerprint=regionEditFingerprint(d);
+    const expectedDraftRev=Number.isInteger(d.regionDraftRev)?d.regionDraftRev:(Number.isInteger(f.regions?.draftRev)?f.regions.draftRev:0);
+    d.inFlightRegionAction={expectedRev:expectedDraftRev,op:'save'};
+    try{
+      const res=await action('saveRegions',{
+        frame:Number(startFrame),
+        baseVersion:startBase,
+        expectedBaseSha256:d.regionBinding?.baseSha256||undefined,
+        expectedDraftRev,
+        objects:sentRegions
+      });
+      if(!isSameRegionTarget(editor,helpers,startKey,startFrame,startBase,startEpoch))return;
+      if(res?.regions){
+        d.regionDraftRev=res.regions.draftRev;
+        if(res.regions.binding&&res.regions.binding.baseVersion===d.base){
+          d.regionBinding=res.regions.binding;
+          d.regionServerBinding=res.regions.binding;
+          d.regionBindingStatus='verified';
+        }else if(res.regions.binding){
+          d.regionServerBinding=res.regions.binding;
+          d.regionBindingStatus='mismatch';
+        }
+      }
+      // Only mark clean if nothing changed while save was in flight.
+      d.regionsDirty=regionEditFingerprint(d)!==sentFingerprint;
+      if(!d.regionsDirty)d.localRecoveryOffer=null;
+      helpers.persistDraft?.();
+      render();
+      return toast(t(d.regionsDirty?'regDraftUnsaved':'regSaved'));
+    }catch(err){
+      if(!isSameRegionTarget(editor,helpers,startKey,startFrame,startBase,startEpoch))return;
+      d.regionsDirty=true;
+      render();
+      return toast(String(err?.message||'').includes('DRAFT_REV_CONFLICT')?t('regDraftConflict'):(err?.message||t('regDraftSaveFailed')));
+    }finally{
+      d.inFlightRegionAction=null;
+    }
+  }
+  if(op==='restorePrev'){
+    if(d.regionBindingStatus==='mismatch')return toast(t('regImportMismatchBlock'));
+    const startKey=editor.key, startFrame=f.id, startBase=d.base, startEpoch=d.regionRevState?.editorEpoch??0;
+    const prevRegs=cloneRegions(d.regions||[]);
+    const expectedDraftRev=Number.isInteger(d.regionDraftRev)?d.regionDraftRev:(Number.isInteger(f.regions?.draftRev)?f.regions.draftRev:0);
+    d.inFlightRegionAction={expectedRev:expectedDraftRev,op:'restore'};
+    try{
+      const res=await action('restoreRegions',{frame:Number(startFrame),expectedDraftRev});
+      if(!isSameRegionTarget(editor,helpers,startKey,startFrame,startBase,startEpoch))return;
+      if(res?.regions){
+        const next=cloneRegions(res.regions.objects||[]);
+        d.regionDraftRev=res.regions.draftRev;
+        const rBind=res.regions.binding||null;
+        if(rBind&&rBind.baseVersion===d.base){
+          d.regionBinding=rBind;
+          d.regionServerBinding=rBind;
+          d.regionBindingStatus='verified';
+        }else if(rBind){
+          d.regionServerBinding=rBind;
+          d.regionBindingStatus='mismatch';
+        }else{
+          d.regionServerBinding=null;
+          d.regionBindingStatus=next.length?'unverified':d.regionBindingStatus;
+        }
+        d.activeRegionId=next[0]?.id??null;
+        commitRegions(next,true,{isReplace:true,prevRegions:prevRegs});
+        d.regionsDirty=false;
+        d.localRecoveryOffer=null;
+        helpers.persistDraft?.();
+        repaint();
+        render();
+        return toast(t('regDraftRestored'));
+      }
+    }catch(err){
+      if(!isSameRegionTarget(editor,helpers,startKey,startFrame,startBase,startEpoch))return;
+      return toast(String(err?.message||'').includes('DRAFT_REV_CONFLICT')?t('regDraftConflict'):err.message);
+    }finally{
+      d.inFlightRegionAction=null;
+    }
+    return;
   }
   if(op==='clearAll'){
+    if(d.regionBindingStatus==='mismatch')return toast(t('regImportMismatchBlock'));
+    const startKey=editor.key, startFrame=f.id, startBase=d.base, startEpoch=d.regionRevState?.editorEpoch??0;
+    const prevRegs=cloneRegions(d.regions||[]);
     if(!await ask(t('regClearConfirm')))return;
-    d.activeRegionId=null;
-    d.regionAssistResult=null;
-    commitRegions([],true);
-    await action('clearRegions',{frame:f.id});
-    render();
-    return toast(t('regCleared'));
+    if(!isSameRegionTarget(editor,helpers,startKey,startFrame,startBase,startEpoch))return;
+    const expectedDraftRev=Number.isInteger(d.regionDraftRev)?d.regionDraftRev:(Number.isInteger(f.regions?.draftRev)?f.regions.draftRev:0);
+    d.inFlightRegionAction={expectedRev:expectedDraftRev,op:'clear'};
+    try{
+      const res=await action('clearRegions',{
+        frame:Number(startFrame),
+        baseVersion:startBase,
+        expectedBaseSha256:d.regionBinding?.baseSha256||undefined,
+        expectedDraftRev
+      });
+      if(!isSameRegionTarget(editor,helpers,startKey,startFrame,startBase,startEpoch))return;
+      if(res?.regions)d.regionDraftRev=res.regions.draftRev;
+      d.activeRegionId=null;
+      d.regionAssistResult=null;
+      d.regionPreviewPendingId=null;
+      commitRegions([],true,{isReplace:true,prevRegions:prevRegs});
+      d.regionsDirty=false;
+      helpers.persistDraft?.();
+      render();
+      return toast(t('regCleared'));
+    }catch(err){
+      if(!isSameRegionTarget(editor,helpers,startKey,startFrame,startBase,startEpoch))return;
+      return toast(String(err?.message||'').includes('DRAFT_REV_CONFLICT')?t('regDraftConflict'):err.message);
+    }finally{
+      d.inFlightRegionAction=null;
+    }
   }
   if(op==='delObj'){
     const next=cloneRegions(d.regions).filter(r=>r.id!==d.activeRegionId);
@@ -651,7 +1104,17 @@ export async function handleRegionCommand(op,value,editor,helpers){
   }
   if(op==='assist'){
     if(!d.regions?.length)return toast(t('regEmptyExport'));
-    const startFrame=f.id, startBase=d.base;
+    const startKey=editor.key, startFrame=f.id, startBase=d.base;
+    const revState=ensureRevState(d,f,id);
+    const startEpoch=revState.editorEpoch;
+    const req=nextRequestSnapshot(revState,'assist',null);
+    d.regionRevState=req.nextState;
+    const snapById={};
+    for(const o of d.regions){
+      const per=nextRequestSnapshot(d.regionRevState,'assist',o.id);
+      d.regionRevState=per.nextState;
+      snapById[o.id]=per.snapshot;
+    }
     toast(t('regAssisting'));
     const res=await fetch('/region-assist?id='+encodeURIComponent(id),{
       method:'POST',
@@ -659,15 +1122,27 @@ export async function handleRegionCommand(op,value,editor,helpers){
       body:JSON.stringify({
         frame:startFrame,
         version:startBase,
+        expectedBaseSha256:d.regionBinding?.baseSha256||undefined,
         genre:d.genre??editor.state.genre??'general',
         mode:d.regionUseLocalVision?'local-vision':'local',
+        snapshot:req.snapshot,
         objects:d.regions
       })
     });
     const data=await res.json();
     if(!res.ok)throw Error(data.error||t('reqFailed'));
-    if(!$('#regionPanel')?.isConnected||editor.f?.id!==startFrame||d.base!==startBase)return;
-    d.regionAssistResult=data;
+    if(!$('#regionPanel')?.isConnected||!isSameRegionTarget(editor,helpers,startKey,startFrame,startBase,startEpoch))return;
+    const hashMismatch=Boolean(d.regionBinding?.baseSha256&&data.binding?.baseSha256&&data.binding.baseSha256!==d.regionBinding.baseSha256);
+    const wholeCheck=hashMismatch?{valid:false,reason:'base_changed'}:validateResultSnapshot(req.snapshot,d.regionRevState,{mode:'assist'});
+    if(!wholeCheck.valid){
+      d.regionStaleHistory=appendStaleHistory(d.regionStaleHistory,{
+        id:0,name:t('regAssistResult'),reason:wholeCheck.reason,at:Date.now(),attempt:req.snapshot.requestSeq
+      });
+      render();
+      return toast(t('regStaleIgnoredToast',{reason:staleReasonText(wholeCheck.reason)}));
+    }
+    if(data.binding&&!d.regionBinding)d.regionBinding=data.binding;
+    d.regionAssistResult={...data,snapshots:snapById};
     render();
     const s=data.summary||{};
     return toast(t('regAssistDone',{ok:s.autoApplicable||0,review:s.needsReview||0,locked:s.locked||0}));
@@ -683,12 +1158,28 @@ export async function handleRegionCommand(op,value,editor,helpers){
     if(needsConsent&&!await ask(t('regRevConsentPrompt',{editor:regEditor,reviewer:regReviewer})))return;
 
     const prevRev=targetId?(d.regionReviews?.[targetId]||null):null;
+    const targetObj=targetId?(d.regions||[]).find(r=>r.id===targetId):null;
     const attempt=op==='redoRev'?((prevRev?.attempt||1)+1):1;
     const beforeParamsById={};
-    if(op==='redoRev'&&targetId&&prevRev?.beforeParams){
+    // Only reuse previous beforeParams when the review is still active (pending, or unedited accepted).
+    // Redoing a rejected/stale/failed review must always start fresh from the object's current parameters.
+    const sameAcceptedRev=prevRev?.status==='accepted'&&prevRev.acceptedParamsRev!=null&&
+      prevRev.acceptedParamsRev===d.regionRevState?.objectState?.[targetId]?.paramsRev;
+    if(op==='redoRev'&&targetId&&targetObj&&prevRev&&prevRev.beforeParams&&
+       (prevRev.status==='pending'||sameAcceptedRev)){
       beforeParamsById[targetId]=prevRev.beforeParams;
     }
-    const startFrame=f.id, startBase=d.base;
+    const startKey=editor.key, startFrame=f.id, startBase=d.base;
+    let revState=ensureRevState(d,f,id);
+    const startEpoch=revState.editorEpoch;
+    const targets=targetId!=null?d.regions.filter(o=>o.id===targetId):d.regions.filter(o=>o.enabled!==false);
+    const snapById={};
+    for(const o of targets){
+      const per=nextRequestSnapshot(revState,'review',o.id);
+      revState=per.nextState;
+      snapById[o.id]=per.snapshot;
+    }
+    d.regionRevState=revState;
     toast(t('regRevRunning'));
     const res=await fetch('/region-grade-agent?id='+encodeURIComponent(id),{
       method:'POST',
@@ -696,6 +1187,7 @@ export async function handleRegionCommand(op,value,editor,helpers){
       body:JSON.stringify({
         frame:startFrame,
         version:startBase,
+        expectedBaseSha256:d.regionBinding?.baseSha256||undefined,
         objectId:targetId,
         editor:regEditor,
         reviewer:regReviewer,
@@ -710,25 +1202,58 @@ export async function handleRegionCommand(op,value,editor,helpers){
     });
     const data=await res.json();
     if(!res.ok)throw Error(data.error||t('reqFailed'));
-    if(!$('#regionPanel')?.isConnected||editor.f?.id!==startFrame||d.base!==startBase)return;
-    d.regionReviews=mergeRegionReviews(d.regionReviews,data.results,data.engine);
-    if(targetId&&d.regionReviews[targetId]?.status==='pending'){
-      d.regionPreviewPendingId=targetId;
-    }else if(d.regionPreviewPendingId&&d.regionReviews[d.regionPreviewPendingId]?.status!=='pending'){
+    if(!$('#regionPanel')?.isConnected||!isSameRegionTarget(editor,helpers,startKey,startFrame,startBase,startEpoch))return;
+    const hashMismatch=Boolean(d.regionBinding?.baseSha256&&data.binding?.baseSha256&&data.binding.baseSha256!==d.regionBinding.baseSha256);
+    if(data.binding&&!d.regionBinding)d.regionBinding=data.binding;
+    const freshResults=[];
+    const freshSnaps={};
+    let staleCount=0;
+    let lastStaleReason='';
+    for(const item of data.results||[]){
+      const snap=snapById[item.id];
+      const check=hashMismatch
+        ? {valid:false,reason:'base_changed'}
+        : (!snap||!d.regionRevState?{valid:false,reason:'editor_changed'}:validateResultSnapshot(snap,d.regionRevState,{mode:'review'}));
+      if(!check.valid){
+        staleCount++;
+        lastStaleReason=check.reason;
+        const q=quarantineStaleReview(d.regionReviews||{},d.regionStaleHistory||[],{...item,engine:data.engine,snapshot:snap},check.reason);
+        d.regionReviews=q.reviewMap;
+        d.regionStaleHistory=q.staleHistory;
+      }else{
+        freshResults.push(item);
+        freshSnaps[item.id]=snap;
+      }
+    }
+    if(freshResults.length){
+      d.regionReviews=mergeRegionReviews(d.regionReviews,freshResults,data.engine,freshSnaps);
+      // Only let fresh results affect the active preview state.
+      if(targetId&&freshResults.some(r=>r.id===targetId)&&d.regionReviews?.[targetId]?.status==='pending'){
+        d.regionPreviewPendingId=targetId;
+      }
+    }
+    if(d.regionPreviewPendingId&&d.regionReviews?.[d.regionPreviewPendingId]?.status!=='pending'){
       d.regionPreviewPendingId=null;
     }
     repaint();
     render();
+    if(staleCount&&!freshResults.length){
+      return toast(t('regStaleIgnoredToast',{reason:staleReasonText(lastStaleReason)}));
+    }
     const s=data.summary||{};
     return toast(t('regRevDone',{ok:s.proposed||0,rej:s.rejected||0,fail:s.failed||0}));
   }
   if(op==='acceptRev'){
     const rid=Number(value);
-    const out=acceptObjectReview(d.regions,d.regionReviews,rid);
-    if(!out.changed)return toast(t('regLowConfBlocked'));
+    const out=acceptObjectReview(d.regions,d.regionReviews,rid,d.regionRevState||null);
+    if(!out.changed){
+      const status=d.regionReviews?.[rid]?.status;
+      return toast(status==='stale'?t('regStaleBlocked'):t('regLowConfBlocked'));
+    }
     d.regionReviews=out.reviewMap;
     if(d.regionPreviewPendingId===rid)d.regionPreviewPendingId=null;
     commitRegions(out.regions,true);
+    if(d.regionRevState)d.regionReviews=recordAcceptedParamsRev(d.regionReviews,rid,d.regionRevState);
     repaint();
     render();
     return toast(t('regRevAcceptedToast',{name:out.object?.name||''}));
@@ -736,8 +1261,14 @@ export async function handleRegionCommand(op,value,editor,helpers){
   if(op==='rejectRev'){
     const rid=Number(value);
     const wasAccepted=d.regionReviews?.[rid]?.status==='accepted';
-    const out=rejectObjectReview(d.regions,d.regionReviews,rid);
-    if(!out.changed)return;
+    const out=rejectObjectReview(d.regions,d.regionReviews,rid,d.regionRevState||null);
+    if(!out.changed){
+      if(out.staleReason){
+        if(d.regionReviews?.[rid]?.status==='accepted')return toast(t('regRevertBlockedEdited'));
+        return toast(t('regStaleBlocked'));
+      }
+      return;
+    }
     d.regionReviews=out.reviewMap;
     if(d.regionPreviewPendingId===rid)d.regionPreviewPendingId=null;
     if(wasAccepted)commitRegions(out.regions,true);
@@ -747,6 +1278,19 @@ export async function handleRegionCommand(op,value,editor,helpers){
   }
   if(op==='previewRev'){
     const rid=Number(value);
+    const rev=d.regionReviews?.[rid];
+    if(!rev||rev.status!=='pending')return toast(t('regStaleBlocked'));
+    if(rev.snapshot&&d.regionRevState){
+      const check=validateResultSnapshot(rev.snapshot,d.regionRevState,{mode:'review'});
+      if(!check.valid){
+        const m=markReviewsStale(d.regionReviews,d.regionStaleHistory,d.regionRevState,{onlyIds:[rid]});
+        d.regionReviews=m.reviewMap;
+        d.regionStaleHistory=m.staleHistory;
+        d.regionPreviewPendingId=null;
+        render();
+        return toast(t('regStaleBlocked'));
+      }
+    }
     d.regionPreviewPendingId=d.regionPreviewPendingId===rid?null:rid;
     repaint();
     render();
@@ -757,6 +1301,11 @@ export async function handleRegionCommand(op,value,editor,helpers){
     const item=d.regionAssistResult?.objects?.find(o=>o.id===rid);
     if(!item||item.action==='lock'||item.conflict)return toast(t('regLowConfBlocked'));
     if(op==='applyAssist'&&!item.autoApply)return toast(t('regLowConfBlocked'));
+    const snap=d.regionAssistResult?.snapshots?.[rid];
+    if(d.regionRevState){
+      const check=snap?validateResultSnapshot(snap,d.regionRevState,{mode:'assist'}):{valid:false,reason:'editor_changed'};
+      if(!check.valid)return toast(t('regStaleIgnoredToast',{reason:staleReasonText(check.reason)}));
+    }
     const next=cloneRegions(d.regions);
     const obj=next.find(r=>r.id===rid);
     if(!obj)return;
@@ -772,11 +1321,14 @@ export async function handleRegionCommand(op,value,editor,helpers){
     const next=cloneRegions(d.regions);
     let applied=0;
     for(const item of items){
+      const snap=d.regionAssistResult?.snapshots?.[item.id];
+      if(d.regionRevState&&(!snap||!validateResultSnapshot(snap,d.regionRevState,{mode:'assist'}).valid))continue;
       const obj=next.find(r=>r.id===item.id);
       if(!obj||isLockedObject(obj))continue;
       obj.params=sparseLocalParams(item.suggestedParams||{});
       applied++;
     }
+    if(!applied)return toast(t('regNoSafeApply'));
     commitRegions(next,true);
     repaint();
     render();
@@ -804,55 +1356,61 @@ export function handleRegionInput(el,editor,helpers){
   if(el.id==='regAgentEditor'){d.regionAgentEditor=el.value;return true;}
   if(el.id==='regAgentReviewer'){d.regionAgentReviewer=el.value;return true;}
   if(el.id==='regAgentRounds'){d.regionAgentRounds=Number(el.value);return true;}
+  if(d.regionUnsupportedSchema)return Boolean(el.id?.startsWith('region')||el.dataset?.regTone||el.dataset?.regNoteType!==undefined||el.dataset?.regNoteText!==undefined);
   const obj=activeObj(d);
   if(!obj)return false;
 
   if(el.id==='regionName'){
     recordUndoOnce(el);
+    const prevRegions=cloneRegions(d.regions);
     obj.name=el.value.slice(0,48);
-    commitRegions(d.regions,false);
+    commitRegions(d.regions,false,{prevRegions});
     const itemBtn=document.querySelector(`.reg-item[data-value="${obj.id}"] span`);
     if(itemBtn)itemBtn.textContent=obj.name||t('regDefaultName',{n:obj.id});
     return true;
   }
   if(el.id==='regionEnabled'){
+    const prevRegions=cloneRegions(d.regions);
     const next=cloneRegions(d.regions);
     const target=next.find(r=>r.id===obj.id);
     if(target)target.enabled=Boolean(el.checked);
-    commitRegions(next,true);
+    commitRegions(next,true,{prevRegions});
     repaint();
     render();
     return true;
   }
   if(el.id==='regionFeather'){
     recordUndoOnce(el);
+    const prevRegions=cloneRegions(d.regions);
     obj.feather=Number(el.value);
     const btn=el.previousElementSibling?.querySelector('button');
     if(btn)btn.textContent=String(obj.feather);
-    commitRegions(d.regions,false);
+    commitRegions(d.regions,false,{prevRegions});
     repaint();
     return true;
   }
   if(el.dataset.regTone){
     const k=el.dataset.regTone;
     recordUndoOnce(el);
+    const prevRegions=cloneRegions(d.regions);
     const val=Number(el.value);
     if(!obj.params)obj.params={};
     if(val)obj.params[k]=val;
     else delete obj.params[k];
     const btn=el.previousElementSibling?.querySelector('button');
     if(btn)btn.textContent=fmt(k,val);
-    commitRegions(d.regions,false);
+    commitRegions(d.regions,false,{prevRegions});
     repaint();
     return true;
   }
   if(el.dataset.regNoteType!==undefined){
     const idx=Number(el.dataset.regNoteType);
+    const prevRegions=cloneRegions(d.regions);
     const next=cloneRegions(d.regions);
     const target=next.find(r=>r.id===obj.id);
     if(target?.notes?.[idx])target.notes[idx].type=el.value;
     d.regionAssistResult=null;
-    commitRegions(next,true);
+    commitRegions(next,true,{prevRegions});
     repaint();
     render();
     return true;
@@ -860,8 +1418,9 @@ export function handleRegionInput(el,editor,helpers){
   if(el.dataset.regNoteText!==undefined){
     const idx=Number(el.dataset.regNoteText);
     recordUndoOnce(el);
+    const prevRegions=cloneRegions(d.regions);
     if(obj.notes?.[idx])obj.notes[idx].text=el.value.slice(0,500);
-    commitRegions(d.regions,false);
+    commitRegions(d.regions,false,{prevRegions});
     return true;
   }
   return false;

@@ -130,6 +130,7 @@ test('Real DRUNet ONNX inference runs 16-bit tiled denoise cleanly when installe
   await sharp(noisy, { raw: { width: w, height: h, channels: 3 } })
     .toColourspace('rgb16').withIccProfile('srgb').tiff({ compression: 'lzw' }).toFile(input);
   const res = await runOnnxDenoise('drunet', input, join(dir, 'drunet.tif'), { tileSize: 128, sigma: 15 });
+  t.diagnostic(res.denoise.method);
   const meta = await sharp(res.file).metadata();
   assert.deepEqual([meta.width, meta.height, meta.depth, meta.channels, !!meta.icc], [w, h, 'ushort', 3, true]);
 });
@@ -143,6 +144,7 @@ test('Real SCUNet-PSNR ONNX inference runs 16-bit tiled denoise cleanly when ins
   await sharp(noisy, { raw: { width: w, height: h, channels: 3 } })
     .toColourspace('rgb16').withIccProfile('srgb').tiff({ compression: 'lzw' }).toFile(input);
   const res = await runOnnxDenoise('scunet_onnx', input, join(dir, 'scunet.tif'), { tileSize: 128 });
+  t.diagnostic(res.denoise.method);
   const meta = await sharp(res.file).metadata();
   assert.deepEqual([meta.width, meta.height, meta.depth, meta.channels, !!meta.icc], [w, h, 'ushort', 3, true]);
   assert.match(res.denoise.method, /^scunet_onnx\(/);
@@ -179,10 +181,16 @@ test('SCUNet ONNX and waifu2x connection switches persist, gate execution and va
   // HTTP /state, /health and toggleEngine validation.
   process.env.RETOUCH_MODEL = fakeExe;
   const { server, url } = await serve(root, { port: 0 });
-  t.after(() => server.close());
-  const post = body => fetch(url + '/action', {
-    method: 'POST', headers: { origin: url, 'X-Studio': 'local' }, body: JSON.stringify(body)
-  });
+  t.after(() => new Promise((resolve, reject) => {
+    server.close(err => err ? reject(err) : resolve());
+    server.closeAllConnections();
+  }));
+  const post = async body => {
+    const res = await fetch(url + '/action', {
+      method: 'POST', headers: { origin: url, 'X-Studio': 'local' }, body: JSON.stringify(body)
+    });
+    return { status: res.status, body: await res.json() };
+  };
 
   const s1 = await (await fetch(url + '/state')).json();
   assert.equal(s1.engineState.waifu2x.installed, true);
@@ -192,13 +200,14 @@ test('SCUNet ONNX and waifu2x connection switches persist, gate execution and va
   // Turning waifu2x ON succeeds when RETOUCH_MODEL is configured.
   const resOn = await post({ op: 'toggleEngine', engine: 'waifu2x', enabled: true });
   assert.equal(resOn.status, 200);
-  const bodyOn = await resOn.json();
-  assert.equal(bodyOn.engineState.waifu2x.enabled, true);
+  assert.equal(resOn.body.engineState.waifu2x.enabled, true);
   const h = await (await fetch(url + '/health')).json();
   assert.equal(h.engines.find(e => e.id === 'waifu2x').available, true);
 
   // Turning waifu2x OFF succeeds and hides availability in /state.
-  assert.equal((await post({ op: 'toggleEngine', engine: 'waifu2x', enabled: false })).status, 200);
+  const resOff = await post({ op: 'toggleEngine', engine: 'waifu2x', enabled: false });
+  assert.equal(resOff.status, 200);
+  assert.equal(resOff.body.engineState.waifu2x.enabled, false);
   const s2 = await (await fetch(url + '/state')).json();
   assert.equal(s2.engines.find(e => e.id === 'waifu2x').available, false);
 
@@ -206,6 +215,7 @@ test('SCUNet ONNX and waifu2x connection switches persist, gate execution and va
   delete process.env.RETOUCH_MODEL;
   const bad = await post({ op: 'toggleEngine', engine: 'waifu2x', enabled: true });
   assert.equal(bad.status, 400);
+  assert.match(bad.body.error, /RETOUCH_MODEL/);
 
   // Proxy parsing and HTTPS mirror candidates for ONNX model setup.
   assert.equal(parseWinProxy('127.0.0.1:7890'), 'http://127.0.0.1:7890');

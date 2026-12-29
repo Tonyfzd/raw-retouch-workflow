@@ -532,3 +532,26 @@ dialog:has(.env-grid){max-width:min(94vw,660px)}
 .reg-rev-log p{margin:3px 0;font-size:11px;color:var(--fg)}
 .reg-rev-actions{display:flex;flex-wrap:wrap;gap:5px}
 .reg-rev-actions button{flex:1 1 auto;padding:5px 8px;font-size:11.5px}
+/* v2.6.1 Region safety, import preflight, stale isolation & draft recovery */
+.reg-badge-stale{background:rgba(249,115,22,.16);color:#fdba74;border:1px solid rgba(249,115,22,.42)}
+.reg-badge-unsaved{background:rgba(251,191,36,.15);color:#fcd34d;border:1px solid rgba(251,191,36,.38)}
+.reg-badge-saved{background:rgba(52,211,153,.12);color:#6ee7b7;border:1px solid rgba(52,211,153,.3)}
+.region-draft-bar,.region-summary-bar{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+.region-summary-btn{padding:2px 7px;font-size:11px;border-radius:999px;background:rgba(96,165,250,.16);color:#93c5fd;border:1px solid rgba(96,165,250,.4)}
+.region-summary-btn:hover{background:rgba(96,165,250,.28);color:#dbeafe}
+.region-recovery-bar,.region-unsupported-banner{padding:7px 9px;border-radius:8px;font-size:11.5px;line-height:1.45;display:flex;flex-direction:column;gap:6px}
+.region-recovery-bar{background:rgba(96,165,250,.09);border:1px solid rgba(96,165,250,.35);color:#dbeafe}
+.region-unsupported-banner{background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.42);color:#fecaca}
+.region-stale-box{border:1px solid rgba(249,115,22,.32);border-radius:8px;padding:6px 8px;background:rgba(249,115,22,.06)}
+.region-stale-box summary{font-size:11.5px;color:#fdba74;cursor:pointer}
+.region-stale-list{list-style:none;margin:5px 0 0;padding:0;display:flex;flex-direction:column;gap:4px}
+.region-stale-list li{font-size:11px;color:var(--dim);overflow-wrap:anywhere}
+#regionImportDialog{max-width:min(560px,92vw);width:100%;background:var(--panel);color:var(--fg);border:1px solid var(--edge);border-radius:12px;padding:18px}
+#regionImportDialog::backdrop{background:rgba(0,0,0,.68)}
+.reg-import-body{display:flex;flex-direction:column;gap:10px}
+.reg-import-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.reg-import-preview{width:100%;aspect-ratio:3/2;max-height:240px;background:#0a0d0f;border:1px solid var(--edge);border-radius:8px;display:block}
+.reg-import-reasons{margin:0;padding-left:18px;font-size:12px;color:#fcd34d;line-height:1.45}
+.reg-import-confirm{display:flex;align-items:flex-start;gap:7px;font-size:12px;color:var(--fg);line-height:1.45}
+.reg-import-confirm input{margin-top:3px;flex:none}
+.reg-import-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:4px}

@@ -4,7 +4,8 @@ import { dirname, join, parse, resolve } from 'node:path';
 import { genres } from './ui/genres.js';
 import { makePreference } from './ui/preference.js';
 import { settings, hasTone, hasCrop } from './ui/color.js';
-import { normalizeRegionList, hasActiveRegionEdits, REGION_SCHEMA } from './ui/regions.js';
+import { normalizeRegionList, hasActiveRegionEdits, REGION_SCHEMA, REGION_DEMO_SCHEMA } from './ui/regions.js';
+import { normalizeBinding, REGION_DRAFT_SCHEMA } from './ui/region-safety.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { canRetryOnnxCrash, executeInChildProcess, getOnnxExitDiag, isWindowsElectronRuntime, shouldIsolateOnnxJob } from './onnx-runner.js';
@@ -46,6 +47,35 @@ export function normalizeProjectMeta(raw = {}) {
 }
 
 export const supported=name=>isRaw(name)||/\.(jpg|jpeg|png|tiff?|webp)$/i.test(name);
+export function isSupportedRegionSchema(schema) {
+  return [REGION_SCHEMA, REGION_DEMO_SCHEMA, REGION_DRAFT_SCHEMA].includes(schema);
+}
+
+function nextRegionDraft(current, action) {
+  const restore = action.op === 'restoreRegions';
+  if ((current?.schema != null && !isSupportedRegionSchema(current.schema)) ||
+      (restore && current?.previous?.schema != null && !isSupportedRegionSchema(current.previous.schema))) {
+    throw Error('不支持的标注草稿版本 / Unsupported region draft schema');
+  }
+  const draftRev = Number.isInteger(current?.draftRev) ? current.draftRev : 0;
+  if (action.expectedDraftRev !== undefined &&
+      (!Number.isSafeInteger(action.expectedDraftRev) || action.expectedDraftRev !== draftRev)) {
+    throw Error('DRAFT_REV_CONFLICT: 草稿版本已变化，请刷新后再保存 / Draft revision conflict');
+  }
+  if (restore && !Array.isArray(current?.previous?.objects)) {
+    throw Error('没有可恢复的标注草稿 / No previous region draft');
+  }
+  const source = restore ? current.previous : action;
+  const objects = action.op === 'clearRegions' ? [] : normalizeRegionList(source.objects ?? []);
+  const binding = normalizeBinding(source.binding);
+  let previous = null;
+  if (current?.schema || current?.objects?.length) {
+    const { previous: older, ...snapshot } = current;
+    previous = snapshot;
+  }
+  return { schema: REGION_DRAFT_SCHEMA, binding, draftRev: draftRev + 1, updated: Date.now(), objects, previous };
+}
+
 const pending=j=>['running','queued','blocked'].includes(j.status);
 const baseline=j=>j.type==='version'&&j.engine==='original';
 const downstream=j=>j.type==='export'||j.type==='version'&&!baseline(j);
@@ -418,15 +448,19 @@ export class Book {
       f.preference=makePreference(a.genre,a.preferred,a.other);
     }else if(a.op==='clearPreference'){
       delete get(p.items,a.frame).preference;
-    }else if(a.op==='saveRegions'){
+    }else if(['saveRegions','clearRegions','restoreRegions'].includes(a.op)){
       const f=get(p.items,a.frame);
-      const objects=normalizeRegionList(a.objects??[]);
-      if(!objects.length)delete f.regions;
-      else f.regions={schema:REGION_SCHEMA,updated:Date.now(),objects};
-      result={regions:f.regions||null};
-    }else if(a.op==='clearRegions'){
-      delete get(p.items,a.frame).regions;
-      result={regions:null};
+      const hadDraft=Object.hasOwn(f,'regions'), prior=f.regions, rev=this.data.rev;
+      f.regions=nextRegionDraft(prior,a);
+      try{
+        this.save();
+      }catch(error){
+        if(hadDraft)f.regions=prior;
+        else delete f.regions;
+        this.data.rev=rev;
+        throw error;
+      }
+      return {regions:f.regions};
     }else if(a.op==='rename'){
       const name=typeof a.name==='string'?a.name.trim().slice(0,80):'';
       if(!name)throw Error('请输入项目名称');
@@ -777,6 +811,9 @@ export class Book {
     if(!p)return {projects,paused,rev};
     const items=p.items.map(f=>{
       const {source,delivery,thumb,preview,versions,analysis,candidate,recovery,photoshop,preference,...rest}=f;
+      if(f.regions?.schema!=null&&!isSupportedRegionSchema(f.regions.schema)){
+        rest.regions={unsupportedSchema:true,schema:f.regions.schema,objects:[]};
+      }
       if(preference)rest.preferenceGenre=preference.genre;
       const a=analysis&&{...analysis,signature:undefined};
       return {...rest,raw:isRaw(source),analysis:a,candidate:candidate?.info,recovery:recovery?.method,

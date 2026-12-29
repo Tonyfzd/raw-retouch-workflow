@@ -689,6 +689,9 @@ export function createRegionAgent(externalRun = invokeExternalCli) {
     }
 
     return {
+      ...(options.requestContext !== undefined && { requestContext: options.requestContext }),
+      ...(options.baseSha256 !== undefined && { baseSha256: options.baseSha256 }),
+      ...(options.snapshot !== undefined && { snapshot: options.snapshot }),
       engine: { editor, reviewer, rounds },
       results,
       summary: {
