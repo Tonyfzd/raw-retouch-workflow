@@ -73,7 +73,7 @@ function notifyDone(projectName){
 function isUserInteracting(){
  if(quadDrag||pointerActive||composing||document.querySelector('dialog[open]'))return true
  const a=document.activeElement
- return Boolean(a&&main.contains(a)&&(a.tagName==='SELECT'||a.type==='range'))
+ return Boolean(a&&main.contains(a)&&(a.tagName==='SELECT'||a.tagName==='TEXTAREA'||a.type==='range'||(a.tagName==='INPUT'&&a.type==='text'&&a.closest('.region-panel'))))
 }
 function toast(msg){clearTimeout(toastTimer);$('#toast').textContent=msg;$('#toast').classList.add('show');toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),4300)}
 function modal(body){clearModelPoll();dialog.innerHTML=btn('close',icon('cross'),'close',`aria-label="${esc(t('cancel'))}"`)+body;if(!dialog.open)dialog.showModal()}
@@ -937,6 +937,7 @@ async function dispatch(op,value,el=null){
  if(op==='demo'||op==='source'){dialog.close();cullPreview=null;toast('…');return action(op)}
  if(!id)return newProject()
  if(op.startsWith('tone-'))return toneCommand(op.slice(5),value)
+ if(op.startsWith('reg-'))return toneCommand('reg:'+op.slice(4),value)
  if(op==='tograde'){gradeBase=variant;op='grade'}
  if(tabKeys.includes(op)){tab=op;main.scrollTop=0;render();return}
  if(op==='filter'){filter=value;page=0;focus=list()[0]?.id||1;cullPreview=null}
@@ -1228,8 +1229,9 @@ document.addEventListener('pointerup',e=>{endQuadDrag(e);clearPointerActive()})
 document.addEventListener('pointercancel',e=>{endQuadDrag(e);clearPointerActive()})
 document.addEventListener('keydown',e=>{
  if($('dialog[open]')||['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return
- if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='z'&&tab==='select'&&cullUndo.length){
-  e.preventDefault();return safe(dispatch)('undoCull')
+ if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='z'){
+  if(tab==='select'&&cullUndo.length){e.preventDefault();return safe(dispatch)('undoCull')}
+  if(tab==='grade'){e.preventDefault();return safe(toneCommand)('undo')}
  }
  if(e.ctrlKey||e.metaKey||e.altKey)return
  const k=e.key.toLowerCase()
