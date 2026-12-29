@@ -28,6 +28,13 @@ import { planConsistencyAlignment, applyConsistencyAlignment } from './consisten
 import { segmentClickRegion } from './region-segment.js';
 import { assistRegions, inspectLocalVisionStatus } from './region-assist.js';
 import { createRegionAgent } from './region-agent.js';
+import {
+  DETAIL_PRESETS, hasActiveDetailEdits, detectRegionOverlaps,
+  measureRegionDetailQa, applyRegionDetailEdits
+} from './ui/region-detail.js';
+import { isLockedObject, hasCheckNote, hasPreserveNote, hasAdjustNote } from './ui/regions.js';
+import { genres } from './ui/genres.js';
+import { chromaGuidedDenoise16 } from '../src/chroma-guided.js';
 import { hash } from './process.js';
 import { normalizeGeometry } from './ui/region-safety.js';
 import { hasCrop } from './ui/color.js';
@@ -46,6 +53,7 @@ function revealFolder(dir){
 }
 
 let activeFolderPick = null;
+let detailAnalyzeQueue = Promise.resolve();
 function pickLocalFolder(){
   if(activeFolderPick)return activeFolderPick;
   activeFolderPick=new Promise((ok,fail)=>{
@@ -180,7 +188,11 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         res.setHeader('Content-Type','image/svg+xml');
         return res.end(await readFile(join(ui,'shibaraw.svg')));
       }
-      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/assistant.js','/preference.js','/regions.js','/region-safety.js','/region-editor.js','/region-review.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/delivery.js','/brands.js','/xmp.js','/quad.js','/source.js','/cull-preview.js'].includes(path)){
+      if(req.method==='GET'&&['/adaptive.js','/edge-lift.js'].includes(path)){
+        res.setHeader('Content-Type','text/javascript; charset=utf-8');
+        return res.end(await readFile(join(import.meta.dirname,path.slice(1))));
+      }
+      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/assistant.js','/preference.js','/regions.js','/region-safety.js','/region-detail.js','/region-editor.js','/region-review.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/delivery.js','/brands.js','/xmp.js','/quad.js','/source.js','/cull-preview.js'].includes(path)){
         res.setHeader('Content-Type',(path==='/'?'text/html':path.endsWith('.css')?'text/css':'text/javascript')+'; charset=utf-8');
         return res.end(await readFile(join(ui,path==='/'?'index.htm':path.slice(1))));
       }
@@ -343,7 +355,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         res.once('close',()=>controller.abort());
         return send(res,await gradeAgent(await body(req),controller.signal));
       }
-      if(path==='/region-segment'||path==='/region-assist'||path==='/region-grade-agent'){
+      if(path==='/region-segment'||path==='/region-assist'||path==='/region-grade-agent'||path==='/region-detail-analyze'){
         if(!p)throw Error('请先选择项目');
         const payload=await body(req);
         const f=p.items.find(x=>x.id===Number(payload.frame));
@@ -354,6 +366,91 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         const imgPath=ver.preview||ver.file;
         const context={requestContext:payload.requestContext,snapshot:payload.snapshot,baseSha256:binding.baseSha256};
         const respond=result=>send(res,{...result,binding});
+        if(path==='/region-detail-analyze'){
+          if(!Array.isArray(payload.objects))throw Error('对象列表格式无效 / Invalid objects array');
+          const objects=payload.objects;
+          const allowedEngines=['auto','chroma','local','drunet','scunet_onnx'];
+          const reqEng=payload.detailEngine===undefined?'auto':payload.detailEngine;
+          if(typeof reqEng!=='string'||!allowedEngines.includes(reqEng)){
+            throw Error('无效的局部降噪引擎 / Invalid local denoise engine');
+          }
+          if(payload.genre!==undefined&&(typeof payload.genre!=='string'||!Object.hasOwn(genres,payload.genre))){
+            throw Error('无效的题材 / Invalid genre');
+          }
+          const runAnalyze=async()=>{
+            const started=Date.now();
+            const toggles=book.engineToggles();
+            const fallbackFrom=(reqEng==='drunet'||reqEng==='scunet_onnx')&&(!isModelInstalled(reqEng)||toggles[reqEng]===false)?reqEng:null;
+            // Interactive preview analysis runs a serialized 960px 16-bit chroma proxy across ALL objects
+            // so locks, priority rules, and overlaps match actual render compositing semantics without spiking RSS.
+            const cleanEngine='chroma';
+            const proxyAnalysis=reqEng!=='auto'&&reqEng!=='chroma';
+            const rawOut=await sharp(ver.file,{ignoreIcc:true})
+              .autoOrient()
+              .resize(960,960,{fit:'inside',withoutEnlargement:true})
+              .removeAlpha()
+              .toColourspace('rgb16')
+              .raw({depth:'ushort'})
+              .toBuffer({resolveWithObject:true});
+            if(rawOut.info.channels!==3)throw Error('局部降噪分析需要 RGB 图像 / Local detail analysis requires RGB image');
+            const w=rawOut.info.width, h=rawOut.info.height;
+            const basePx=new Uint16Array(rawOut.data.buffer,rawOut.data.byteOffset,rawOut.data.byteLength/2);
+            const cleanPx=Uint16Array.from(basePx);
+            chromaGuidedDenoise16(cleanPx,w,h);
+            const overlapReport=detectRegionOverlaps(objects,w,h);
+            const genre=payload.genre!==undefined?payload.genre:(Object.hasOwn(genres,p.genre)?p.genre:'general');
+            const alreadyDenoised=Boolean(
+              ver.qa?.denoise||
+              ['local','chroma','median','refine','guided','scunet','drunet','scunet_onnx','waifu2x'].includes(payload.version)||
+              ver.qa?.protection?.base||
+              ver.qa?.grade?.regionDetailSummary?.appliedCount>0
+            );
+            const baseMeta=alreadyDenoised?{denoise:ver.qa?.denoise||{method:payload.version}}:null;
+            const compCurrent=applyRegionDetailEdits(basePx,cleanPx,w,h,3,objects,{genre,baseMeta});
+            const perObject=[];
+            for(const obj of objects){
+              if(!obj||obj.enabled===false)continue;
+              const locked=isLockedObject(obj);
+              const checkOnly=hasCheckNote(obj)&&!hasAdjustNote(obj)&&!hasPreserveNote(obj)&&!locked;
+              const evalWithOverride=detailOverride=>{
+                const trialList=objects.map(o=>o?.id===obj.id&&detailOverride
+                  ? {...o,detail:{...(o.detail||{}),...detailOverride}}
+                  : o);
+                const comp=detailOverride
+                  ? applyRegionDetailEdits(basePx,cleanPx,w,h,3,trialList,{genre,baseMeta})
+                  : compCurrent;
+                const target=trialList.find(o=>o?.id===obj.id)||obj;
+                return measureRegionDetailQa(basePx,comp.pixels,w,h,3,target,{minSamples:64,patchRadius:20});
+              };
+              const current=evalWithOverride(null);
+              perObject.push({
+                id:obj.id,
+                name:obj.name,
+                current,
+                presets:(locked||checkOnly)?{off:current,light:current,standard:current}:{
+                  off:evalWithOverride(DETAIL_PRESETS.off),
+                  light:evalWithOverride(DETAIL_PRESETS.light),
+                  standard:evalWithOverride(DETAIL_PRESETS.standard)
+                }
+              });
+            }
+            return {
+              width:w,height:h,
+              cleanEngine,
+              requestedEngine:reqEng,
+              proxyAnalysis,
+              ...(fallbackFrom&&{fallbackFrom}),
+              alreadyDenoised,
+              overlapReport,
+              objects:perObject,
+              elapsedMs:Date.now()-started,
+              peakRssMb:Math.round((process.memoryUsage().rss/(1024*1024))*10)/10
+            };
+          };
+          const resultPromise=detailAnalyzeQueue.then(runAnalyze,runAnalyze);
+          detailAnalyzeQueue=resultPromise.catch(()=>{});
+          return respond(await resultPromise);
+        }
         const subKey=!ver?.qa?.cropped?Object.keys(f.versions).findLast(k=>f.versions[k]?.qa?.subject&&f.versions[k]?.file):null;
         const subjectMaskPath=subKey?join(dirname(f.versions[subKey].file),'subject.png'):null;
         if(path==='/region-segment'){

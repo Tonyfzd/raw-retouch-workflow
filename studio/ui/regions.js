@@ -7,6 +7,13 @@ export const REGION_SCHEMA = 'shibaraw-region-notes/1';
 export const REGION_DEMO_SCHEMA = 'shibaraw-region-notes-demo/1';
 export const REGION_DRAFT_SCHEMA = 'shibaraw-region-draft/1';
 export const REGION_NOTE_TYPES = ['adjust', 'preserve', 'lock', 'check'];
+export const DETAIL_MODES = ['off', 'light', 'standard', 'custom'];
+export const OVERLAP_POLICIES = ['priority', 'blend'];
+export const DETAIL_PRESETS = Object.freeze({
+  off: Object.freeze({ mode: 'off', denoiseMix: 0, textureProtect: 60, edgeLift: 0 }),
+  light: Object.freeze({ mode: 'light', denoiseMix: 35, textureProtect: 75, edgeLift: 0 }),
+  standard: Object.freeze({ mode: 'standard', denoiseMix: 65, textureProtect: 55, edgeLift: 0 })
+});
 export const MAX_REGION_OBJECTS = 12;
 export const MAX_POLYGONS_PER_OBJECT = 12;
 export const MAX_POLYGON_POINTS = 256;
@@ -138,6 +145,63 @@ function normalizeClickMask(cm) {
   };
 }
 
+function normalizeSamplePoint(pt, label) {
+  if (pt == null) return null;
+  if (!Array.isArray(pt) || pt.length !== 2) throw Error(`${label}坐标无效 / Invalid ${label}`);
+  const u = pt[0], v = pt[1];
+  if (typeof u !== 'number' || typeof v !== 'number' || !Number.isFinite(u) || !Number.isFinite(v) ||
+      u < 0 || u > 1 || v < 0 || v > 1) {
+    throw Error(`${label}坐标超出 [0, 1] 范围 / ${label} out of bounds`);
+  }
+  return [Number(u.toFixed(6)), Number(v.toFixed(6))];
+}
+
+function requireIntRange(val, lo, hi, msg) {
+  if (typeof val !== 'number' || !Number.isInteger(val) || val < lo || val > hi) throw Error(msg);
+  return val;
+}
+
+export function normalizeRegionDetail(raw) {
+  if (raw == null) return null;
+  if (!plainObject(raw)) throw Error('局部细节参数无效 / Invalid region detail');
+  if (raw.generativeFill || raw.generative) {
+    throw Error('局部细节不支持生成式补纹理 / Generative fill is not allowed in region detail');
+  }
+  const hasMix = raw.denoiseMix !== undefined;
+  const hasEdge = raw.edgeLift !== undefined;
+  const mode = raw.mode === undefined
+    ? ((hasMix || hasEdge) ? 'custom' : 'off')
+    : raw.mode;
+  if (!DETAIL_MODES.includes(mode)) throw Error('局部降噪模式无效 / Invalid detail mode');
+  const preset = DETAIL_PRESETS[mode] || { denoiseMix: 0, textureProtect: 60, edgeLift: 0 };
+  const denoiseMix = mode === 'off' ? 0 : (hasMix
+    ? requireIntRange(raw.denoiseMix, 0, 100, '降噪混合比例无效 / Invalid denoiseMix (0-100)')
+    : preset.denoiseMix);
+  const textureProtect = raw.textureProtect !== undefined
+    ? requireIntRange(raw.textureProtect, 0, 100, '纹理保护值无效 / Invalid textureProtect (0-100)')
+    : preset.textureProtect;
+  const edgeLift = mode === 'off' ? 0 : (hasEdge
+    ? requireIntRange(raw.edgeLift, 0, 2, '边缘微提档位无效 / Invalid edgeLift (0|1|2)')
+    : preset.edgeLift);
+  const overlapPolicy = raw.overlapPolicy === undefined ? 'priority' : raw.overlapPolicy;
+  if (!OVERLAP_POLICIES.includes(overlapPolicy)) throw Error('重叠策略无效 / Invalid overlapPolicy');
+  const overlapOrder = raw.overlapOrder === undefined
+    ? 0
+    : requireIntRange(raw.overlapOrder, 0, 9999, '重叠顺序无效 / Invalid overlapOrder (0-9999)');
+  const flatSample = normalizeSamplePoint(raw.flatSample, '平坦样区');
+  const detailSample = normalizeSamplePoint(raw.detailSample, '细节样区');
+  return {
+    mode,
+    denoiseMix,
+    textureProtect,
+    edgeLift,
+    overlapPolicy,
+    overlapOrder,
+    flatSample,
+    detailSample
+  };
+}
+
 function normalizeNote(note) {
   if (!note || typeof note !== 'object' || Array.isArray(note)) throw Error('修图要求无效 / Invalid region note');
   const type = note.type;
@@ -175,6 +239,7 @@ export function normalizeRegionObject(raw, fallbackId = 1) {
   }
   const notes = rawNotes.map(normalizeNote);
   const params = sparseLocalParams(raw.params ?? {});
+  const detail = normalizeRegionDetail(raw.detail);
   const feather = raw.feather === undefined ? 8 : Number(raw.feather);
   if (!Number.isInteger(feather) || feather < 0 || feather > 40) throw Error('羽化值无效 / Invalid feather value');
   const enabled = raw.enabled !== false;
@@ -185,6 +250,7 @@ export function normalizeRegionObject(raw, fallbackId = 1) {
     polygons,
     ...(strokes.length && { strokes }),
     ...(clickMask && { clickMask }),
+    ...(detail && { detail }),
     notes,
     params,
     feather,
@@ -265,6 +331,7 @@ export function exportRegionNotes(objects, dimensions = [0, 0]) {
       } }),
       notes: o.notes,
       params: o.params,
+      ...(o.detail && { detail: normalizeRegionDetail(o.detail) }),
       feather: o.feather,
       enabled: o.enabled
     }))

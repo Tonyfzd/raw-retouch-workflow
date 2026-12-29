@@ -5,6 +5,7 @@ import { genres } from './ui/genres.js';
 import { makePreference } from './ui/preference.js';
 import { settings, hasTone, hasCrop } from './ui/color.js';
 import { normalizeRegionList, hasActiveRegionEdits, REGION_SCHEMA, REGION_DEMO_SCHEMA } from './ui/regions.js';
+import { hasActiveDetailEdits } from './ui/region-detail.js';
 import { normalizeBinding, REGION_DRAFT_SCHEMA } from './ui/region-safety.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
@@ -527,8 +528,12 @@ export class Book {
       const reqRegions=a.regions!=null?normalizeRegionList(a.regions):null;
       if(reqRegions?.length&&a.op==='gradeBatch')
         throw Error('多对象局部修图暂不支持跨帧批处理 / Multi-object regions are per-frame only');
-      if(!Object.values(params).some(Boolean)&&!hasActiveRegionEdits(reqRegions))
+      if(!Object.values(params).some(Boolean)&&!hasActiveRegionEdits(reqRegions)&&!hasActiveDetailEdits(reqRegions))
         throw Error('请先调整参数、选择预设或设置局部对象参数');
+      const reqDetailEng=a.detailEngine===undefined?'auto':a.detailEngine;
+      if(typeof reqDetailEng!=='string'||!['auto','chroma','local','drunet','scunet_onnx'].includes(reqDetailEng))
+        throw Error('无效的局部降噪引擎 / Invalid local denoise engine');
+      const reqDetailGenre=typeof a.detailGenre==='string'&&Object.hasOwn(genres,a.detailGenre)?a.detailGenre:null;
       const reqMask=a.mask!=null&&a.mask.scope!=='full'?a.mask:null;
       if(reqRegions?.length&&reqMask)
         throw Error('多对象局部修图不可与主体/背景单蒙版同时启用 / Cannot combine regions with single mask');
@@ -558,7 +563,10 @@ export class Book {
           mask={version:reqMask.version,scope:reqMask.scope};
         }
         // Keep legacy rotated files available without reusing their incorrect pixels.
-        const grade={base,params,...(mask&&{mask}),...(reqRegions?.length&&{regions:reqRegions}),...(params.straighten&&{rotationVersion:2})};
+        const detailMeta=reqRegions?.length&&hasActiveDetailEdits(reqRegions)
+          ? {...(reqDetailEng!=='auto'&&{detailEngine:reqDetailEng}),...(reqDetailGenre&&{detailGenre:reqDetailGenre})}
+          : {};
+        const grade={base,params,...(mask&&{mask}),...(reqRegions?.length&&{regions:reqRegions}),...detailMeta,...(params.straighten&&{rotationVersion:2})};
         const engine='grade-'+createHash('sha256').update(JSON.stringify(grade)).digest('hex').slice(0,16);
         return {f,grade,engine};
       }).filter(Boolean);

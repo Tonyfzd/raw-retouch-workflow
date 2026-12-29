@@ -7,6 +7,7 @@ import { formatControl as fmt } from './assistant.js';
 import { t, getLang } from './i18n.js';
 import {
   REGION_NOTE_TYPES, MAX_REGION_OBJECTS, MAX_NOTES_PER_OBJECT, MAX_STROKES_PER_OBJECT,
+  DETAIL_PRESETS, OVERLAP_POLICIES, normalizeRegionDetail,
   isLockedObject, hasPreserveNote, hasCheckNote, hasAdjustNote,
   exportRegionNotes, parseRegionNotesWithMeta, rasterizeRegionMask, sparseLocalParams
 } from './regions.js';
@@ -152,12 +153,97 @@ function summarizeReviews(regions,reviewMap){
   };
 }
 
+export function renderDetailBlockHtml(obj,d,btn,esc){
+  if(!obj)return '';
+  const locked=isLockedObject(obj);
+  const checkOnly=hasCheckNote(obj)&&!hasAdjustNote(obj)&&!hasPreserveNote(obj)&&!locked;
+  if(locked||checkOnly)return '';
+  const det=obj.detail||normalizeRegionDetail(DETAIL_PRESETS.off);
+  const mode=det.mode||'off';
+  const analysis=d.regionDetailResult;
+  const objRes=analysis?.objects?.find(o=>o.id===obj.id)||null;
+  const curQa=objRes?.current||null;
+  const fmtPin=pt=>Array.isArray(pt)?`${Math.round(pt[0]*100)}%, ${Math.round(pt[1]*100)}%`:t('regDetPinUnset');
+  const engine=d.regionDetailEngine||'auto';
+  const engOpts={
+    auto:t('regDetEngineAuto'),
+    chroma:'YCbCr Chroma',
+    local:'Local',
+    drunet:'DRUNet AI',
+    scunet_onnx:'SCUNet AI'
+  };
+  let qaCard='';
+  if(curQa){
+    const isWarn=curQa.vetoSuggested||curQa.status==='insufficient'||curQa.blurHint==='possible_motion_blur'||curQa.blurHint==='possible_oversharpen'||curQa.blurHint==='possible_softness';
+    const flatLine=curQa.flat
+      ? esc(t('regDetFlatMetrics',{luma:curQa.flat.lumaNoise,chroma:curQa.flat.chromaNoise,hot:curQa.flat.hotPixels}))
+      : '';
+    const detailLine=curQa.detail
+      ? esc(t('regDetDetailMetrics',{
+          edge:curQa.detail.edgeStrength,
+          ret:curQa.detailRetainedPct!=null?curQa.detailRetainedPct:'—',
+          dir:curQa.detail.directionalRatio
+        }))
+      : '';
+    const blurHint=curQa.blurHint||'insufficient';
+    const blurWarn=blurHint==='possible_motion_blur'||blurHint==='possible_oversharpen'||blurHint==='possible_softness';
+    const blurText=esc(t('regDetBlur_'+blurHint));
+    qaCard=`<div class="reg-detail-card ${isWarn?'is-warn':''}" id="regDetailCard">
+      <div class="row">
+        <strong>${esc(t('regDetTitle'))}</strong>
+        ${curQa.vetoSuggested?`<span class="reg-badge reg-badge-warn">${esc(t('regDetVetoBadge'))}</span>`:`<span class="reg-badge ${blurWarn?'reg-badge-warn':'reg-badge-ok'}">${blurText}</span>`}
+      </div>
+      ${curQa.status==='insufficient'
+        ? `<small>${esc(t('regDetInsufficient'))}</small>`
+        : `${flatLine?`<small>${flatLine}</small>`:''}${detailLine?`<small>${detailLine}</small>`:''}${curQa.vetoSuggested&&curQa.vetoReason?`<small>${esc(curQa.vetoReason)}</small>`:''}${curQa.vetoSuggested?`<small>${blurText}</small>`:''}`}
+      ${analysis?.alreadyDenoised?`<small class="warn">${esc(t('regDetAlreadyDenoised'))}</small>`:''}
+      ${analysis?.fallbackFrom?`<small>${esc(t('regDetFallbackNotice',{engine:analysis.cleanEngine||'chroma'}))}</small>`:''}
+      ${analysis?.proxyAnalysis&&!analysis?.fallbackFrom?`<small>${esc(t('regDetProxyNotice',{engine:analysis.cleanEngine||'chroma'}))}</small>`:''}
+      ${curQa.vetoSuggested?btn('reg-vetoDetail',esc(t('regDetVetoAction')),'',`data-value="${obj.id}"`):''}
+    </div>`;
+  }
+  return `<div class="reg-detail-block" id="regDetailBlock">
+    <div class="row reg-detail-head">
+      <strong>${esc(t('regDetTitle'))}</strong>
+      <small>${esc(t('regDetPinsSummary',{flat:fmtPin(det.flatSample),detail:fmtPin(det.detailSample)}))}</small>
+    </div>
+    <div class="reg-detail-seg">
+      ${['off','light','standard','custom'].map(m=>btn('reg-detailPreset',esc(t('regDetMode_'+m)),mode===m?'active':'',`data-value="${m}"`)).join('')}
+    </div>
+    <div class="tone">
+      <span><em>${esc(t('regDetDenoiseMix'))}</em><button data-do="reg-resetDetailMix" title="${esc(t('clickToReset'))}">${det.denoiseMix}%</button></span>
+      <input type="range" id="regDetailMix" min="0" max="100" step="1" value="${det.denoiseMix}" aria-label="${esc(t('regDetDenoiseMix'))}">
+    </div>
+    <div class="tone">
+      <span><em>${esc(t('regDetTextureProtect'))}</em><button data-do="reg-resetDetailProtect" title="${esc(t('clickToReset'))}">${det.textureProtect}%</button></span>
+      <input type="range" id="regDetailProtect" min="0" max="100" step="1" value="${det.textureProtect}" aria-label="${esc(t('regDetTextureProtect'))}">
+    </div>
+    <div class="reg-detail-row">
+      <label><span>${esc(t('regDetEdgeLift'))}</span><select id="regDetailEdgeLift">${[0,1,2].map(n=>`<option value="${n}" ${det.edgeLift===n?'selected':''}>${n}</option>`).join('')}</select></label>
+      <label><span>${esc(t('regDetOverlapOrder'))}</span><input type="number" id="regDetailOrder" min="0" max="9999" value="${det.overlapOrder??0}"></label>
+    </div>
+    <div class="reg-detail-row">
+      <label><span>${esc(t('regDetOverlapPolicy'))}</span><select id="regDetailOverlapPolicy">${OVERLAP_POLICIES.map(k=>`<option value="${k}" ${det.overlapPolicy===k?'selected':''}>${esc(t('regDetOverlap_'+k))}</option>`).join('')}</select></label>
+      <label><span>${esc(t('regDetEngine'))}</span><select id="regDetailEngine">${Object.entries(engOpts).map(([k,v])=>`<option value="${k}" ${engine===k?'selected':''}>${esc(v)}</option>`).join('')}</select></label>
+    </div>
+    <div class="reg-pin-row">
+      ${btn('reg-tool',esc(t('regDetPinFlat')),d.regionTool==='pinFlat'?'active':'','data-value="pinFlat"')}
+      ${btn('reg-tool',esc(t('regDetPinDetail')),d.regionTool==='pinDetail'?'active':'','data-value="pinDetail"')}
+      ${(det.flatSample||det.detailSample)?btn('reg-clearPins',esc(t('regDetClearPins')),'link'):''}
+    </div>
+    ${btn('reg-analyzeDetail',esc(t('regDetAnalyzeBtn')),'wide')}
+    ${qaCard}
+    <small class="reg-model-hint">${esc(t('regDetNoGenerativeNote'))}</small>
+  </div>`;
+}
+
 export function regionToolbarHtml(d,btn){
   const tool=d.regionTool||'rect';
   const extend=Boolean(d.regionExtend&&activeObj(d));
   const show=d.regionShow!==false;
   const tol=d.regionTolerance??26;
   const brushPct=Math.round((d.regionBrushRadius??0.05)*100);
+  const zoom=d.regionZoom||0;
   const readOnly=Boolean(d.regionUnsupportedSchema);
   const dis=readOnly?'disabled':'';
   const b=(op,label,cls='',val='',extra='')=>btn('reg-'+op,label,cls,`data-value="${val}" ${extra}`);
@@ -173,6 +259,13 @@ export function regionToolbarHtml(d,btn){
       ${b('tool',t('regToolBrushSub'),tool==='brushSub'?'active':'','brushSub',dis)}
       <span class="reg-sep"></span>
       ${b('toggleShow',show?t('regHideOverlay'):t('regShowOverlay'))}
+      ${b('toggleOverlap',t('regDetShowOverlap'),d.regionShowOverlap?'active':'')}
+      <span class="reg-zoom-group" role="group" aria-label="${t('regDetZoomLabel')}">
+        ${b('zoom',t('regDetZoomReset'),!zoom?'active':'','0')}
+        ${b('zoom','100%',zoom===1?'active':'','1')}
+        ${b('zoom','200%',zoom===2?'active':'','2')}
+      </span>
+      <span class="reg-sep"></span>
       ${b('importJson',t('regImportJson'),'','',dis)}
       <input type="file" id="regionJsonInput" accept=".json,application/json" hidden>
       ${b('exportJson',t('regExportJson'))}
@@ -180,6 +273,8 @@ export function regionToolbarHtml(d,btn){
     </div>
     ${tool==='click'?`<div class="region-sub-row"><label>${t('regTolerance')} <b id="regTolVal">${tol}</b><input type="range" id="regionTol" min="8" max="65" step="1" value="${tol}"></label><small>${t('regClickHint')}</small></div>`:''}
     ${(tool==='brushAdd'||tool==='brushSub')?`<div class="region-sub-row"><label>${t('regBrushSize')} <b id="regBrushVal">${brushPct}%</b><input type="range" id="regionBrush" min="1" max="25" step="1" value="${brushPct}"></label><small>${t('regBrushHint')}</small></div>`:''}
+    ${tool==='pinFlat'?`<div class="region-sub-row"><small>${t('regDetPinHintFlat')}</small></div>`:''}
+    ${tool==='pinDetail'?`<div class="region-sub-row"><small>${t('regDetPinHintDetail')}</small></div>`:''}
   </div>`;
 }
 
@@ -330,9 +425,15 @@ export function regionPanelHtml(d,f,state,btn,esc){
       ${(obj.notes?.length||0)<MAX_NOTES_PER_OBJECT?btn('reg-addNote',t('regAddNote'),'link'):''}
       ${renderObjectReviewCard(activeReview,btn,esc,d.regionPreviewPendingId===obj.id)}
       ${assistCardHtml(activeAssist,btn,esc)}
+      ${renderDetailBlockHtml(obj,d,btn,esc)}
       <div class="reg-params-block">${slidersHtml}</div>
     </div>`;
   }
+
+  const ovRep=d.regionDetailResult?.overlapReport;
+  const ovBanner=ovRep?.pairs?.length
+    ? `<div class="reg-overlap-banner" role="status">${esc(t('regDetOverlapWarn',{n:ovRep.pairs.length,dd:ovRep.pairs.filter(p=>p.doubleDenoiseRisk).length}))}</div>`
+    : '';
 
   return `<div class="region-panel" id="regionPanel">
     <div class="row region-panel-head">
@@ -343,6 +444,7 @@ export function regionPanelHtml(d,f,state,btn,esc){
     ${recoveryBar}
     ${draftBar}
     ${summaryBar}
+    ${ovBanner}
     <p class="reg-model-hint">${modelStatus.subjectModelInstalled?t('regModelReady'):t('regModelMissingHint')}</p>
     <div class="row region-assist-bar">
       ${btn('reg-assist',t('regAssistBtn'),'wide-half',list.length&&!unsupported?'':'disabled')}
@@ -376,13 +478,23 @@ export function paintRegionOverlay(editor){
   const after=$('#after');
   if(!layer||!after)return;
   const {d}=editor;
+  const w=Math.max(1,after.width||960), h=Math.max(1,after.height||640);
+  const z=d.regionMode&&d.regionZoom?(d.regionZoom===2?2:1):0;
+  for(const node of [after,$('#before'),maskCanvas,layer]){
+    if(!node)continue;
+    if(z){
+      node.style.width=(w*z)+'px';
+      node.style.height=(h*z)+'px';
+    }else if(node.style.width||node.style.height){
+      node.style.width='';
+      node.style.height='';
+    }
+  }
   const show=Boolean(d.regionMode&&d.regionShow!==false);
   layer.hidden=!show;
   if(maskCanvas)maskCanvas.hidden=!show;
   layer.replaceChildren();
   if(!show)return;
-
-  const w=Math.max(1,after.width||960), h=Math.max(1,after.height||640);
   layer.setAttribute('viewBox',`0 0 ${w} ${h}`);
   if(maskCanvas&&(maskCanvas.width!==w||maskCanvas.height!==h)){
     maskCanvas.width=w; maskCanvas.height=h;
@@ -459,6 +571,31 @@ export function paintRegionOverlay(editor){
     svgEl('circle',{r:12,fill:color,stroke:sel?'#fff':'#111','stroke-width':1.6},g);
     const txt=svgEl('text',{'font-size':11,y:4,'text-anchor':'middle',fill:'#0e1714','font-weight':700,'pointer-events':'none'},g);
     txt.textContent=String(r.id);
+    // Render pinned v2.7 flat (F) and detail (D) sample markers.
+    if(r.detail?.flatSample){
+      const [fu,fv]=r.detail.flatSample;
+      const fg=svgEl('g',{transform:`translate(${(fu*w).toFixed(1)} ${(fv*h).toFixed(1)}) scale(${scaleX.toFixed(3)} ${scaleY.toFixed(3)})`,'pointer-events':'none'});
+      svgEl('circle',{r:8,fill:'rgba(56,189,248,.28)',stroke:'#38bdf8','stroke-width':1.6},fg);
+      const ft=svgEl('text',{'font-size':9,y:3,'text-anchor':'middle',fill:'#e0f2fe','font-weight':700},fg);
+      ft.textContent='F';
+    }
+    if(r.detail?.detailSample){
+      const [du,dv]=r.detail.detailSample;
+      const dg=svgEl('g',{transform:`translate(${(du*w).toFixed(1)} ${(dv*h).toFixed(1)}) scale(${scaleX.toFixed(3)} ${scaleY.toFixed(3)})`,'pointer-events':'none'});
+      svgEl('circle',{r:8,fill:'rgba(251,191,36,.28)',stroke:'#fbbf24','stroke-width':1.6},dg);
+      const dt=svgEl('text',{'font-size':9,y:3,'text-anchor':'middle',fill:'#fef3c7','font-weight':700},dg);
+      dt.textContent='D';
+    }
+  }
+  const hot=d.regionShowOverlap&&d.regionDetailResult?.overlapReport?.hotBounds;
+  if(hot&&d.regionDetailResult.width&&d.regionDetailResult.height){
+    const sx=w/d.regionDetailResult.width, sy=h/d.regionDetailResult.height;
+    svgEl('rect',{
+      x:(hot.left*sx).toFixed(1),y:(hot.top*sy).toFixed(1),
+      width:Math.max(4,hot.w*sx).toFixed(1),height:Math.max(4,hot.h*sy).toFixed(1),
+      fill:'rgba(249,115,22,.18)',stroke:'#fb923c','stroke-width':2,'stroke-dasharray':'4 3',
+      'vector-effect':'non-scaling-stroke','pointer-events':'none'
+    });
   }
 
   if(activeDrag?.points?.length>=2){
@@ -683,6 +820,23 @@ export function mountRegionOverlay(editor,helpers){
     const tool=d.regionTool||'rect';
     const pt=normPos(e,layer);
 
+    if(tool==='pinFlat'||tool==='pinDetail'){
+      const prevRegions=cloneRegions(d.regions);
+      const next=cloneRegions(d.regions);
+      const target=next.find(r=>r.id===d.activeRegionId);
+      if(!target)return toast(t('regPickFirst'));
+      const cur=target.detail||normalizeRegionDetail(DETAIL_PRESETS.off);
+      const pinned=[Number(pt[0].toFixed(6)),Number(pt[1].toFixed(6))];
+      target.detail=normalizeRegionDetail({
+        ...cur,
+        ...(tool==='pinFlat'?{flatSample:pinned}:{detailSample:pinned})
+      });
+      d.regionTool='rect';
+      commitRegions(next,true,{prevRegions});
+      render();
+      return;
+    }
+
     if(tool==='click'){
       if(!editor.input)return toast(t('waitBaseLoad'));
       const extend=Boolean(d.regionExtend&&activeObj(d));
@@ -842,6 +996,99 @@ export async function handleRegionCommand(op,value,editor,helpers){
   if(op==='extend'){d.regionExtend=value==='1';render();return;}
   if(op==='tool'){d.regionTool=value;d.regionShow=true;render();return;}
   if(op==='toggleShow'){d.regionShow=d.regionShow===false;render();return;}
+  if(op==='toggleOverlap'){d.regionShowOverlap=!d.regionShowOverlap;d.regionShow=true;render();return;}
+  if(op==='zoom'){
+    d.regionZoom=Number(value)||0;
+    render();
+    return;
+  }
+  if(d.regionUnsupportedSchema&&!['exportJson','toggleShow','select'].includes(op)){
+    return toast(t('regUnsupportedSchema',{schema:d.regionUnsupportedSchema}));
+  }
+  if(op==='detailPreset'){
+    const preset=Object.hasOwn(DETAIL_PRESETS,value)?DETAIL_PRESETS[value]:null;
+    const prevRegions=cloneRegions(d.regions);
+    const next=cloneRegions(d.regions);
+    const obj=next.find(r=>r.id===d.activeRegionId);
+    if(!obj)return toast(t('regPickFirst'));
+    const cur=obj.detail||normalizeRegionDetail(DETAIL_PRESETS.off);
+    obj.detail=normalizeRegionDetail(preset?{...cur,...preset}:{...cur,mode:'custom'});
+    commitRegions(next,true,{prevRegions});
+    render();
+    return toast(t('regDetPresetApplied',{mode:t('regDetMode_'+(preset?value:'custom'))}));
+  }
+  if(op==='vetoDetail'){
+    const rid=Number(value)||d.activeRegionId;
+    const prevRegions=cloneRegions(d.regions);
+    const next=cloneRegions(d.regions);
+    const obj=next.find(r=>r.id===rid);
+    if(!obj)return;
+    const cur=obj.detail||normalizeRegionDetail(DETAIL_PRESETS.off);
+    obj.detail=normalizeRegionDetail({...cur,...DETAIL_PRESETS.off});
+    commitRegions(next,true,{prevRegions});
+    render();
+    return toast(t('regDetVetoApplied',{name:obj.name}));
+  }
+  if(op==='clearPins'){
+    const prevRegions=cloneRegions(d.regions);
+    const next=cloneRegions(d.regions);
+    const obj=next.find(r=>r.id===d.activeRegionId);
+    if(!obj?.detail)return;
+    obj.detail=normalizeRegionDetail({...obj.detail,flatSample:null,detailSample:null});
+    commitRegions(next,true,{prevRegions});
+    render();
+    return;
+  }
+  if(op==='resetDetailMix'||op==='resetDetailProtect'){
+    const prevRegions=cloneRegions(d.regions);
+    const next=cloneRegions(d.regions);
+    const obj=next.find(r=>r.id===d.activeRegionId);
+    if(!obj)return;
+    const cur=obj.detail||normalizeRegionDetail(DETAIL_PRESETS.off);
+    obj.detail=normalizeRegionDetail({
+      ...cur,
+      mode:'custom',
+      ...(op==='resetDetailMix'?{denoiseMix:0}:{textureProtect:60})
+    });
+    commitRegions(next,true,{prevRegions});
+    render();
+    return;
+  }
+  if(op==='analyzeDetail'){
+    if(!d.regions?.length)return toast(t('regEmptyExport'));
+    const startKey=editor.key, startFrame=f.id, startBase=d.base, startEpoch=d.regionRevState?.editorEpoch??0;
+    const reqSeq=(d.regionDetailReqSeq=(d.regionDetailReqSeq||0)+1);
+    const sentEngine=d.regionDetailEngine||'auto';
+    const sentGenre=d.genre??editor.state.genre??'general';
+    const sentRegionsJson=JSON.stringify(d.regions);
+    toast(t('regDetAnalyzing'));
+    const res=await fetch('/region-detail-analyze?id='+encodeURIComponent(id),{
+      method:'POST',
+      headers:{'Content-Type':'application/json','X-Studio':'local'},
+      body:JSON.stringify({
+        frame:startFrame,
+        version:startBase,
+        expectedBaseSha256:d.regionBinding?.baseSha256||undefined,
+        genre:sentGenre,
+        detailEngine:sentEngine,
+        objects:d.regions
+      })
+    });
+    const data=await res.json();
+    if(!isSameRegionTarget(editor,helpers,startKey,startFrame,startBase,startEpoch))return;
+    if(d.regionDetailReqSeq!==reqSeq||(d.regionDetailEngine||'auto')!==sentEngine||
+       (d.genre??editor.state.genre??'general')!==sentGenre||JSON.stringify(d.regions)!==sentRegionsJson){
+      return;
+    }
+    if(!res.ok)throw Error(data.error||t('reqFailed'));
+    if(data.binding?.baseSha256&&d.regionBinding?.baseSha256&&data.binding.baseSha256!==d.regionBinding.baseSha256){
+      return;
+    }
+    d.regionDetailResult=data;
+    if(data.overlapReport?.pairs?.length)d.regionShowOverlap=true;
+    render();
+    return toast(t('regDetAnalyzeDone',{n:data.objects?.length||0,ov:data.overlapReport?.pairs?.length||0}));
+  }
   if(op==='select'){d.activeRegionId=Number(value);d.regionShow=true;render();return;}
   if(op==='jumpPending'){
     const pid=Number(value)||pickFirstPendingObjectId(d.regions||[],d.regionReviews||{});
@@ -881,9 +1128,6 @@ export async function handleRegionCommand(op,value,editor,helpers){
     helpers.clearLocalRecovery?.();
     render();
     return;
-  }
-  if(d.regionUnsupportedSchema&&!['exportJson','toggleShow','select'].includes(op)){
-    return toast(t('regUnsupportedSchema',{schema:d.regionUnsupportedSchema}));
   }
   if(op==='importJson'){return $('#regionJsonInput')?.click();}
   if(op==='exportJson'){
@@ -1009,6 +1253,7 @@ export async function handleRegionCommand(op,value,editor,helpers){
       if(res?.regions)d.regionDraftRev=res.regions.draftRev;
       d.activeRegionId=null;
       d.regionAssistResult=null;
+      d.regionDetailResult=null;
       d.regionPreviewPendingId=null;
       commitRegions([],true,{isReplace:true,prevRegions:prevRegs});
       d.regionsDirty=false;
@@ -1356,9 +1601,41 @@ export function handleRegionInput(el,editor,helpers){
   if(el.id==='regAgentEditor'){d.regionAgentEditor=el.value;return true;}
   if(el.id==='regAgentReviewer'){d.regionAgentReviewer=el.value;return true;}
   if(el.id==='regAgentRounds'){d.regionAgentRounds=Number(el.value);return true;}
-  if(d.regionUnsupportedSchema)return Boolean(el.id?.startsWith('region')||el.dataset?.regTone||el.dataset?.regNoteType!==undefined||el.dataset?.regNoteText!==undefined);
+  if(el.id==='regDetailEngine'){
+    d.regionDetailEngine=el.value;
+    d.regionDetailResult=null;
+    helpers.persistDraft?.();
+    repaint();
+    render();
+    return true;
+  }
+  if(d.regionUnsupportedSchema)return Boolean(el.id?.startsWith('region')||el.id?.startsWith('regDetail')||el.dataset?.regTone||el.dataset?.regNoteType!==undefined||el.dataset?.regNoteText!==undefined);
   const obj=activeObj(d);
   if(!obj)return false;
+
+  if(el.id==='regDetailMix'||el.id==='regDetailProtect'||el.id==='regDetailEdgeLift'||el.id==='regDetailOverlapPolicy'||el.id==='regDetailOrder'){
+    const prevRegions=cloneRegions(d.regions);
+    const cur=obj.detail||normalizeRegionDetail(DETAIL_PRESETS.off);
+    const patch=el.id==='regDetailMix'?{mode:'custom',denoiseMix:Number(el.value)}
+      :el.id==='regDetailProtect'?{mode:'custom',textureProtect:Number(el.value)}
+      :el.id==='regDetailEdgeLift'?{mode:'custom',edgeLift:Number(el.value)}
+      :el.id==='regDetailOverlapPolicy'?{overlapPolicy:el.value}
+      :{overlapOrder:Math.max(0,Math.min(9999,Math.round(Number(el.value)||0)))};
+    recordUndoOnce(el);
+    obj.detail=normalizeRegionDetail({...cur,...patch});
+    d.regionDetailResult=null;
+    const outBtn=el.previousElementSibling?.querySelector?.('button');
+    if(outBtn&&(el.id==='regDetailMix'||el.id==='regDetailProtect'))outBtn.textContent=el.value+'%';
+    if(el.id==='regDetailMix'||el.id==='regDetailProtect'||el.id==='regDetailEdgeLift'){
+      document.querySelectorAll?.('.reg-detail-seg [data-do="reg-detailPreset"]').forEach(b=>{
+        b.classList?.toggle?.('active',b.dataset?.value==='custom');
+      });
+    }
+    commitRegions(d.regions,false,{prevRegions});
+    repaint();
+    if(el.id==='regDetailOverlapPolicy'||el.id==='regDetailOrder')render();
+    return true;
+  }
 
   if(el.id==='regionName'){
     recordUndoOnce(el);
