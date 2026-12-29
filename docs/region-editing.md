@@ -2,9 +2,9 @@
 
 [开发路线图](roadmap.md) · [离线标注原型](prototypes/region-notes.html) · [工作台指南](studio.md)
 
-**适用范围**　以下操作以开发分支 `feature/v2.6-region-agent` 的 `04c4009` 为准。v2.4 Beta 至 v2.6 表示功能里程碑。当前包元数据仍为 `2.4.0-alpha.2`，此前打包的同名程序可能没有新功能。请在调色页检查是否有「多对象局部」入口。
+**适用范围**　以下操作以开发分支 `feature/v2.6.1-region-safety` 为准（`v2.6.1` 源码与自动化回归已完成，Windows 新包验收待执行）。v2.4 Beta 至 v2.6.1 表示功能里程碑。当前根包与桌面包元数据仍为 `2.4.0-alpha.2`，此前打包的同名程序可能没有新功能。请在调色页检查是否有「多对象局部」入口。
 
-**English summary.** The development branch supports independent selections, notes and review decisions per object. Download the [offline demo](prototypes/region-notes.html) and open it locally. It exports annotations without running AI. Import the JSON on the same photo and verify alignment before editing. The next milestones cover import safety, local noise reduction, burst transfer and Adobe handoff. These are plans, not release dates.
+**English summary.** The development branch supports independent selections, notes, review decisions per object, and `v2.6.1` source safety (import preflight, base fingerprint binding, stale async-result isolation, atomic draft recovery, and read-only unknown-schema protection). Windows candidate packaging verification remains pending. Download the [offline demo](prototypes/region-notes.html) and open it locally; it exports annotations without running AI. Import the JSON on the same photo and verify alignment before editing. `v2.7–v2.9` cover local noise reduction, burst transfer, and Adobe handoff as future plans, not release dates.
 
 ## 从一张照片开始
 
@@ -30,31 +30,32 @@
 
 打开 HTML，用示例图或自己的 JPEG、PNG、WebP 试画，支持框选、套索、合并、多条要求及撤销。保存 JSON 后，在工作台的**同一张、同构图、同方向**照片上使用「导入标注单」。先导出当前草稿，导入会替换当前对象列表。换图、刷新或关闭原型前先保存。
 
-原型不联网、不调用模型、不修改照片。标注单保存对象名称、要求和归一化坐标，不打包原图或本机路径。自由文字可能含个人信息。工作台自己的 JSON 还可含笔触、点选蒙版和参数。当前导入检查格式和坐标范围，无法凭尺寸判断照片身份。相同分辨率也可能是另一张照片。导入后先查看叠层。
+原型不联网、不调用模型、不修改照片。标注单保存对象名称、要求和归一化坐标，不打包原图或本机路径。自由文字可能含个人信息。工作台导出的共享 JSON 仍保持白名单脱敏（不含源路径、`binding`、`baseSha256`、`draftRev`、`previous`）。从 `v2.6.1` 起，导入将先打开「导入标注预检」弹窗（展示旧/新/结果对象数、叠层预览与差异原因，支持取消、替换、合并副本）：项目内草稿通过 `projectId`、`frameId`、`baseVersion`、`baseSha256`、`orientation`、`canvas` 与几何参数校验底图身份，不匹配时拦截；缺少本机身份的旧版或原型 JSON 标为「来源未确认」，需人工勾选对齐确认后方可执行。
 
 | 项目 | 当前实现 | 可核对的位置 |
 | --- | --- | --- |
 | v2.4 Beta · `d68ba9b` | 每图最多 12 个对象，每对象最多 12 块多边形、每块最多 256 点、每对象 1–10 条要求。16 位合成、锁定回填、保存撤回 | [数据结构与渲染](../studio/ui/regions.js) · [测试](../test/regions-v24.test.js) |
 | v2.5 · `019f729` | 边缘感知点选，可选 U²-NetP 辅助。按对象加减笔触、羽化、本地中英文指令与低置信拦截 | [分割](../studio/region-segment.js) · [标注理解](../studio/region-assist.js) · [测试](../test/regions-v25.test.js) |
 | v2.6 · `04c4009` | 单对象主修与评审、逐条要求记录、故障隔离、单独接受或重做 | [执行](../studio/region-agent.js) · [工作台](../studio/ui/region-editor.js) · [测试](../test/regions-v26.test.js) |
+| v2.6.1 · 源码已完成（待打包验收） | 底图指纹绑定与导入预检、修订快照与过期异步隔离、CAS 并发保存与单层 `previous` 恢复、未知新版只读保护、HTTP 测试清理修复 | [安全核心](../studio/ui/region-safety.js) · [评审隔离](../studio/ui/region-review.js) · [存储](../studio/book.js) · [服务](../studio/server.js) · [核心测试](../test/regions-safety.test.js) · [UI 集成测试](../test/regions-safety-ui.test.js) |
 
 ## 接下来四个版本
 
-优先顺序为保护人工标注、提升局部画质、跨图复用、跨应用交接。每个版本先在单张合成图上验证，再做隔离实拍和桌面入口验收。以下全部为待开发或待验收项目。
+优先顺序为保护人工标注、提升局部画质、跨图复用、跨应用交接。每个版本先在单张合成图上验证，再做隔离实拍和桌面入口验收。`v2.6.1` 源码与自动化回归已完成（Windows 新包、升级/回滚/签名与安装入口实测单独待执行），`v2.7–v2.9` 仍为待开发或待验收项目。
 
-### v2.6.1　让标注与正确的照片、版本绑定
+### v2.6.1　让标注与正确的照片、版本绑定（源码已完成，待打包验收）
 
 **优先级 P0。** 摄影师应能放心导入、修改、撤销，尤其是在 AI 仍在评审时。
 
-| 开发任务 | 交互与实现 | 通过条件 |
+| 开发任务 | 交互与实现 | 当前状态 |
 | --- | --- | --- |
-| 01 导入预检 | 项目内绑定照片 ID、底图指纹、方向、有效画布与几何变换。导入显示旧、新对象数和叠层预览，提供取消、替换、合并副本。旧版或原型 JSON 缺少身份时，标为来源未确认。 | 同尺寸异图、方向改变、裁切、拉直各有反例。无可靠映射时禁止直接执行，取消后草稿不变。 |
-| 02 过期结果 | 建议绑定项目、帧、底图、对象 ID、选区与要求修订号、锁定区版本。请求期间改图、改要求或重画选区时，返回结果放入历史，禁止覆盖新草稿。 | 模拟乱序响应、双击、撤销后重做、切换同编号照片。过期结果不能被接受，未变对象可保留。 |
-| 03 恢复与状态 | 草稿原子保存，保留上一次可恢复版本。卡片显示未保存、待决定、已接受、已拒绝、失败、已过期。点击结果摘要跳转首个待决定对象。 | 强制退出重启后可恢复；失败重试只重算目标对象；已有交付选择与原文件哈希不变。 |
-| 04 安装与文档 | 对齐根包、桌面包和界面版本。中英文补齐入口与限制说明。升级前保留旧项目副本，旧版无法识别的数据禁止覆写。 | Windows 从程序入口完成导入、保存、逐对象评审、撤回、16 位渲染和重启。单独记录安装、升级、回滚、签名与平台状态。 |
-| 05 模型退出 | 区分推理完成、释放会话和进程退出。对比同进程与独立子进程的资源释放，保留超时证据，避免与首块推理异常混为一谈。 | 真实模型测试必须自然结束，无残留子进程。测试超时需报失败，不用强制退出掩盖问题。 |
+| 01 导入预检 | 项目内绑定照片 ID、底图指纹、方向、有效画布与几何变换。导入显示旧、新对象数和叠层预览，提供取消、替换、合并副本。旧版或原型 JSON 缺少身份时，标为来源未确认。 | 源码与自动化通过（待新包入口验收） |
+| 02 过期结果 | 绑定项目、帧、底图、对象 ID、选区/要求/参数/锁定区修订号与请求序号。请求期间改图、改要求、改裁切或切图时，返回结果放入历史，禁止覆盖新草稿。 | 源码与自动化通过（待新包入口验收） |
+| 03 恢复与状态 | 草稿 CAS 原子保存，保留单层 `previous`（清空可恢复）。卡片显示未保存、待决定、已接受、已拒绝、失败、已过期。点击结果摘要跳转首个待决定对象。 | 源码与自动化通过（待重启实机验收） |
+| 04 安装与文档 | 未知新版结构只读保护、中英文 902/902 对等、打包自检已纳入 `region-safety.js` 与真实 `/region-binding` 200/400 冒烟。 | 源码与脚本完成；根/桌面版本号升级、Windows 安装/升级/回滚/签名待执行 |
+| 05 模型退出 | 修复 `test/denoise-oss.test.js` HTTP 响应体消费与 `server.close()` 等待缺口，无强退/无跳过，连续 3 轮 DML/DML 自然退出；历史三分钟挂起唯一根因仍未完全确认。 | 回归已通过（根因边界已如实标注） |
 
-**任务拆分**　先改 [导入解析](../studio/ui/regions.js) 和 [导入面板](../studio/ui/region-editor.js)，再改 [项目状态](../studio/book.js) 与 [评审结果](../studio/ui/region-review.js)。共享标注默认不携带源路径或可追踪的文件指纹。本地绑定和跨图模板分别保存。
+**模块边界**　涉及 [数据结构](../studio/ui/regions.js)、[安全状态机](../studio/ui/region-safety.js)、[导入与评审 UI](../studio/ui/region-editor.js)、[项目存储](../studio/book.js)、[服务绑定端点](../studio/server.js) 与 [评审卡片](../studio/ui/region-review.js)。共享标注默认不携带源路径或可追踪的文件指纹。本地绑定和跨图模板分别保存。
 
 ### v2.7　按区域处理暗部噪点与细节
 
