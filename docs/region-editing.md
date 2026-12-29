@@ -38,7 +38,8 @@
 | v2.5 · `019f729` | 边缘感知点选，可选 U²-NetP 辅助。按对象加减笔触、羽化、本地中英文指令与低置信拦截 | [分割](../studio/region-segment.js) · [标注理解](../studio/region-assist.js) · [测试](../test/regions-v25.test.js) |
 | v2.6 · `04c4009` | 单对象主修与评审、逐条要求记录、故障隔离、单独接受或重做 | [执行](../studio/region-agent.js) · [工作台](../studio/ui/region-editor.js) · [测试](../test/regions-v26.test.js) |
 | v2.6.1 · `27725f6` | 底图指纹绑定与导入预检、修订快照与过期异步隔离、CAS 并发保存与单层 `previous` 恢复、未知新版只读保护、HTTP 测试清理修复 | [安全核心](../studio/ui/region-safety.js) · [评审隔离](../studio/ui/region-review.js) · [存储](../studio/book.js) · [服务](../studio/server.js) · [核心测试](../test/regions-safety.test.js) · [UI 集成测试](../test/regions-safety-ui.test.js) |
-| v2.7 · 源码已完成（待打包与实拍验收） | 按区域局部降噪、细节保护、平坦/细节样区固定（`F`/`D`）、重叠热区与防双叠加、100%/200% 联动缩放与否决建议、16 位渲染与 `chroma` 优雅回退 | [局部细节核心](../studio/ui/region-detail.js) · [16 位管线](../studio/process.js) · [服务分析](../studio/server.js) · [四场景测试](../test/regions-v27-core.test.js) · [HTTP/Worker 测试](../test/regions-v27-http.test.js) |
+| v2.7 · `3115f77` | 按区域局部降噪、细节保护、平坦/细节样区固定（`F`/`D`）、重叠热区与防双叠加、100%/200% 联动缩放与否决建议、16 位渲染与 `chroma` 优雅回退 | [局部细节核心](../studio/ui/region-detail.js) · [16 位管线](../studio/process.js) · [服务分析](../studio/server.js) · [四场景测试](../test/regions-v27-core.test.js) · [HTTP/Worker 测试](../test/regions-v27-http.test.js) |
+| v2.8 · 源码已完成（待打包与实拍验收） | 脱敏连拍模板（默认不含坐标/备注/路径）、逐帧感知重定位、三栏联系表、3 图试跑确认门禁、错配/丢锁拦截、单帧纠错、仅重算失败、幂等恢复与整批撤回 | [模板与指标](../studio/ui/region-burst.js) · [定位引擎](../studio/region-burst.js) · [联系表弹窗](../studio/ui/region-burst-panel.js) · [核心测试](../test/regions-v28-burst-core.test.js) · [HTTP/E2E 测试](../test/regions-v28-burst-http.test.js) |
 
 ## 接下来四个版本
 
@@ -69,7 +70,7 @@
 
 **验收**　至少覆盖阴天飞机、羽毛、逆光树林、夜景点光源四类场景，兼顾 RAW 和 FINE JPEG。以同一几何、同一色彩空间的无损底图核实锁定区和无调整区最大通道差为 0。检查羽化交界无明显光晕、色带或断层。JPEG 仅做视觉与交付校验，不用压缩像素验证无损锁定。记录峰值内存和耗时，模型缺失或失败可回到本地基础方案。
 
-### v2.8　把一次标注复用到连拍组
+### v2.8　把一次标注复用到连拍组（源码已完成，待打包与实拍验收）
 
 **优先级 P1，依赖 v2.6.1 的身份校验与 v2.7 的合成规则。** 首张照片只提供对象语义和修图意图。其他照片必须重新定位。
 
