@@ -8,9 +8,18 @@
 
 ## ShibaRAW 本地工作台
 
-**[v2.4 源码预览](docs/studio.md#对比并学习v24-预览)**　在「调色工作室」导入参考作品、手动调色或运行「一键精修」，再点「对比并学习」记录你喜欢的版本。下一张同题材照片可用「按我的审美」起调。默认离线，主修和评审可自由组合。Codex 看图、Antigravity 看图或统计分析需要本机 CLI 和逐次授权。旧版后台进程需重启。已打包的 v2.0 RC3 不包含这些变化。
+**[v2.9.0-rc.1 · Windows x64 预发布版](https://github.com/Tonyfzd/raw-retouch-workflow/releases/tag/v2.9.0-rc.1)**　现已合入 `main` 并发布未签名预发布候选包（`Setup` / `Portable` / `SHA256SUMS.txt` / `update-manifest.json`；macOS 实机验收暂缓，Windows 正式签名版待证书就绪）。
 
-**[桌面端 v2.0 RC3](desktop/README.md)**　主体识别不可靠时，可在当前降噪版上手动圈选或轻度保留全图细节。Windows 桌面版可在「模型与环境」中临时指定 CPU 运行 DRUNet 和 SCUNet，重启后恢复自动选择。默认模式满足条件时会用同一模型在 CPU 上重试一次，队列会显示恢复状态。选片详情仍区分 RAW 内嵌预览、原生显影与 DNG 桥接，并显示扫描和显影尺寸。JPEG 画质标记缺失时显示「画质未知」。当前为候选构建，尚未正式发布。
+**[多对象标注与局部 AI 修图（v2.4 Beta – v2.9）](docs/region-editing.md)**　提供完整的本地 16 位多对象局部工作流，详见 [离线标注原型](docs/prototypes/region-notes.html) 与 [用例清单](docs/test-cases.md)：
+- **v2.4 Beta – v2.6**：最多 12 个对象与多条要求（调整/保护/锁定/检查）、16 位局部渲染（锁定区像素零偏移）、点选与画笔修边、本地理解要求与低置信度门禁、按对象主修/评审与独立接受/拒绝/重做。
+- **v2.6.1**：权威底图绑定与导入预检（错图 `mismatch` 硬拦）、异步修订隔离、单层草稿恢复与未知版本只读保护。
+- **v2.7**：按区域暗部降噪（`chroma` / `DRUNet` / `SCUNet`）、细节保护、重叠策略（优先级/混合）、`Fit`/`100%`/`200%` 缩放与平坦/细节样区 QA。
+- **v2.8**：脱敏连拍模板、三栏叠层联系表（匹配/复核/未匹配）、3 图试跑门禁、错配隔离与批次安全回滚。
+- **v2.9**：Photoshop 16 位分层交接包（可编辑蒙版 + 置顶双锁 `[LOCKED]`，已实机通过 Adobe Photoshop 2026 读回）、Lightroom 全局纯净 `.xmp` 与按需独立 16 位 TIFF（已通过 Adobe XMPScript 读回；可丢弃目录 GUI 导入待手工复核）、脱敏可迁目录交付归档与 SHA-256 复验。
+
+**[v2.1 – v2.4 · 个人审美与参考调色](docs/studio.md#对比并学习v24-预览)**　在「调色工作室」导入参考作品、手动调色或运行「一键精修」，再点「对比并学习」记录分题材偏好（0–100% 强度、RGB 暗部/高光护栏与 XMP 旁车预检）。下一张同题材照片可用「按我的审美」起调。默认离线，主修和评审可自由组合。Codex 看图、Antigravity 看图或统计分析需要本机 CLI 和逐次授权。
+
+**[桌面端基础与离线更新（v2.0+）](desktop/README.md)**　Windows 桌面版内置本地 Studio、主体识别与降噪运行库，支持在「模型与环境」临时指定 CPU 运行 DRUNet / SCUNet（重启后恢复自动选择）、默认模式合格首块异常单次 CPU 重试、RAW 内嵌预览/显影基准区分及离线更新清单校验。
 
 [直接修 FINE JPG](docs/studio.md#直接修-fine-jpg) · 无需配对 RAW，即可选片、调色、按题材降噪并导出独立成片。
 
@@ -182,6 +191,7 @@ node cli.js zprocess work/export/frame.tif work/zp-01 guided
 
 ## 边界
 
+- `v2.9.0-rc.1` Windows x64 预发布包未签名（`NotSigned`），首次运行可能触发 SmartScreen「未知发布者」提示，请先核对 Release 页 `SHA256SUMS.txt`；macOS 实机验收与正式代码签名单独跟踪。
 - 相机原片、照片、模型、Adobe 软件和第三方 Lightroom 桥接插件都由使用者在本地提供。
 - `work/` 默认被 Git 忽略。导出可能保留 EXIF、定位和作者信息，公开照片前自行检查。不要把工作目录整体提交。
 - 选片和对比页均可离线打开，移动页面时一并移动同目录的配图。第三方 Agent 的对话与文件权限由其客户端管理。

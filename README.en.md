@@ -10,9 +10,18 @@ Cull a shoot, develop a selected RAW file, and compare the finished photo with t
 
 ## ShibaRAW desktop workspace
 
-**[v2.4 source preview](docs/studio.en.md#compare-and-learn-v24-preview)** adds **Compare & learn** after a manual edit, reference match or **Auto retouch**. Use **My Style** on the next photo in the same genre. The editor and reviewer can be chosen independently. Processing defaults to offline. Codex vision and Antigravity vision or statistics require local CLIs and confirmation for each run. Restart older Studio servers. The packaged v2.0 RC3 does not include these changes.
+**[v2.9.0-rc.1 · Windows x64 Pre-release](https://github.com/Tonyfzd/raw-retouch-workflow/releases/tag/v2.9.0-rc.1)** is now merged to `main` and published as an unsigned release candidate (`Setup`, `Portable`, `SHA256SUMS.txt`, and `update-manifest.json`; macOS hardware validation is deferred, and Windows code signing is pending a certificate).
 
-**[Desktop v2.0 RC3](desktop/README.md)** lets you select regions manually or apply light full-frame detail preservation when subject detection is inconclusive. On Windows, choose **Models & Runtime → Use CPU this session** for upcoming DRUNet and SCUNet jobs. Restart to restore automatic selection. In automatic mode the queue reports eligible retries on the CPU using the same model. Photo details distinguish embedded RAW previews, native development and DNG conversion and show preview and baseline dimensions. Missing JPEG quality tags appear as unknown. This candidate is under evaluation.
+**[Multi-object local editing (v2.4 Beta – v2.9)](docs/region-editing.md)** adds a full 16-bit per-object workflow (see the [offline annotation demo](docs/prototypes/region-notes.html) and [test cases](docs/test-cases.md)):
+- **v2.4 Beta – v2.6**: Up to 12 objects with typed notes (`adjust` / `preserve` / `lock` / `check`), 16-bit compositing with zero-drift locked pixels, click-to-select + brush refinement + low-confidence gates, and per-object AI grading/review with independent accept/reject/redo.
+- **v2.6.1**: Authoritative base-image binding and import preflight (hard-blocks mismatched canvases/bindings), revision-token isolation for async results, single-layer draft recovery, and read-only protection for unknown future schemas.
+- **v2.7**: Per-region shadow denoising (`chroma` / `DRUNet` / `SCUNet`), texture protection, overlap policies (`priority` / `blend`), `Fit`/`100%`/`200%` zoom, and flat/detail sample QA.
+- **v2.8**: Privacy-safe burst templates, 3-column contact sheet (`matched` / `review` / `unmatched`), pilot-3 gate, mismatch isolation, and safe batch rollback.
+- **v2.9**: Photoshop 16-bit layered handoff bundle (editable masks + top dual-locked `[LOCKED]` group, verified live in Adobe Photoshop 2026), Lightroom global-only `.xmp` sidecars with optional standalone 16-bit TIFFs (verified via Adobe XMPScript; disposable-catalog GUI import pending manual check), and privacy-safe relocatable delivery archives with SHA-256 verification.
+
+**[v2.1 – v2.4 · Reference matching & personal taste](docs/studio.en.md#compare-and-learn-v24-preview)** adds **Compare & learn** after a manual edit, reference match or **Auto retouch**, with genre-aware A/B preferences (0–100% strength), RGB shadow/highlight guards, and XMP sidecar preflight. Use **My Style** on the next photo in the same genre. Processing defaults to offline; Codex vision and Antigravity vision or statistics require local CLIs and confirmation for each run.
+
+**[Desktop foundation & offline updates (v2.0+)](desktop/README.md)** bundles the local Studio, subject detection, and denoising runtimes on Windows, with session-scoped CPU execution for DRUNet/SCUNet, eligible single CPU retry in automatic mode, RAW preview/baseline distinction, and offline update manifest verification.
 
 [Edit FINE JPEGs](docs/studio.en.md#editing-fine-jpegs) · Cull, grade, apply genre-aware denoising and export separate photos without matching RAW files.
 
@@ -150,4 +159,5 @@ Choose `guided` for gentle smoothing, `scunet` for AI denoising or `overcast` fo
 
 ## Local files and privacy
 
-Keep job files under the Git-ignored `work/` directory. Keep each offline HTML page with its companion files. Check exported images for location, author and camera metadata before sharing. The local MCP server processes files on your computer. Review your assistant's file permissions and cloud settings separately.
+- The `v2.9.0-rc.1` Windows x64 pre-release packages are unsigned (`NotSigned`) and may trigger a SmartScreen warning; verify `SHA256SUMS.txt` before running. macOS hardware acceptance and publisher signing are tracked separately.
+- Keep job files under the Git-ignored `work/` directory. Keep each offline HTML page with its companion files. Check exported images for location, author and camera metadata before sharing. The local MCP server processes files on your computer. Review your assistant's file permissions and cloud settings separately.
