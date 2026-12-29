@@ -4,6 +4,7 @@ import { dirname, join, parse, resolve } from 'node:path';
 import { genres } from './ui/genres.js';
 import { makePreference } from './ui/preference.js';
 import { settings, hasTone, hasCrop } from './ui/color.js';
+import { normalizeRegionList, hasActiveRegionEdits, REGION_SCHEMA } from './ui/regions.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { canRetryOnnxCrash, executeInChildProcess, getOnnxExitDiag, isWindowsElectronRuntime, shouldIsolateOnnxJob } from './onnx-runner.js';
@@ -417,6 +418,15 @@ export class Book {
       f.preference=makePreference(a.genre,a.preferred,a.other);
     }else if(a.op==='clearPreference'){
       delete get(p.items,a.frame).preference;
+    }else if(a.op==='saveRegions'){
+      const f=get(p.items,a.frame);
+      const objects=normalizeRegionList(a.objects??[]);
+      if(!objects.length)delete f.regions;
+      else f.regions={schema:REGION_SCHEMA,updated:Date.now(),objects};
+      result={regions:f.regions||null};
+    }else if(a.op==='clearRegions'){
+      delete get(p.items,a.frame).regions;
+      result={regions:null};
     }else if(a.op==='rename'){
       const name=typeof a.name==='string'?a.name.trim().slice(0,80):'';
       if(!name)throw Error('请输入项目名称');
@@ -480,8 +490,14 @@ export class Book {
       if(!f.versions[engine])this.enqueue(p,f,'version',engine,undefined,protection);
     }else if(a.op==='grade'||a.op==='gradeBatch'){
       const params=settings(a.params);
-      if(!Object.values(params).some(Boolean))throw Error('请先调整参数或选择预设');
+      const reqRegions=a.regions!=null?normalizeRegionList(a.regions):null;
+      if(reqRegions?.length&&a.op==='gradeBatch')
+        throw Error('多对象局部修图暂不支持跨帧批处理 / Multi-object regions are per-frame only');
+      if(!Object.values(params).some(Boolean)&&!hasActiveRegionEdits(reqRegions))
+        throw Error('请先调整参数、选择预设或设置局部对象参数');
       const reqMask=a.mask!=null&&a.mask.scope!=='full'?a.mask:null;
+      if(reqRegions?.length&&reqMask)
+        throw Error('多对象局部修图不可与主体/背景单蒙版同时启用 / Cannot combine regions with single mask');
       if(reqMask!==null&&(!['subject','background'].includes(reqMask.scope)||
         typeof reqMask.version!=='string'||!reqMask.version))throw Error('无效的调色范围 / Invalid grade mask');
       if(reqMask){
@@ -508,7 +524,7 @@ export class Book {
           mask={version:reqMask.version,scope:reqMask.scope};
         }
         // Keep legacy rotated files available without reusing their incorrect pixels.
-        const grade={base,params,...(mask&&{mask}),...(params.straighten&&{rotationVersion:2})};
+        const grade={base,params,...(mask&&{mask}),...(reqRegions?.length&&{regions:reqRegions}),...(params.straighten&&{rotationVersion:2})};
         const engine='grade-'+createHash('sha256').update(JSON.stringify(grade)).digest('hex').slice(0,16);
         return {f,grade,engine};
       }).filter(Boolean);

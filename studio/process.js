@@ -1,5 +1,6 @@
 import sharp from 'sharp';
 import { settings, transform, hasTone, hasCrop, computeCropBox } from './ui/color.js';
+import { applyRegionEdits, normalizeRegionList } from './ui/regions.js';
 import { createReadStream } from 'node:fs';
 import { mkdir, lstat } from 'node:fs/promises';
 import { dirname, join, extname } from 'node:path';
@@ -134,11 +135,14 @@ async function base(f,dir,referencePreview){
   await checkTiff(file);
   return {file,developed};
 }
-async function renderColor(input,dir,params,maskOpt=null){
+async function renderColor(input,dir,params,maskOpt=null,regions=null){
   const s=settings(params);
   const {pixels,width,height,channels}=await readSrgb16Raw(input);
   if(channels!==3)throw Error('调色需要 RGB 图像');
-  if(hasTone(s)){
+  let regionSummary=null;
+  if(regions?.length){
+    regionSummary=applyRegionEdits(pixels,width,height,3,regions,hasTone(s)?s:null);
+  }else if(hasTone(s)){
     const orig=maskOpt?new Uint16Array(pixels):null;
     transform(pixels,3,s);
     if(maskOpt&&orig){
@@ -173,7 +177,7 @@ async function renderColor(input,dir,params,maskOpt=null){
   }
   await writeSrgb16Pipeline(out,file);
   await checkTiff(file);
-  return file;
+  return {file,regionSummary};
 }
 
 async function version(f,dir,engine,grade,protection,referencePreview,engineToggles=null){
@@ -197,13 +201,17 @@ async function version(f,dir,engine,grade,protection,referencePreview,engineTogg
       const input=f.versions[grade.base];
       if(!input)throw Error('调色底图缺失');
       let maskOpt=null;
+      const regions=grade.regions?.length?normalizeRegionList(grade.regions):null;
+      if(regions&&grade.mask!=null)throw Error('多对象局部修图不可与主体/背景单蒙版同时启用 / Cannot combine regions with single mask');
       if(grade.mask!=null){
         if(!['subject','background'].includes(grade.mask.scope))throw Error('无效的调色范围 / Invalid grade mask');
         const mv=f.versions[grade.mask.version];
         if(!mv?.qa?.subject||input.qa.cropped)throw Error('找不到与底图对齐的主体蒙版');
         maskOpt={file:join(dirname(mv.file),'subject.png'),scope:grade.mask.scope};
       }
-      file=await renderColor(input.file,dir,grade.params,maskOpt);
+      const rendered=await renderColor(input.file,dir,grade.params,maskOpt,regions);
+      file=rendered.file;
+      if(rendered.regionSummary)grade={...grade,regionSummary:rendered.regionSummary};
       denoise=input.qa.denoise;
       warnings.push(...input.qa.warnings.filter(w=>w.includes('Subject protection')));
     }else {
