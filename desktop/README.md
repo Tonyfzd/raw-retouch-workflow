@@ -1,8 +1,8 @@
-# ShibaRAW Desktop (v2.0.0-rc.3)
+# ShibaRAW Desktop
 
-Windows x64 builds target a per-user NSIS installer and a portable executable. Both include Electron, Sharp and the ONNX runtimes. Choose **Models & Environment** to download individual model weights and verify their SHA-256 digests. The portable app also stores state in the user profile. Code signing and macOS acceptance are pending.
+Windows x64 builds target a per-user NSIS installer and a portable executable. Both include Electron, Sharp and the ONNX runtimes. Choose **Models & Environment** to download individual model weights and verify their SHA-256 digests. The portable app also stores state in the user profile. Windows Authenticode signing is optional. macOS distribution requires separate acceptance.
 
-Windows x64 测试版提供安装版和便携版。两者均自带运行环境，可从「模型与环境」按需下载模型并校验。便携版也会把工作状态保存在用户配置目录。当前构建未签名，macOS 仍待验收。
+Windows x64 提供安装版和便携版。两者均自带运行环境，可从「模型与环境」按需下载模型并校验。便携版也会把工作状态保存在用户配置目录。Windows 发布者签名可选，macOS 分发仍需单独验收。
 
 ## Windows CPU mode and diagnostics / Windows CPU 模式与诊断
 
@@ -31,9 +31,9 @@ On Windows, if an isolated DRUNet or SCUNet process crashes during its first Dir
 
 ## Verify a desktop update
 
-RC1 adds the `rc` manifest channel. Beta 2 and earlier builds do not recognize it. For the first upgrade, verify the installer against a trusted copy of `SHA256SUMS.txt` before running it manually. RC1 can verify older Beta packages locally. The release workflow rejects unknown prerelease channels and requires signed stable Windows builds.
+RC1 adds the `rc` manifest channel. Beta 2 and earlier builds do not recognize it. For the first upgrade, verify the installer against a trusted copy of `SHA256SUMS.txt` before running it manually. RC1 can verify older Beta packages locally. The release workflow rejects unknown prerelease channels and checks the Windows publisher status for all channels.
 
-RC1 引入 `rc` 清单通道。Beta 2 及更早版本无法识别该通道，首次升级请先对照可信的 `SHA256SUMS.txt` 校验安装包，再手动安装。RC1 可以离线校验旧版 Beta 安装包。发布流程会拒绝未知的预发布通道，并要求 Windows 正式版通过签名校验。
+RC1 引入 `rc` 清单通道。Beta 2 及更早版本无法识别该通道，首次升级请先对照可信的 `SHA256SUMS.txt` 校验安装包，再手动安装。RC1 可以离线校验旧版 Beta 安装包。发布流程会拒绝未知的预发布通道，并在所有通道核对 Windows 发布者签名状态。
 
 Open **Models & Runtime → Verify offline package**. Keep the original installer and its trusted `update-manifest.json` together. Select the installer. ShibaRAW checks the filename, platform, architecture, byte count and SHA-256 locally. The checkbox allows one older-version check if the manifest supports rollback. Verification does not install anything. Back up your project data and models, close the app and run the installer manually. A checksum alone cannot establish publisher identity.
 
@@ -42,10 +42,11 @@ Open **Models & Runtime → Verify offline package**. Keep the original installe
 ## Release checks
 
 - Desktop build scripts compile the Studio SVG into Windows ICO and macOS ICNS assets.
-- Windows builds can use the repository secrets `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`. The release workflow checks the application, NSIS installer and portable executable with Authenticode. Unsigned test builds produce a warning. Stable Windows artifacts require valid signatures.
+- Windows builds can use the repository secrets `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`. The release workflow checks the application, NSIS installer and portable executable with Authenticode. All three must be validly signed, or all three must be unsigned with neither signing secret set. Partial or invalid signatures block a release. Disclose unsigned builds on both the project homepage and release page.
+- 从 v2.9.0 起，Windows 正式版与预发布版遵循同一规则。主程序、安装版和便携版签名均有效时可继续。仅在两项签名配置均为空且三者均为 NotSigned 时允许未签名发布，须在首页及发布页披露。签名部分缺失、无效或配置签名后仍未签名均须停止。
 - macOS CI builds the host architecture and checks the packaged service both before and after mounting the DMG read-only. The release job checks both disk images for bundle identity, architecture and version. Only the matching architecture runs inference-library loading checks. Desktop interaction, signing and notarization require separate acceptance.
 
-### Windows RC release gate
+### Windows release checks for all channels
 
 - Manually verify NSIS installer and portable build against `SHA256SUMS.txt` and `update-manifest.json`, then install and launch locally.
 - With synthetic input only, run full U2NetP + DRUNet DirectML + SCUNet DirectML export and close normally across five consecutive runs (manual or scripted). Optionally set `SHIBARAW_EXIT_DIAG=1` to log `quit:0`, `still-alive:+5s`, and active resources.
@@ -57,9 +58,9 @@ Open **Models & Runtime → Verify offline package**. Keep the original installe
 
 ## GitHub artifact attestations / GitHub 构建证明
 
-The desktop workflow signs the installers, checksums and update manifest together on GitHub-hosted runners. A separate job checks the artifacts from the same run and issues SLSA build provenance on main or v2 tags. It cannot publish a release. Check the exact workflow, source ref and commit before running an installer. Use the tag for a tag build or `refs/heads/main` for a manual build.
+The desktop workflow signs the installers, checksums and update manifest together on GitHub-hosted runners. A separate job checks the artifacts from the same run and issues SLSA build provenance on main or v2 tags. It cannot publish a release. Before publishing, verify the workflow, source ref, commit and SHA-256 for every file, then check the uploaded assets against those same digests. Use the tag for a tag build or `refs/heads/main` for a manual build.
 
-桌面构建完成后，独立任务会为安装包、校验文件和更新清单生成 GitHub 构建证明。请从可信的发布说明确认构建提交和引用，再用 GitHub CLI 逐个验证。以下示例用于从 main 手动构建的 Windows x64 候选包，在只包含这四个文件的下载目录运行。标签构建请改用对应的标签引用。
+桌面构建完成后，独立任务会为安装包、校验文件和更新清单生成 GitHub 构建证明。请从可信的发布说明确认构建提交和引用，再用 GitHub CLI 逐个验证。以下示例用于 v2.9.0 标签的 Windows x64 安装包，在下载目录运行。其他版本请使用对应的引用。
 
 ```powershell
 $repo = 'Tonyfzd/raw-retouch-workflow'
@@ -69,7 +70,7 @@ $files = @(Get-ChildItem -File -Filter 'ShibaRAW-*.exe')
 if ($files.Count -ne 2) { throw 'Expected Setup and Portable' }
 $files += Get-Item -ErrorAction Stop SHA256SUMS.txt, update-manifest.json
 foreach ($file in $files) {
-  gh attestation verify $file.FullName -R $repo --deny-self-hosted-runners --signer-workflow "$repo/.github/workflows/release-desktop.yml" --source-ref refs/heads/main --source-digest $commit
+  gh attestation verify $file.FullName -R $repo --deny-self-hosted-runners --signer-workflow "$repo/.github/workflows/release-desktop.yml" --source-ref refs/tags/v2.9.0 --source-digest $commit
   if ($LASTEXITCODE -ne 0) { throw "Verification failed for $file" }
 }
 ```
@@ -85,7 +86,7 @@ $repo = 'Tonyfzd/raw-retouch-workflow'
 gh attestation verify .\ShibaRAW-Setup-2.9.0-rc.1-x64.exe -R $repo --deny-self-hosted-runners --signer-workflow "$repo/.github/workflows/verify-rc1.yml" --source-ref refs/heads/main --predicate-type "https://github.com/$repo/attestations/release-integrity/v1"
 ```
 
-[GitHub attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations) do not replace Windows Authenticode, Apple code signing, notarization or the release checks above. 正式版仍须单独通过平台签名与运行验收。
+[GitHub attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations) do not replace Windows Authenticode, Apple code signing, notarization or the release checks above. GitHub 证明用于核验构建来源。Windows 发布者签名按上方规则检查，实机验收始终必需。
 
 ## Preparing offline updates / 准备离线更新
 

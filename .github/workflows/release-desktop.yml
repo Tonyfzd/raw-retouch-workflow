@@ -72,18 +72,17 @@ jobs:
       - name: Check Windows publisher signatures
         if: matrix.os == 'windows-latest'
         shell: pwsh
+        env:
+          SIGNING_CONFIGURED: ${{ secrets.WIN_CSC_LINK != '' || secrets.WIN_CSC_KEY_PASSWORD != '' }}
         run: |
-          $files = @(Get-ChildItem work/dist-desktop -Filter '*.exe' -File)
-          if ($files.Count -ne 2) { throw 'Expected installer and portable executable' }
-          $files += Get-Item work/dist-desktop/win-unpacked/ShibaRAW.exe
-          foreach ($file in $files) {
-            $s = Get-AuthenticodeSignature -FilePath $file.FullName
-            if ($s.Status -eq 'Valid') { continue }
-            if ($s.Status -ne 'NotSigned' -or '${{ steps.meta.outputs.channel }}' -notin @('alpha', 'beta', 'rc')) {
-              throw "Invalid publisher signature for $($file.Name) ($($s.Status))"
-            }
-            Write-Warning "Unsigned test build $($file.Name)"
+          ./test/windows-publisher.ps1
+          . ./scripts/windows-publisher.ps1
+          $configured = [bool]::Parse($env:SIGNING_CONFIGURED)
+          $status = Test-ShibaPublisher -Directory work/dist-desktop -SigningConfigured $configured
+          if ($status -eq 'NotSigned') {
+            Write-Warning 'No Windows Authenticode signature. Disclose this on the download and release pages.'
           }
+          "Windows Authenticode (Setup, Portable, app) = $status" >> $env:GITHUB_STEP_SUMMARY
       - name: Build macOS packages
         if: matrix.os == 'macos-latest'
         run: npm --prefix desktop run build:mac
