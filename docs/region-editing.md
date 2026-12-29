@@ -37,7 +37,8 @@
 | v2.4 Beta · `d68ba9b` | 每图最多 12 个对象，每对象最多 12 块多边形、每块最多 256 点、每对象 1–10 条要求。16 位合成、锁定回填、保存撤回 | [数据结构与渲染](../studio/ui/regions.js) · [测试](../test/regions-v24.test.js) |
 | v2.5 · `019f729` | 边缘感知点选，可选 U²-NetP 辅助。按对象加减笔触、羽化、本地中英文指令与低置信拦截 | [分割](../studio/region-segment.js) · [标注理解](../studio/region-assist.js) · [测试](../test/regions-v25.test.js) |
 | v2.6 · `04c4009` | 单对象主修与评审、逐条要求记录、故障隔离、单独接受或重做 | [执行](../studio/region-agent.js) · [工作台](../studio/ui/region-editor.js) · [测试](../test/regions-v26.test.js) |
-| v2.6.1 · 源码已完成（待打包验收） | 底图指纹绑定与导入预检、修订快照与过期异步隔离、CAS 并发保存与单层 `previous` 恢复、未知新版只读保护、HTTP 测试清理修复 | [安全核心](../studio/ui/region-safety.js) · [评审隔离](../studio/ui/region-review.js) · [存储](../studio/book.js) · [服务](../studio/server.js) · [核心测试](../test/regions-safety.test.js) · [UI 集成测试](../test/regions-safety-ui.test.js) |
+| v2.6.1 · `27725f6` | 底图指纹绑定与导入预检、修订快照与过期异步隔离、CAS 并发保存与单层 `previous` 恢复、未知新版只读保护、HTTP 测试清理修复 | [安全核心](../studio/ui/region-safety.js) · [评审隔离](../studio/ui/region-review.js) · [存储](../studio/book.js) · [服务](../studio/server.js) · [核心测试](../test/regions-safety.test.js) · [UI 集成测试](../test/regions-safety-ui.test.js) |
+| v2.7 · 源码已完成（待打包与实拍验收） | 按区域局部降噪、细节保护、平坦/细节样区固定（`F`/`D`）、重叠热区与防双叠加、100%/200% 联动缩放与否决建议、16 位渲染与 `chroma` 优雅回退 | [局部细节核心](../studio/ui/region-detail.js) · [16 位管线](../studio/process.js) · [服务分析](../studio/server.js) · [四场景测试](../test/regions-v27-core.test.js) · [HTTP/Worker 测试](../test/regions-v27-http.test.js) |
 
 ## 接下来四个版本
 
@@ -57,7 +58,7 @@
 
 **模块边界**　涉及 [数据结构](../studio/ui/regions.js)、[安全状态机](../studio/ui/region-safety.js)、[导入与评审 UI](../studio/ui/region-editor.js)、[项目存储](../studio/book.js)、[服务绑定端点](../studio/server.js) 与 [评审卡片](../studio/ui/region-review.js)。共享标注默认不携带源路径或可追踪的文件指纹。本地绑定和跨图模板分别保存。
 
-### v2.7　按区域处理暗部噪点与细节
+### v2.7　按区域处理暗部噪点与细节（源码已完成，待打包与实拍验收）
 
 **优先级 P0。** 同一张照片中，机腹需要减轻颗粒，天空需要平滑，编号和机翼边缘需要保护。先分辨噪声、局部过锐、失焦和运动模糊，避免把高频纹理都当作噪声。
 
