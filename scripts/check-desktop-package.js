@@ -11,7 +11,7 @@ assert.ok(process.versions.electron && process.resourcesPath, 'Use ELECTRON_RUN_
 const load = createRequire(join(root, 'package.json'));
 const pkg = load('./package.json');
 assert.equal(pkg.version, JSON.parse(await readFile(new URL('../desktop/package.json',import.meta.url))).version);
-for (const file of ['main.js','preload.cjs','studio/server.js','studio/worker.js','studio/agent-grade.js','studio/agy-vision.js','studio/region-segment.js','studio/region-assist.js','studio/region-agent.js','studio/ui/assistant.js','studio/ui/preference.js','studio/ui/regions.js','studio/ui/region-safety.js','studio/ui/region-editor.js','studio/ui/region-review.js','studio/xmp-structure.js','studio/onnx-child.js','studio/onnx-runner.js','denoise/onnx-phases.js','agent/grades.json','scripts/setup-subject.js','scripts/setup-denoise.js']) {
+for (const file of ['main.js','preload.cjs','studio/server.js','studio/worker.js','studio/agent-grade.js','studio/agy-vision.js','studio/region-segment.js','studio/region-assist.js','studio/region-agent.js','studio/ui/assistant.js','studio/ui/preference.js','studio/ui/regions.js','studio/ui/region-safety.js','studio/ui/region-detail.js','studio/ui/region-editor.js','studio/ui/region-review.js','studio/adaptive.js','studio/edge-lift.js','studio/xmp-structure.js','studio/onnx-child.js','studio/onnx-runner.js','denoise/onnx-phases.js','agent/grades.json','scripts/setup-subject.js','scripts/setup-denoise.js']) {
   assert.ok((await readFile(join(root,file))).length, file);
 }
 for (const lib of ['sharp','onnxruntime-node','onnxruntime-web']) {
@@ -50,6 +50,15 @@ try {
   const regionSafety = await fetch(started.url+'/region-safety.js');
   assert.equal(regionSafety.status,200);
   assert.match(regionSafety.headers.get('content-type'), /javascript/);
+  const regionDetail = await fetch(started.url+'/region-detail.js');
+  assert.equal(regionDetail.status,200);
+  assert.match(regionDetail.headers.get('content-type'), /javascript/);
+  const adaptive = await fetch(started.url+'/adaptive.js');
+  assert.equal(adaptive.status,200);
+  assert.match(adaptive.headers.get('content-type'), /javascript/);
+  const edgeLift = await fetch(started.url+'/edge-lift.js');
+  assert.equal(edgeLift.status,200);
+  assert.match(edgeLift.headers.get('content-type'), /javascript/);
   const regionEditor = await fetch(started.url+'/region-editor.js');
   assert.equal(regionEditor.status,200);
   assert.match(regionEditor.headers.get('content-type'), /javascript/);
@@ -78,6 +87,18 @@ try {
   assert.equal(badBinding.status,400);
   const badJson = await badBinding.json();
   assert.match(badJson.error || '', /Invalid base version|无效/);
+  const badDet = await fetch(started.url+`/region-detail-analyze?id=${encodeURIComponent(proj.id)}`,{
+    method:'POST',headers:{'Content-Type':'application/json',Origin:started.url,'X-Studio':'local'},
+    body:JSON.stringify({frame:1,version:'original',detailEngine:'invalid_engine',objects:[]})
+  });
+  assert.equal(badDet.status,400);
+  const okDet = await fetch(started.url+`/region-detail-analyze?id=${encodeURIComponent(proj.id)}`,{
+    method:'POST',headers:{'Content-Type':'application/json',Origin:started.url,'X-Studio':'local'},
+    body:JSON.stringify({frame:1,version:'original',detailEngine:'chroma',objects:[]})
+  });
+  assert.equal(okDet.status,200);
+  const detPayload = await okDet.json();
+  assert.equal(detPayload.cleanEngine,'chroma');
   const icon = await fetch(started.url+'/shibaraw.svg');
   assert.equal(icon.status,200);
   assert.match(icon.headers.get('content-type'), /^image\/svg\+xml/);

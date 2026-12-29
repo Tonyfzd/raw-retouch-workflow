@@ -1,8 +1,10 @@
 import sharp from 'sharp';
 import { settings, transform, hasTone, hasCrop, computeCropBox } from './ui/color.js';
 import { applyRegionEdits, normalizeRegionList } from './ui/regions.js';
+import { applyRegionDetailEdits, hasActiveDetailEdits } from './ui/region-detail.js';
 import { createReadStream } from 'node:fs';
-import { mkdir, lstat } from 'node:fs/promises';
+import { mkdir, lstat, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, join, extname } from 'node:path';
 import { createHash } from 'node:crypto';
 import { isRaw, rawPreview, develop } from '../src/raw.js';
@@ -135,16 +137,92 @@ async function base(f,dir,referencePreview){
   await checkTiff(file);
   return {file,developed};
 }
-async function renderColor(input,dir,params,maskOpt=null,regions=null){
+function iccDescText(buf){
+  if(!Buffer.isBuffer(buf)||buf.length<132||buf.toString('ascii',36,40)!=='acsp')return '';
+  const count=buf.readUInt32BE(128);
+  if(count>128||132+count*12>buf.length)return '';
+  for(let i=0;i<count;i++){
+    const e=132+i*12;
+    if(buf.toString('ascii',e,e+4)!=='desc')continue;
+    const off=buf.readUInt32BE(e+4), len=buf.readUInt32BE(e+8);
+    if(off<132||len<12||off+len>buf.length)return '';
+    const type=buf.toString('ascii',off,off+4);
+    if(type==='desc'){
+      const slen=buf.readUInt32BE(off+8);
+      if(slen>len-12)return '';
+      return buf.toString('ascii',off+12,off+12+slen).replace(/\0.*$/,'').trim();
+    }
+    if(type==='mluc'&&len>=28){
+      const recOff=buf.readUInt32BE(off+24), recLen=buf.readUInt32BE(off+20);
+      if(recOff+recLen>len)return '';
+      let s='';
+      for(let j=0;j+1<recLen;j+=2)s+=String.fromCharCode(buf.readUInt16BE(off+recOff+j));
+      return s.replace(/\0.*$/,'').trim();
+    }
+  }
+  return '';
+}
+function isSrgbIcc(buf){
+  const d=iccDescText(buf).toLowerCase();
+  return /^srgb\b/.test(d)&&!/p3|adobe|prophoto|rec\.?\s*2020|wide\s*gamut/.test(d);
+}
+async function renderColor(input,dir,params,maskOpt=null,regions=null,detailOpt=null){
   const s=settings(params);
   const {pixels,width,height,channels}=await readSrgb16Raw(input);
   if(channels!==3)throw Error('调色需要 RGB 图像');
   let regionSummary=null;
+  let regionDetailSummary=null;
+  let workPixels=pixels;
+  if(regions?.length&&hasActiveDetailEdits(regions)){
+    let cleanFile=detailOpt?.cleanFile||null;
+    let cleanEngine=detailOpt?.cleanEngine||'chroma';
+    let fallbackFrom=null;
+    let tempCleanDir=null;
+    try{
+      if(!cleanFile){
+        tempCleanDir=await mkdtemp(join(dir,'regdet-'));
+        const reqEng=['chroma','local','drunet','scunet_onnx'].includes(detailOpt?.engine)?detailOpt.engine:'chroma';
+        try{
+          const built=await runEngine(reqEng,input,tempCleanDir,detailOpt?.engineToggles||null);
+          cleanFile=built.file;
+          cleanEngine=reqEng;
+        }catch{
+          if(reqEng==='chroma')throw Error('本地色度降噪不可用 / Local chroma denoiser unavailable');
+          fallbackFrom=reqEng;
+          cleanEngine='chroma';
+          const built=await runEngine('chroma',input,tempCleanDir,null);
+          cleanFile=built.file;
+        }
+      }
+      const [baseMeta,cleanMeta]=await Promise.all([sharp(input).metadata(),sharp(cleanFile).metadata()]);
+      if(cleanMeta.width!==width||cleanMeta.height!==height||cleanMeta.depth!=='ushort'||cleanMeta.channels!==3||
+         cleanMeta.space!=='rgb16'||(cleanMeta.pages??1)!==1||(cleanMeta.orientation??1)!==1){
+        throw Error('降噪底图尺寸或位深不匹配 / Clean base dimensions or depth mismatch');
+      }
+      if(!baseMeta.icc||!cleanMeta.icc||(!cleanMeta.icc.equals(baseMeta.icc)&&!(isSrgbIcc(baseMeta.icc)&&isSrgbIcc(cleanMeta.icc)))){
+        throw Error('降噪底图色彩配置不一致 / Clean base ICC profile mismatch');
+      }
+      const cleanRaw=await readSrgb16Raw(cleanFile);
+      const det=applyRegionDetailEdits(pixels,cleanRaw.pixels,width,height,3,regions,{
+        genre:detailOpt?.genre||'general',
+        baseMeta:detailOpt?.baseDenoise?{denoise:detailOpt.baseDenoise}:null
+      });
+      workPixels=det.pixels;
+      regionDetailSummary={
+        ...det.summary,
+        cleanEngine,
+        ...(fallbackFrom&&{fallbackFrom}),
+        alreadyDenoised:Boolean(detailOpt?.baseDenoise)
+      };
+    }finally{
+      if(tempCleanDir)await rm(tempCleanDir,{recursive:true,force:true});
+    }
+  }
   if(regions?.length){
-    regionSummary=applyRegionEdits(pixels,width,height,3,regions,hasTone(s)?s:null);
+    regionSummary=applyRegionEdits(workPixels,width,height,3,regions,hasTone(s)?s:null);
   }else if(hasTone(s)){
-    const orig=maskOpt?new Uint16Array(pixels):null;
-    transform(pixels,3,s);
+    const orig=maskOpt?new Uint16Array(workPixels):null;
+    transform(workPixels,3,s);
     if(maskOpt&&orig){
       const maskBuf=await sharp(maskOpt.file).resize(width,height,{fit:'fill'}).greyscale().raw().toBuffer();
       const subj=maskOpt.scope==='subject';
@@ -152,14 +230,14 @@ async function renderColor(input,dir,params,maskOpt=null,regions=null){
         const a=maskBuf[p]/255;
         const w=subj?a:1-a;
         const inv=1-w;
-        pixels[i]=Math.round(orig[i]*inv+pixels[i]*w);
-        pixels[i+1]=Math.round(orig[i+1]*inv+pixels[i+1]*w);
-        pixels[i+2]=Math.round(orig[i+2]*inv+pixels[i+2]*w);
+        workPixels[i]=Math.round(orig[i]*inv+workPixels[i]*w);
+        workPixels[i+1]=Math.round(orig[i+1]*inv+workPixels[i+1]*w);
+        workPixels[i+2]=Math.round(orig[i+2]*inv+workPixels[i+2]*w);
       }
     }
   }
   const file=join(dir,'graded.tif');
-  let out=sharp(pixels,{raw:{width,height,channels}}).toColourspace('rgb16');
+  let out=sharp(workPixels,{raw:{width,height,channels}}).toColourspace('rgb16');
   if(hasCrop(s)){
     if(s.straighten){
       const rot=await out.pipelineColourspace('rgb16').rotate(s.straighten/10,{background:{r:0,g:0,b:0}})
@@ -177,7 +255,7 @@ async function renderColor(input,dir,params,maskOpt=null,regions=null){
   }
   await writeSrgb16Pipeline(out,file);
   await checkTiff(file);
-  return {file,regionSummary};
+  return {file,regionSummary,regionDetailSummary};
 }
 
 async function version(f,dir,engine,grade,protection,referencePreview,engineToggles=null){
@@ -209,9 +287,39 @@ async function version(f,dir,engine,grade,protection,referencePreview,engineTogg
         if(!mv?.qa?.subject||input.qa.cropped)throw Error('找不到与底图对齐的主体蒙版');
         maskOpt={file:join(dirname(mv.file),'subject.png'),scope:grade.mask.scope};
       }
-      const rendered=await renderColor(input.file,dir,grade.params,maskOpt,regions);
+      let detailOpt=null;
+      if(regions&&hasActiveDetailEdits(regions)){
+        const reqEng=typeof grade.detailEngine==='string'&&['chroma','local','drunet','scunet_onnx'].includes(grade.detailEngine)
+          ? grade.detailEngine : 'auto';
+        const isAlreadyDenoised=Boolean(
+          input.qa?.denoise||
+          ['local','chroma','median','refine','guided','scunet','drunet','scunet_onnx','waifu2x'].includes(grade.base)||
+          input.qa?.protection?.base||
+          input.qa?.grade?.regionDetailSummary?.appliedCount>0
+        );
+        // Only reuse a pre-rendered denoised version when it was derived directly from 'original'
+        // (never from another base, and never blending the input version with itself).
+        const existingClean=grade.base==='original'&&reqEng!=='auto'&&reqEng!==grade.base&&
+          f.versions[reqEng]?.file&&!f.versions[reqEng]?.qa?.cropped
+          ? f.versions[reqEng].file : null;
+        detailOpt={
+          engine:reqEng==='auto'?'chroma':reqEng,
+          cleanFile:existingClean,
+          cleanEngine:existingClean?reqEng:undefined,
+          genre:grade.detailGenre||'general',
+          baseDenoise:isAlreadyDenoised?(input.qa?.denoise||{method:grade.base}):null,
+          engineToggles
+        };
+      }
+      const rendered=await renderColor(input.file,dir,grade.params,maskOpt,regions,detailOpt);
       file=rendered.file;
-      if(rendered.regionSummary)grade={...grade,regionSummary:rendered.regionSummary};
+      if(rendered.regionSummary||rendered.regionDetailSummary){
+        grade={
+          ...grade,
+          ...(rendered.regionSummary&&{regionSummary:rendered.regionSummary}),
+          ...(rendered.regionDetailSummary&&{regionDetailSummary:rendered.regionDetailSummary})
+        };
+      }
       denoise=input.qa.denoise;
       warnings.push(...input.qa.warnings.filter(w=>w.includes('Subject protection')));
     }else {

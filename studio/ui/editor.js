@@ -8,6 +8,7 @@ import { t } from './i18n.js'
 import { assistantPanel, runAssistant, checkAssistant, assistantPreference, selectRoles, highlightRisk, shadowRisk, ASPECT_LABELS, formatControl as fmt } from './assistant.js'
 import { comparePreference, personalize } from './preference.js'
 import { applyRegionEdits, hasActiveRegionEdits, REGION_DRAFT_SCHEMA } from './regions.js'
+import { hasActiveDetailEdits, applyRegionDetailEdits, fastPreviewDenoise8 } from './region-detail.js'
 import { createRevisionState, bumpEditorEpoch, syncRevisionState, resolveDraftRecovery, bindingsEqual } from './region-safety.js'
 import { regionToolbarHtml, regionPanelHtml, mountRegionOverlay, paintRegionOverlay, handleRegionCommand, handleRegionInput, cloneRegions, fetchRegionBinding } from './region-editor.js'
 import { previewRegionsWithPending, markReviewsStale } from './region-review.js'
@@ -85,6 +86,7 @@ function load(key,f,force){
      if(v&&(v.base==='original'||Object.hasOwn(f.versions,v.base)&&!f.versions[v.base].grade)){
        d.base=v.base;d.params=settings(v.params)
        if(GENRES.includes(v.genre))d.genre=v.genre
+     if(['auto','chroma','local','drunet','scunet_onnx'].includes(v.regionDetailEngine))d.regionDetailEngine=v.regionDetailEngine
        if(['full','subject','background'].includes(v.maskScope))d.maskScope=v.maskScope
        if(typeof v.maskVersion==='string')d.maskVersion=v.maskVersion
        // Server draft always wins. Align binding status to loaded d.base before considering local recovery.
@@ -165,7 +167,7 @@ function load(key,f,force){
 function persist(d,targetKey=editor?.key,toastFn=editor?.toast){
  if(!targetKey)return
  // Never overwrite local recovery data before the user decides; never persist region edits for unknown future schemas.
- const payload={base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion}
+ const payload={base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion,regionDetailEngine:d.regionDetailEngine||'auto'}
  if(!d.regionUnsupportedSchema){
    payload.regionsDraft=d.localRecoveryOffer?.objects?.length?d.localRecoveryOffer
      :(d.localRecoveryCandidate?.objects?.length?d.localRecoveryCandidate
@@ -208,6 +210,7 @@ function update(d,params,base=d.base,genre=d.genre,maskScope=d.maskScope,maskVer
  if(d.undo.length>40)d.undo.shift()
  d.redo=[];d.params=params;d.base=base;d.genre=genre;d.maskScope=maskScope;d.maskVersion=maskVersion;d.regions=nextRegions
  if(regionsChanged&&!opts.clean)d.regionsDirty=true
+ if(regionsChanged||baseChanged)d.regionDetailResult=null
  if(baseChanged){
    d.regionBinding=null;d.regionBindingKey='';d.regionBindingStatus='pending'
    d.localRecoveryCandidate=null;d.localRecoveryOffer=null
@@ -253,12 +256,21 @@ function sameMask(a,b){
 function sameRegions(a,b){
  return JSON.stringify(a||[])===JSON.stringify(b||[])
 }
+function sameDetailConfig(grade,d,genre){
+ const active=hasActiveDetailEdits(d.regions)
+ const wantEng=active?(d.regionDetailEngine||'auto'):'auto'
+ const haveEng=grade?.detailEngine||'auto'
+ const wantGenre=active?genre:null
+ const haveGenre=grade?.detailGenre||null
+ return haveEng===wantEng&&haveGenre===wantGenre
+}
 function current(d,f){
  const m=d.regions?.length?null:activeMask(d,f)
+ const genre=d.genre??editor?.state?.genre??'general'
  return grades(f).find(k=>{
   const g=f.versions[k].grade
   return (!d.params.straighten||g.rotationVersion===2)&&g.base===d.base&&sameMask(g.mask,m)&&
-    sameRegions(g.regions,d.regions)&&JSON.stringify(g.params)===JSON.stringify(d.params)
+    sameRegions(g.regions,d.regions)&&sameDetailConfig(g,d,genre)&&JSON.stringify(g.params)===JSON.stringify(d.params)
  })
 }
 const usePreferences=new Set()
@@ -338,7 +350,7 @@ function gradePage(opts){
  return `<div class="color-layout"><div class="color-main">
  <div class="toolbar">${btn('walk','‹','',`data-value="-1" aria-label="${esc(t('prevPhoto'))}"`)}<b class="ellipsis">${esc(f.name)}</b>${btn('walk','›','',`data-value="1" aria-label="${esc(t('nextPhoto'))}"`)}
  <div class="spacer"></div>${button('undo',t('undo'))}${button('redo',t('redo'))}${button('reset',t('reset'))}</div>
- <div class="color-view" id="colorView">
+ <div class="color-view ${d.regionMode&&d.regionZoom?'is-zoomed':''}" id="colorView" ${d.regionMode&&d.regionZoom?`data-zoom="${d.regionZoom}"`:''}>
  <canvas id="after"></canvas><canvas id="before"></canvas>
  <canvas id="regionMaskCanvas" ${d.regionMode&&d.regionShow!==false?'':'hidden'}></canvas>
  <svg id="regionLayer" preserveAspectRatio="xMidYMid meet" aria-label="${esc(t('regOverlayLabel'))}" ${d.regionMode?'':'hidden'}></svg>
@@ -404,9 +416,11 @@ function buttons(){
  const {d,f,btn,photo,state}=editor
  const v=current(d,f)
  const m=d.regions?.length?null:activeMask(d,f)
+ const genre=d.genre??state?.genre??'general'
  const waiting=state.jobs.some(j=>j.frame===f.id&&['running','queued'].includes(j.status)&&
-   j.grade?.base===d.base&&sameMask(j.grade?.mask,m)&&sameRegions(j.grade?.regions,d.regions)&&JSON.stringify(j.grade.params)===JSON.stringify(d.params))
- const canRender=hasAnyEdit(d.params)||hasActiveRegionEdits(d.regions)
+   j.grade?.base===d.base&&sameMask(j.grade?.mask,m)&&sameRegions(j.grade?.regions,d.regions)&&
+   sameDetailConfig(j.grade,d,genre)&&JSON.stringify(j.grade.params)===JSON.stringify(d.params))
+ const canRender=hasAnyEdit(d.params)||hasActiveRegionEdits(d.regions)||hasActiveDetailEdits(d.regions)
  $('#saveColor').innerHTML=v?`${btn('tone-choose',f.choice===v&&f.mark==='edit'?t('selectedDelivery'):t('chooseGradeAndMark'),'primary wide',`data-value="${v}"`)}
  <a class="wide" href="${photo(f,'master',v)}" download>${t('downloadTiff')}</a>`:
  btn('tone-save',waiting?t('renderingInQueue'):t('renderFullRes'),'primary wide',waiting||!canRender?'disabled':'')
@@ -504,11 +518,25 @@ async function ensureMaskAlpha(target){
  target.maskAlpha=alpha
  paint()
 }
-function gradedPixels({d,input,maskAlpha},params){
+function gradedPixels(target,params){
+ const {d,input,maskAlpha}=target
  const copy=new ImageData(new Uint8ClampedArray(input.data),input.width,input.height)
  const data=copy.data
  if(d.regions?.length){
   const activeRegions=previewRegionsWithPending(d.regions,d.regionReviews,d.regionPreviewPendingId,d.regionRevState||null)
+  let working=data
+  if(hasActiveDetailEdits(activeRegions)){
+   const pKey=target.key+':'+input.width+'x'+input.height+':'+d.base
+   if(target.cleanPreviewKey!==pKey||!target.cleanPreview8){
+    target.cleanPreview8=fastPreviewDenoise8(input.data,input.width,input.height)
+    target.cleanPreviewKey=pKey
+   }
+   const det=applyRegionDetailEdits(data,target.cleanPreview8,input.width,input.height,4,activeRegions,{
+    genre:d.genre??target.state?.genre??'general'
+   })
+   working=det.pixels
+   data.set(working)
+  }
   applyRegionEdits(data,input.width,input.height,4,activeRegions,hasTone(params)?params:null)
   return copy
  }
@@ -566,7 +594,7 @@ function paint(){
  }
  drawCurveGraph(d.params)
  paintRegionOverlay(editor)
- $('#colorHint').textContent=d.compare?t('hintCompare'):(hasAnyEdit(d.params)||hasActiveRegionEdits(d.regions))?t('hintPreview'):t('hintUnedited')
+ $('#colorHint').textContent=d.compare?t('hintCompare'):(hasAnyEdit(d.params)||hasActiveRegionEdits(d.regions)||hasActiveDetailEdits(d.regions))?t('hintPreview'):t('hintUnedited')
  buttons()
 }
 function divider(d){
@@ -1110,7 +1138,12 @@ async function toneCommand(op,value){
    }
    if(op==='save'&&(editor?.key!==startKey||editor?.d!==d||editor?.f?.id!==startFrame||d.base!==startBase))return
    if(op==='save'&&regions&&(d.regionRevState?.editorEpoch??0)!==startEpoch)return
-   const result=await action(op==='save'?'grade':'gradeBatch',{frame:startFrame,base:startBase,params:sentParams,...(mask&&{mask}),...(regions&&{regions})})
+   const result=await action(op==='save'?'grade':'gradeBatch',{
+     frame:startFrame,base:startBase,params:sentParams,
+     ...(mask&&{mask}),
+     ...(regions&&{regions}),
+     ...(regions&&hasActiveDetailEdits(regions)&&{detailEngine:d.regionDetailEngine||'auto',detailGenre:genre})
+   })
    if(result?.skipped?.length)return toast(t('masksSkipped',{n:result.skipped.length,m:result.matched}))
    return toast(t('queuedGrade'))
  }
