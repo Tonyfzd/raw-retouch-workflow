@@ -5,7 +5,7 @@ import {
 import { analyzeTone, matchReference } from './reference.js'
 import { toXmp, fromXmp, exportRecipe, parseRecipe, GENRES } from './xmp.js'
 import { t } from './i18n.js'
-import { assistantPanel, runAssistant, checkAssistant } from './assistant.js'
+import { assistantPanel, runAssistant, checkAssistant, assistantPreference, selectRoles } from './assistant.js'
 
 const $=s=>document.querySelector(s)
 const ASPECT_LABELS=['orig','3:2','16:9','4:5','1:1','4:3','2:3']
@@ -577,11 +577,13 @@ function mountEditor(){
 }
 function toneInput(el){
  if(!editor)return
+ if(assistantPreference(el))return
  const {d,render}=editor
  if(el.id==='colorSplit'){d.split=Number(el.value);divider(d);return}
  if(el.id==='base'){update(d,d.params,el.value);persist(d);render();return}
  if(el.id==='maskVersion'){update(d,d.params,d.base,d.genre,d.maskScope,el.value);persist(d);render();return}
  if(el.id==='refStrength'){
+   $('.review-result')?.remove()
    if(point!==el){
      point=el
      d.undo.push({base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion})
@@ -603,6 +605,7 @@ function toneInput(el){
  }
  const k=el.dataset.tone
  if(!k)return
+ $('.review-result')?.remove()
  if(point!==el){
    point=el
    d.undo.push({base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion})
@@ -631,20 +634,21 @@ async function toneCommand(op,value){
  const {f,d,render,toast,action,selected,input,ask}=editor
  const params=d.params
  if(op==='agentCheck')return checkAssistant(toast)
+ if(op==='recommend'||op==='swapRoles')return selectRoles(op==='swapRoles')
  if(op==='assist'){
-   const target=editor, mask=activeMask(d,f)
+   const target=editor, mask=activeMask(d,f), {base,maskScope,maskVersion}=d
    if(!input)return toast(t('waitBaseLoad'))
    if(mask&&!target.maskAlpha)return toast(t('missingGradeMask'))
    const result=await runAssistant(target,p=>assistantPreview(target,p))
-   if(!result||target!==editor||!$('#toneSource')||d.params!==params)return
-   d.assistantResult=result
-   if(JSON.stringify(result.params)===JSON.stringify(params)){render();return toast(t('assistUnchanged'))}
+   if(!result||editor?.key!==target.key||editor.d!==d||d.base!==base||d.maskScope!==maskScope||d.maskVersion!==maskVersion||!$('#toneSource')||d.params!==params)return
+   d.assistantResult={...result,base:d.base,scope:d.maskScope,mask:d.maskVersion}
+   if(JSON.stringify(result.params)===JSON.stringify(params)){editor.render();return editor.toast(t('assistUnchanged'))}
    update(d,result.params)
    persist(d)
-   render()
+   editor.render()
    if(!hasAnyEdit(d.params))return
-   await action('grade',{frame:f.id,base:d.base,params:d.params,...(mask&&{mask})})
-   return toast(t('queuedGrade'))
+   await editor.action('grade',{frame:f.id,base:d.base,params:d.params,...(mask&&{mask})})
+   return editor.toast(t('queuedGrade'))
  }
  if(op==='ref'){if(!input)return toast(t('waitBaseLoad'));return $('#refInput').click()}
  if(op==='skinGuard'){

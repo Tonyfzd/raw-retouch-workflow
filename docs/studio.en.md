@@ -125,9 +125,15 @@ On Windows or macOS, set `RETOUCH_PHOTOSHOP=1` (macOS auto-detects `/Application
 
 Select a frame and open the color editor. **Auto retouch** starts from the current adjustments, crop and scope. Check the full-size 16-bit candidate as the scan preview may differ from the developed image. Undo restores the draft. Delivery choices are unchanged.
 
-Local mode uses genre and brightness without a model. Codex receives a preview up to 640 pixels plus metrics. Antigravity receives only genre and metrics. Each external run requires confirmation and may consume quota. Reference import is local. Subsequent previews reflect any applied match.
+Editor and reviewer each offer Local, Codex vision, Antigravity vision and Antigravity stats. **Recommended** selects Antigravity vision as editor and Codex as reviewer. **Swap** exchanges roles. Neither button initiates a request. Both vision modes receive a preview or comparison up to 640 pixels plus genre and metrics. Stats mode receives only genre and metrics. Each external run requires confirmation and may consume quota. Reference import is local. Subsequent previews reflect any applied match.
 
-External modes require a signed-in CLI on PATH or trusted absolute paths in `SHIBARAW_CODEX_BIN` and `SHIBARAW_AGY_BIN`. Restart Studio after changes. **Check** verifies CLI options only. Errors and cancellations leave the draft unchanged. The MCP bridge is independent.
+External modes require a signed-in CLI on PATH or trusted absolute paths in `SHIBARAW_CODEX_BIN` and `SHIBARAW_AGY_BIN`. Restart Studio after changes. **Check** verifies CLI options or negotiates ACP image capabilities for Antigravity vision. An unsupported image session fails without falling back to statistics. The MCP bridge is independent.
+
+## Review and rollback (v2.2 preview)
+
+Choose a reviewer and a limit of one to three rounds. The editor proposes a grade once. Each reviewer compares the candidate with the retained preview and suggests the next adjustment. Only the winning parameters go to the full-resolution queue. If nothing improves, the draft is preserved. Open **Review details** to see the decisions.
+
+Both roles default to offline processing. Before review, Studio compares each RGB channel with the initial and retained previews. For new localized highlights or clipping it halves the proposed change up to four times, then keeps the earlier grade if needed. This check uses no external calls. Vision reviewers compare the retained version on the left with the candidate on the right. Pairwise decisions determine the winner. Scores are specific to each review. Check noise, highlights and detail at full resolution afterwards.
 
 ## Subject review and MCP
 

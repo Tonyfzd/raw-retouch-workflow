@@ -10,6 +10,8 @@ Cull a shoot, develop a selected RAW file, and compare the finished photo with t
 
 ## ShibaRAW desktop workspace
 
+**[v2.2 source preview](docs/studio.en.md#auto-retouch-v21-preview)** offers **Import reference** below the preview and **Auto retouch** with separate editor and reviewer choices. Processing defaults to offline. Codex vision and Antigravity vision or statistics require local CLIs and confirmation for each run. Restart older Studio servers. The packaged v2.0 RC3 does not include these changes.
+
 **[Desktop v2.0 RC3](desktop/README.md)** lets you select regions manually or apply light full-frame detail preservation when subject detection is inconclusive. On Windows, choose **Models & Runtime → Use CPU this session** for upcoming DRUNet and SCUNet jobs. Restart to restore automatic selection. In automatic mode the queue reports eligible retries on the CPU using the same model. Photo details distinguish embedded RAW previews, native development and DNG conversion and show preview and baseline dimensions. Missing JPEG quality tags appear as unknown. This candidate is under evaluation.
 
 [Edit FINE JPEGs](docs/studio.en.md#editing-fine-jpegs) · Cull, grade, apply genre-aware denoising and export separate photos without matching RAW files.
