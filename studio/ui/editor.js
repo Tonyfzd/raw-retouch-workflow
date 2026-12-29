@@ -5,6 +5,7 @@ import {
 import { analyzeTone, matchReference } from './reference.js'
 import { toXmp, fromXmp, exportRecipe, parseRecipe, GENRES } from './xmp.js'
 import { t } from './i18n.js'
+import { assistantPanel, runAssistant, checkAssistant } from './assistant.js'
 
 const $=s=>document.querySelector(s)
 const ASPECT_LABELS=['orig','3:2','16:9','4:5','1:1','4:3','2:3']
@@ -210,19 +211,24 @@ function gradePage(opts){
  <em id="colorHint">${t('loadingPreview')}</em></div>
  <div class="toolbar color-tools">${button('compare',icon('eye')+' '+t('beforeAfter'),d.compare?'active':'')}${button('clip',t('clipWarning'),d.clipping?'active':'')}
  <div class="spacer"></div>${button('copy',t('copyParams'))}${button('paste',t('pasteParams'))}</div>
+ <div class="master-strip" role="group" aria-label="${t('masterLooks')}">
+ <div class="color-history"><b>${t('masterLooks')}</b>${button('ref',icon(d.refAnalysis?'refresh':'plus')+t(d.refAnalysis?'replaceRef':'matchRef'),'ref-import')}
+ <input type="file" id="refInput" name="refInput" accept="image/jpeg,image/png,image/webp" hidden><span>${t('refFormats')}</span></div>
+ ${refControls}
+ <div class="color-history">${Object.entries(masterLooks).map(([k])=>button('master',t('master_'+k),'master-chip',k)).join('')}</div>
+ </div>
  <div class="preset-track">${Object.entries(presets).map(([k])=>button('preset',`<canvas width="144" height="91"></canvas><span>${t('preset_'+k)}</span>`,'look',k)).join('')}</div>
- <div class="color-history master-strip"><small>${t('masterLooks')}</small>${Object.entries(masterLooks).map(([k])=>button('master',t('master_'+k),'master-chip',k)).join('')}</div>
  ${!engines[base]?`<p class="color-note">${t('projectOnly')}</p>`:''}
  <p class="color-note">${f.versions[base]?t('gradePreviewFromBase'):t('gradePreviewFallback')}
  ${d.clipping?t('clipNote'):''}${t('nonDestructiveNote')}</p>
- <div class="color-history color-files">${button('ref',t('matchRef'))}${button('download',t('exportRecipe'))}${button('xmp',t('exportXmp'))}${button('upload',t('importRecipeXmp'))}<input type="file" id="recipeInput" name="recipeInput" accept=".json,.xmp,application/json,application/xml,text/xml" hidden><input type="file" id="refInput" name="refInput" accept="image/*" hidden><span>${noteText?esc(noteText):t('recipeMeta')}</span></div>
- ${refControls}
+ <div class="color-history color-files">${button('download',t('exportRecipe'))}${button('xmp',t('exportXmp'))}${button('upload',t('importRecipeXmp'))}<input type="file" id="recipeInput" name="recipeInput" accept=".json,.xmp,application/json,application/xml,text/xml" hidden><span>${noteText?esc(noteText):t('recipeMeta')}</span></div>
  <div class="color-history"><small>${t('styleProfiles')}</small>${button('saveProfile',t('saveProfile'))}${button('importBatchXmp',t('importBatchXmp'))}<input type="file" id="batchXmpInput" name="batchXmpInput" accept=".xmp,application/xml,text/xml" multiple hidden>
  ${(opts.state.profiles||[]).length?(opts.state.profiles||[]).map(p=>`<span class="chip">${button('applyProfile',esc(p.name),'',p.id)}${btn('tone-delProfile','×','icon',`data-value="${esc(p.id)}" aria-label="${esc(t('deleteProfileBtn',{name:p.name}))}"`)}</span>`).join(''):`<span>${t('noProfiles')}</span>`}</div>
  <div class="color-history"><small>${t('savedVersions')}</small>
  ${grades(f).length?grades(f).map(k=>button('restore',titleOf(f,k,engines)+(f.choice===k?' ✓':''),'',k)).join(''):`<span>${t('noSavedVersions')}</span>`}</div>
  </div><section class="color-panel">
  <div class="row base-row"><small>${t('baseLayer')}</small><select id="base" name="base" aria-label="${t('baseLayer')}">${options.map(k=>`<option value="${k}" ${base===k?'selected':''}>${esc(titleOf(f,k,engines))}</option>`).join('')}</select></div>
+ ${assistantPanel(d,button,esc)}
  <div class="quick-start">${button('auto',`<span class="ellipsis">${t('autoLight')}</span>`)}${button('myStyle',`<span class="ellipsis">${t('applyMyStyle')}</span>`)}</div>
  <div id="tasteInfo">${tasteSummaryHtml(genre)}</div>
  ${scopeHtml}
@@ -359,14 +365,11 @@ async function ensureMaskAlpha(target){
  target.maskAlpha=alpha
  paint()
 }
-function paint(){
- const after=$('#after'), before=$('#before')
- if(!after||!before||!editor?.input)return
- const {d,input,baseCanvas,maskAlpha}=editor
+function gradedPixels({d,input,maskAlpha},params){
  const copy=new ImageData(new Uint8ClampedArray(input.data),input.width,input.height)
  const data=copy.data
- if(hasTone(d.params)&&(d.maskScope==='full'||maskAlpha?.length===input.width*input.height)){
-  transform(data,4,d.params)
+ if(hasTone(params)&&(d.maskScope==='full'||maskAlpha?.length===input.width*input.height)){
+  transform(data,4,params)
   if(d.maskScope!=='full'){
    const src=input.data, subj=d.maskScope==='subject'
    for(let p=0,i=0;p<maskAlpha.length;p++,i+=4){
@@ -379,6 +382,22 @@ function paint(){
    }
   }
  }
+ return copy
+}
+function assistantPreview(target,params){
+ const src=document.createElement('canvas')
+ src.width=target.input.width;src.height=target.input.height
+ src.getContext('2d').putImageData(gradedPixels(target,params),0,0)
+ if(!hasCrop(params))return src
+ const crop=document.createElement('canvas')
+ renderGeometryCanvas(src,crop,params,false)
+ return crop
+}
+function paint(){
+ const after=$('#after'), before=$('#before')
+ if(!after||!before||!editor?.input)return
+ const {d,input,baseCanvas}=editor
+ const copy=gradedPixels(editor,d.params), data=copy.data
  histogram(data)
  if(d.clipping)for(let i=0;i<data.length;i+=4){
    const high=Math.max(data[i],data[i+1],data[i+2])
@@ -611,6 +630,22 @@ function blendPersonalClient(learned,auto){
 async function toneCommand(op,value){
  const {f,d,render,toast,action,selected,input,ask}=editor
  const params=d.params
+ if(op==='agentCheck')return checkAssistant(toast)
+ if(op==='assist'){
+   const target=editor, mask=activeMask(d,f)
+   if(!input)return toast(t('waitBaseLoad'))
+   if(mask&&!target.maskAlpha)return toast(t('missingGradeMask'))
+   const result=await runAssistant(target,p=>assistantPreview(target,p))
+   if(!result||target!==editor||!$('#toneSource')||d.params!==params)return
+   d.assistantResult=result
+   if(JSON.stringify(result.params)===JSON.stringify(params)){render();return toast(t('assistUnchanged'))}
+   update(d,result.params)
+   persist(d)
+   render()
+   if(!hasAnyEdit(d.params))return
+   await action('grade',{frame:f.id,base:d.base,params:d.params,...(mask&&{mask})})
+   return toast(t('queuedGrade'))
+ }
  if(op==='ref'){if(!input)return toast(t('waitBaseLoad'));return $('#refInput').click()}
  if(op==='skinGuard'){
    d.refSkinGuard=!d.refSkinGuard
