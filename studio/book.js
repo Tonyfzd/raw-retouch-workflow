@@ -4,9 +4,13 @@ import { dirname, join, parse, resolve } from 'node:path';
 import { genres } from './ui/genres.js';
 import { makePreference } from './ui/preference.js';
 import { settings, hasTone, hasCrop } from './ui/color.js';
-import { normalizeRegionList, hasActiveRegionEdits, REGION_SCHEMA, REGION_DEMO_SCHEMA } from './ui/regions.js';
+import { normalizeRegionList, hasActiveRegionEdits, isLockedObject, REGION_SCHEMA, REGION_DEMO_SCHEMA } from './ui/regions.js';
 import { hasActiveDetailEdits } from './ui/region-detail.js';
 import { normalizeBinding, REGION_DRAFT_SCHEMA } from './ui/region-safety.js';
+import {
+  MAX_TEMPLATE_COUNT, MAX_BURST_FRAMES, MAX_BURST_BATCHES, REGION_BURST_BATCH_SCHEMA,
+  normalizeRegionTemplate, canApplyFrameAuto, computeBurstSummary
+} from './ui/region-burst.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { canRetryOnnxCrash, executeInChildProcess, getOnnxExitDiag, isWindowsElectronRuntime, shouldIsolateOnnxJob } from './onnx-runner.js';
@@ -461,7 +465,49 @@ export class Book {
         this.data.rev=rev;
         throw error;
       }
+      if(a.op==='saveRegions'&&Array.isArray(p.burstBatches)){
+        let dirty=false;
+        for(const b of p.burstBatches){
+          if(b.rolledBack)continue;
+          const entry=b.frames?.find(fr=>Number(fr.frameId)===Number(f.id));
+          if(entry&&!entry.applied&&!entry.userCorrected){
+            entry.userCorrected=true;
+            entry.corrected=true;
+            b.summary=computeBurstSummary(b);
+            dirty=true;
+          }
+        }
+        if(dirty)this.save();
+      }
       return {regions:f.regions};
+    }else if(a.op==='saveRegionTemplate'){
+      const tpl=normalizeRegionTemplate(a.template);
+      if(!Array.isArray(p.regionTemplates))p.regionTemplates=[];
+      p.regionTemplates=[tpl,...p.regionTemplates.filter(x=>x.id!==tpl.id)].slice(0,MAX_TEMPLATE_COUNT);
+      result={template:tpl,regionTemplates:p.regionTemplates};
+    }else if(a.op==='deleteRegionTemplate'){
+      const tid=typeof a.templateId==='string'?a.templateId:'';
+      if(!tid)throw Error('模板 ID 无效 / Invalid template ID');
+      p.regionTemplates=(p.regionTemplates||[]).filter(x=>x.id!==tid);
+      result={regionTemplates:p.regionTemplates};
+    }else if(a.op==='saveBurstBatch'){
+      const b=a.batch;
+      if(!b||b.schema!==REGION_BURST_BATCH_SCHEMA||typeof b.id!=='string'||!b.id||!Array.isArray(b.frames)||b.frames.length>MAX_BURST_FRAMES){
+        throw Error('连拍复用批次格式无效 / Invalid burst batch');
+      }
+      const cleanFrames=b.frames.map(fr=>{
+        if(!fr||typeof fr!=='object'||Array.isArray(fr)||!Number.isInteger(Number(fr.frameId)))
+          throw Error('连拍复用批次帧记录无效 / Invalid burst frame entry');
+        const {previousDraft,...rest}=fr;
+        return rest;
+      });
+      const cleanBatch={...b,frames:cleanFrames};
+      if(!Array.isArray(p.burstBatches))p.burstBatches=[];
+      cleanBatch.summary=computeBurstSummary(cleanBatch);
+      p.burstBatches=[cleanBatch,...p.burstBatches.filter(x=>x.id!==cleanBatch.id)].slice(0,MAX_BURST_BATCHES);
+      result={batch:cleanBatch};
+    }else if(a.op==='burstOp'){
+      result=this.applyBurstOp(p,a);
     }else if(a.op==='rename'){
       const name=typeof a.name==='string'?a.name.trim().slice(0,80):'';
       if(!name)throw Error('请输入项目名称');
@@ -810,6 +856,188 @@ export class Book {
       this.save();
     }
   }
+  applyBurstFrameEntry(p,batch,entry,binding,bindingError=null){
+    if(!canApplyFrameAuto(entry))return {skipped:true};
+    const f=p.items.find(x=>x.id===Number(entry.frameId));
+    if(!f||!f.analysis)return {failed:true,error:'找不到目标照片 / Target frame missing'};
+    // Respect manual skip marks — never hijack photographer culling decisions.
+    if(f.mark==='skip'){
+      entry.userSkipped=true;
+      return {skipped:true};
+    }
+    if(bindingError||!binding?.baseSha256){
+      entry.failed=true;
+      entry.error=String(bindingError||'底图绑定校验失败，已跳过该帧 / Base binding verification failed').slice(0,200);
+      return {failed:true,error:entry.error};
+    }
+    if(entry.userCorrected){
+      return {skipped:true};
+    }
+    const base=(f.versions[f.choice]?.qa?.grade?.base??f.choice)||'original';
+    const baseVer=Object.hasOwn(f.versions,base)?f.versions[base]:f.versions.original;
+    if(!baseVer?.file)return {failed:true,error:'找不到已显影底图 / Missing developed base version'};
+    if(binding.baseVersion!==base){
+      entry.failed=true;
+      entry.error='底图版本在执行期间已切换，请重新生成方案 / Base version changed during apply';
+      return {failed:true,error:entry.error};
+    }
+    if(!entry.sourceSha256||!/^[a-f0-9]{64}$/i.test(entry.sourceSha256)){
+      entry.failed=true;
+      entry.error='缺少已显影底图指纹，请先显影并重新生成方案 / Missing planned developed-base fingerprint';
+      return {failed:true,error:entry.error};
+    }
+    // Idempotency: if this exact grade version already exists or is pending, do not duplicate!
+    const normRegs=normalizeRegionList(entry.objects||[]);
+    if(!normRegs.length)return {skipped:true};
+    const detailMeta=hasActiveDetailEdits(normRegs)?{detailGenre:Object.hasOwn(genres,p.genre)?p.genre:'general'}:{};
+    const grade={base,params:settings({}),regions:normRegs,...detailMeta};
+    const engine='grade-'+createHash('sha256').update(JSON.stringify(grade)).digest('hex').slice(0,16);
+    if(entry.applied&&entry.appliedGradeEngine===engine&&(f.versions[engine]||p.jobs.some(j=>j.frame===f.id&&j.engine===engine&&pending(j)))){
+      return {deduped:true};
+    }
+    try{
+      if(binding.baseSha256!==entry.sourceSha256){
+        throw Error('底图已变化，拒绝套用旧定位结果 / Base fingerprint changed');
+      }
+      const curRev=Number.isInteger(f.regions?.draftRev)?f.regions.draftRev:0;
+      if(!entry.touchedByBatch&&entry.planDraftRev!==undefined&&curRev!==entry.planDraftRev){
+        throw Error('目标照片草稿已手工修改，已跳过自动覆盖 / Draft edited since planning');
+      }
+      const nextDraft=nextRegionDraft(f.regions,{op:'saveRegions',objects:normRegs,binding});
+      if(!entry.touchedByBatch){
+        entry.previousDraft=f.regions?structuredClone(f.regions):null;
+        entry.draftRevBefore=curRev;
+        entry.touchedByBatch=true;
+      }
+      f.regions=nextDraft;
+      entry.draftRevAfter=nextDraft.draftRev;
+      entry.appliedGradeEngine=engine;
+      entry.applied=true;
+      entry.failed=false;
+      delete entry.error;
+      const beforeIds=new Set(p.jobs.map(j=>j.id));
+      if(!f.versions.original)this.enqueue(p,f,'version','original');
+      if(!f.versions[engine])this.enqueue(p,f,'version',engine,grade);
+      const newIds=p.jobs.filter(j=>!beforeIds.has(j.id)).map(j=>j.id);
+      if(newIds.length)entry.createdJobIds=[...(entry.createdJobIds||[]),...newIds];
+      return {applied:true,engine};
+    }catch(err){
+      entry.failed=true;
+      entry.error=String(err?.message||'Burst apply failed').slice(0,200);
+      return {failed:true,error:entry.error};
+    }
+  }
+  applyBurstOp(p,a){
+    const sub=a.burstOp;
+    const batches=Array.isArray(p.burstBatches)?p.burstBatches:[];
+    const batch=batches.find(b=>b.id===a.batchId);
+    if(!batch)throw Error('找不到连拍复用批次 / Burst batch not found');
+    const bindings=a.bindingsByFrame&&typeof a.bindingsByFrame==='object'?a.bindingsByFrame:{};
+    const bindingErrors=a.bindingErrorsByFrame&&typeof a.bindingErrorsByFrame==='object'?a.bindingErrorsByFrame:{};
+    let appliedCount=0, skippedCount=0, failedCount=0, conflictCount=0, restoredCount=0, cancelledJobs=0;
+    if(sub==='pilot'){
+      const repIds=(batch.representativeFrameIds||[]).slice(0,3).map(Number);
+      if(!repIds.length)throw Error('没有可试跑的代表帧 / No representative frames');
+      batch.pilotFrameIds=repIds;
+      for(const fid of repIds){
+        const entry=batch.frames.find(x=>Number(x.frameId)===fid);
+        if(!entry)continue;
+        if(entry.applied){skippedCount++;continue;}
+        const r=this.applyBurstFrameEntry(p,batch,entry,bindings[fid]||null,bindingErrors[fid]||null);
+        if(r.applied)appliedCount++;
+        else if(r.failed)failedCount++;
+        else skippedCount++;
+      }
+    }else if(sub==='confirmPilot'){
+      if(!Array.isArray(batch.pilotFrameIds)||!batch.pilotFrameIds.length){
+        throw Error('请先试跑 3 张代表图 / Run the 3-frame pilot first');
+      }
+      const hasPilotSuccess=batch.pilotFrameIds.some(fid=>
+        batch.frames.some(fr=>Number(fr.frameId)===Number(fid)&&(fr.applied||fr.corrected))
+      );
+      if(!hasPilotSuccess){
+        throw Error('代表图均未成功套用，请先修复或换选样片 / No pilot frame succeeded');
+      }
+      batch.pilotConfirmed=true;
+    }else if(sub==='remaining'){
+      if(batch.pilotConfirmed!==true){
+        throw Error('请先确认代表图试跑结果 / Confirm pilot frames before applying remaining');
+      }
+      for(const entry of batch.frames){
+        if(entry.applied||entry.userSkipped||!canApplyFrameAuto(entry)){
+          if(!entry.applied)skippedCount++;
+          continue;
+        }
+        const r=this.applyBurstFrameEntry(p,batch,entry,bindings[entry.frameId]||null,bindingErrors[entry.frameId]||null);
+        if(r.applied)appliedCount++;
+        else if(r.failed)failedCount++;
+        else skippedCount++;
+      }
+    }else if(sub==='retryFailed'){
+      for(const entry of batch.frames){
+        if(!entry.failed)continue;
+        if(!canApplyFrameAuto(entry)){skippedCount++;continue;}
+        const r=this.applyBurstFrameEntry(p,batch,entry,bindings[entry.frameId]||null,bindingErrors[entry.frameId]||null);
+        if(r.applied)appliedCount++;
+        else if(r.failed)failedCount++;
+        else skippedCount++;
+      }
+    }else if(sub==='skipFrame'){
+      const entry=batch.frames.find(x=>Number(x.frameId)===Number(a.frameId));
+      if(!entry)throw Error('批次中未找到该照片 / Frame not in batch');
+      entry.userSkipped=Boolean(a.skip);
+    }else if(sub==='correctFrame'){
+      const entry=batch.frames.find(x=>Number(x.frameId)===Number(a.frameId));
+      if(!entry)throw Error('批次中未找到该照片 / Frame not in batch');
+      const norm=normalizeRegionList(a.objects||[]);
+      entry.objects=norm;
+      entry.corrected=true;
+      entry.applied=false;
+      delete entry.appliedGradeEngine;
+      entry.failed=false;
+      entry.maskSource='manual';
+      delete entry.error;
+      entry.previewPolygons=norm.map(o=>({id:o.id,name:o.name,locked:isLockedObject(o),polygons:o.polygons||[]}));
+    }else if(sub==='rollback'){
+      for(const entry of batch.frames){
+        const owned=new Set(Array.isArray(entry.createdJobIds)?entry.createdJobIds:[]);
+        if(owned.size){
+          for(const j of p.jobs){
+            if(owned.has(j.id)&&['queued','blocked'].includes(j.status)){
+              j.status='cancelled';
+              cancelledJobs++;
+            }
+          }
+        }
+        if(entry.touchedByBatch){
+          const f=p.items.find(x=>x.id===Number(entry.frameId));
+          if(f){
+            if(Number.isInteger(entry.draftRevAfter)&&f.regions?.draftRev===entry.draftRevAfter){
+              if(entry.previousDraft)f.regions=structuredClone(entry.previousDraft);
+              else delete f.regions;
+              restoredCount++;
+            }else if(entry.applied){
+              conflictCount++;
+            }
+          }
+        }
+        entry.applied=false;
+        entry.touchedByBatch=false;
+        delete entry.appliedGradeEngine;
+        delete entry.createdJobIds;
+        delete entry.draftRevBefore;
+        delete entry.draftRevAfter;
+        delete entry.previousDraft;
+      }
+      batch.pilotConfirmed=false;
+      batch.pilotFrameIds=[];
+      batch.rolledBack=true;
+    }else{
+      throw Error('未知的连拍复用操作 / Unknown burst operation');
+    }
+    batch.summary=computeBurstSummary(batch);
+    return {batch,appliedCount,skippedCount,failedCount,conflictCount,restoredCount,cancelledJobs};
+  }
   view(p){
     const projects=this.data.projects.map(x=>{
       const meta=normalizeProjectMeta(x.meta);
@@ -836,6 +1064,10 @@ export class Book {
       if(frame&&eligible(frame,j)&&bases.get(frame.id)===j.id)j.canRecover=true;
       return j;
     });
-    return {projects,paused,rev,items,jobs,id:p.id,genre:p.genre??'general',name:p.name,meta:normalizeProjectMeta(p.meta),batches:p.batches,sidecars:p.sidecars??[],archives:p.archives??[],lastWorkflow:p.lastWorkflow??null,anomalies:detectAnomalies(p),inventory:this.inventory(p),cache:this.cacheStats(p)};
+    const burstBatches=(p.burstBatches||[]).map(b=>({
+      ...b,
+      frames:(b.frames||[]).map(({previousDraft,...fr})=>fr)
+    }));
+    return {projects,paused,rev,items,jobs,id:p.id,genre:p.genre??'general',name:p.name,meta:normalizeProjectMeta(p.meta),batches:p.batches,sidecars:p.sidecars??[],archives:p.archives??[],regionTemplates:p.regionTemplates??[],burstBatches,lastWorkflow:p.lastWorkflow??null,anomalies:detectAnomalies(p),inventory:this.inventory(p),cache:this.cacheStats(p)};
   }
 }

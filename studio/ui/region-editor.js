@@ -20,6 +20,7 @@ import {
   quarantineStaleReview, markReviewsStale, recordAcceptedParamsRev,
   renderObjectReviewCard, reviewStatusBadge
 } from './region-review.js';
+import { openBurstDialog } from './region-burst-panel.js';
 
 export const REGION_COLORS = ['#ffbd75', '#a8f6cc', '#aac5ff', '#ffb2dc', '#ebee8e', '#9de5f0'];
 export const REGION_LOCAL_SLIDERS = [
@@ -450,6 +451,10 @@ export function regionPanelHtml(d,f,state,btn,esc){
       ${btn('reg-assist',t('regAssistBtn'),'wide-half',list.length&&!unsupported?'':'disabled')}
       ${safeCount&&!unsupported?btn('reg-applyAllSafe',t('regApplyAllSafe',{n:safeCount}),'primary wide-half'):''}
       ${btn('reg-save',t('regSaveDraft'),'wide-half',(list.length||f.regions)&&!unsupported?'':'disabled')}
+    </div>
+    <div class="row region-assist-bar">
+      ${btn('reg-saveTemplate',t('regBurstSaveTpl'),'wide-half',list.length&&!unsupported?'':'disabled')}
+      ${btn('reg-openBurst',t('regBurstOpenBtn'),'wide-half',unsupported?'disabled':'')}
     </div>
     <div class="region-agent-bar">
       <div class="row reg-agent-selects">
@@ -1002,8 +1007,8 @@ export async function handleRegionCommand(op,value,editor,helpers){
     render();
     return;
   }
-  if(d.regionUnsupportedSchema&&!['exportJson','toggleShow','select'].includes(op)){
-    return toast(t('regUnsupportedSchema',{schema:d.regionUnsupportedSchema}));
+  if((d.regionUnsupportedSchema||f?.regions?.unsupportedSchema)&&!['exportJson','toggleShow','select'].includes(op)){
+    return toast(t('regUnsupportedSchema',{schema:d.regionUnsupportedSchema||f?.regions?.schema}));
   }
   if(op==='detailPreset'){
     const preset=Object.hasOwn(DETAIL_PRESETS,value)?DETAIL_PRESETS[value]:null;
@@ -1150,6 +1155,40 @@ export async function handleRegionCommand(op,value,editor,helpers){
     a.click();
     setTimeout(()=>URL.revokeObjectURL(a.href),10000);
     return;
+  }
+  if(op==='saveTemplate'){
+    if(!d.regions?.length)return toast(t('regEmptyExport'));
+    if(d.regionBindingStatus==='mismatch')return toast(t('regImportMismatchBlock'));
+    const startKey=editor.key, startFrame=f.id, startBase=d.base, startEpoch=d.regionRevState?.editorEpoch??0;
+    const rawName=await ask(t('regBurstTplNamePrompt'),t('regBurstTplDefaultName'),48);
+    if(!rawName||!rawName.trim())return;
+    if(!isSameRegionTarget(editor,helpers,startKey,startFrame,startBase,startEpoch))return;
+    const res=await fetch('/region-burst-template?id='+encodeURIComponent(id),{
+      method:'POST',
+      headers:{'Content-Type':'application/json','X-Studio':'local'},
+      body:JSON.stringify({
+        frame:Number(startFrame),
+        version:startBase,
+        expectedBaseSha256:d.regionBinding?.baseSha256||undefined,
+        name:rawName.trim(),
+        genre:d.genre??editor.state?.genre??'general',
+        includeNoteText:false,
+        objects:d.regions
+      })
+    });
+    let data=null;
+    try{data=await res.json();}catch{}
+    if(!isSameRegionTarget(editor,helpers,startKey,startFrame,startBase,startEpoch))return;
+    if(!res.ok)throw Error(data?.error||t('reqFailed'));
+    await editor.refreshState?.();
+    return toast(t('regBurstTplSaved',{name:data?.template?.name||rawName.trim(),n:data?.template?.objects?.length||0}));
+  }
+  if(op==='openBurst'){
+    return openBurstDialog({
+      id,f,d,state:editor.state,getState:editor.getState,toast,render,
+      jumpToFrame:editor.jumpToFrame,
+      refreshState:editor.refreshState
+    });
   }
   if(op==='save'){
     if(d.regionBindingStatus==='mismatch')return toast(t('regImportMismatchBlock'));

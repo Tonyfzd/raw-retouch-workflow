@@ -32,7 +32,11 @@ import {
   DETAIL_PRESETS, hasActiveDetailEdits, detectRegionOverlaps,
   measureRegionDetailQa, applyRegionDetailEdits
 } from './ui/region-detail.js';
-import { isLockedObject, hasCheckNote, hasPreserveNote, hasAdjustNote } from './ui/regions.js';
+import {
+  createRegionTemplate, normalizeRegionTemplate, MAX_BURST_FRAMES
+} from './ui/region-burst.js';
+import { extractAnchorFeatures, planBurstReuse, BURST_MODEL_ID } from './region-burst.js';
+import { isLockedObject, hasCheckNote, hasPreserveNote, hasAdjustNote, normalizeRegionList } from './ui/regions.js';
 import { genres } from './ui/genres.js';
 import { chromaGuidedDenoise16 } from '../src/chroma-guided.js';
 import { hash } from './process.js';
@@ -54,6 +58,7 @@ function revealFolder(dir){
 
 let activeFolderPick = null;
 let detailAnalyzeQueue = Promise.resolve();
+let burstQueue = Promise.resolve();
 function pickLocalFolder(){
   if(activeFolderPick)return activeFolderPick;
   activeFolderPick=new Promise((ok,fail)=>{
@@ -192,7 +197,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         res.setHeader('Content-Type','text/javascript; charset=utf-8');
         return res.end(await readFile(join(import.meta.dirname,path.slice(1))));
       }
-      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/assistant.js','/preference.js','/regions.js','/region-safety.js','/region-detail.js','/region-editor.js','/region-review.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/delivery.js','/brands.js','/xmp.js','/quad.js','/source.js','/cull-preview.js'].includes(path)){
+      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/assistant.js','/preference.js','/regions.js','/region-safety.js','/region-detail.js','/region-burst.js','/region-burst-panel.js','/region-editor.js','/region-review.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/delivery.js','/brands.js','/xmp.js','/quad.js','/source.js','/cull-preview.js'].includes(path)){
         res.setHeader('Content-Type',(path==='/'?'text/html':path.endsWith('.css')?'text/css':'text/javascript')+'; charset=utf-8');
         return res.end(await readFile(join(ui,path==='/'?'index.htm':path.slice(1))));
       }
@@ -350,6 +355,149 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         }
       }
       if(req.method!=='POST'||req.headers['x-studio']!=='local'||req.headers.origin!=='http://'+host)throw Error('Invalid local action');
+      if(path==='/region-burst-template'||path==='/region-burst-plan'||path==='/region-burst-apply'){
+        if(!p)throw Error('请先选择项目');
+        const payload=await body(req);
+        if(path==='/region-burst-template'){
+          book.assertEditable(p);
+          const f=p.items.find(x=>x.id===Number(payload.frame));
+          if(!f)throw Error('无此图像');
+          const binding=await buildServerBinding(p,f,payload.version);
+          checkExpectedHash(binding,payload.expectedBaseSha256);
+          if(!Array.isArray(payload.objects)||!payload.objects.length){
+            throw Error('请先创建至少一个局部对象 / Create at least one region first');
+          }
+          const normObjs=normalizeRegionList(payload.objects);
+          const ver=f.versions[payload.version];
+          const runTpl=async()=>{
+            const signatures=await extractAnchorFeatures(ver.file,normObjs);
+            const genre=payload.genre!==undefined&&Object.hasOwn(genres,payload.genre)?payload.genre:(Object.hasOwn(genres,p.genre)?p.genre:'general');
+            const tpl=createRegionTemplate({
+              id:randomUUID(),
+              name:payload.name,
+              objects:normObjs,
+              signatures,
+              genre,
+              includeNoteText:payload.includeNoteText===true
+            });
+            const saved=book.action(p,{op:'saveRegionTemplate',template:tpl});
+            return {template:saved.template,regionTemplates:saved.regionTemplates,binding};
+          };
+          const pr=burstQueue.then(runTpl,runTpl);
+          burstQueue=pr.catch(()=>{});
+          return send(res,await pr);
+        }
+        if(path==='/region-burst-plan'){
+          book.assertEditable(p);
+          const tpl=(p.regionTemplates||[]).find(x=>x.id===payload.templateId);
+          if(!tpl)throw Error('找不到连拍模板 / Burst template not found');
+          const anchorF=p.items.find(x=>x.id===Number(payload.anchorFrame));
+          if(!anchorF)throw Error('找不到样片 / Anchor frame not found');
+          const anchorVerKey=typeof payload.anchorVersion==='string'?payload.anchorVersion:(anchorF.choice||'original');
+          const anchorBinding=await buildServerBinding(p,anchorF,anchorVerKey);
+          checkExpectedHash(anchorBinding,payload.expectedBaseSha256);
+          if(!Array.isArray(payload.targetFrames)||!payload.targetFrames.length){
+            throw Error('请至少选择一张目标照片 / Select at least one target frame');
+          }
+          if(payload.targetFrames.length>MAX_BURST_FRAMES){
+            throw Error(`单次连拍复用最多支持 ${MAX_BURST_FRAMES} 张 / Max ${MAX_BURST_FRAMES} frames per batch`);
+          }
+          const dedupedIds=[...new Set(payload.targetFrames.map(Number).filter(n=>Number.isInteger(n)&&n>0&&n!==anchorF.id))];
+          const runPlan=async()=>{
+            const targetList=[];
+            for(const fid of dedupedIds){
+              const tf=p.items.find(x=>x.id===fid);
+              if(!tf||!tf.analysis)continue;
+              const tBase=(tf.versions[tf.choice]?.qa?.grade?.base??tf.choice)||'original';
+              const tVer=Object.hasOwn(tf.versions,tBase)?tf.versions[tBase]:tf.versions.original;
+              const file=tVer?.file||tf.preview;
+              if(!file)continue;
+              const sourceSha256=tVer?.file?await hash(tVer.file):null;
+              const subKey=!tVer?.qa?.cropped?Object.keys(tf.versions).findLast(k=>tf.versions[k]?.qa?.subject&&tf.versions[k]?.file):null;
+              targetList.push({
+                id:tf.id,name:tf.name,file,preview:tf.preview,sourceSha256,
+                planDraftRev:Number.isInteger(tf.regions?.draftRev)?tf.regions.draftRev:0,
+                userSkipped:tf.mark==='skip',
+                subjectMaskPath:subKey?join(dirname(tf.versions[subKey].file),'subject.png'):null
+              });
+            }
+            if(!targetList.length)throw Error('没有可用的目标照片 / No eligible target frames');
+            const normTpl=normalizeRegionTemplate(tpl);
+            const needFallback=Boolean(!normTpl.sceneSignature||normTpl.objects.some(o=>!o.signature));
+            const anchorRegions=needFallback&&anchorF.regions?.objects?.length?anchorF.regions.objects:[];
+            const batch=await planBurstReuse({
+              template:normTpl,
+              anchorFrame:{
+                id:anchorF.id,
+                name:anchorF.name,
+                file:anchorF.versions[anchorVerKey].file,
+                baseSha256:anchorBinding.baseSha256,
+                regions:anchorRegions
+              },
+              targetFrames:targetList
+            });
+            if(!batch.model)batch.model=BURST_MODEL_ID;
+            book.action(p,{op:'saveBurstBatch',batch});
+            return {batch};
+          };
+          const pr=burstQueue.then(runPlan,runPlan);
+          burstQueue=pr.catch(()=>{});
+          return send(res,await pr);
+        }
+        // /region-burst-apply
+        const opName=payload.op;
+        const allowedOps=['pilot','confirmPilot','remaining','retryFailed','skipFrame','correctFrame','rollback'];
+        if(typeof opName!=='string'||!allowedOps.includes(opName)){
+          throw Error('无效的连拍复用操作 / Invalid burst operation');
+        }
+        const runApply=async()=>{
+          const batch=(p.burstBatches||[]).find(b=>b.id===payload.batchId);
+          if(!batch)throw Error('找不到连拍复用批次 / Burst batch not found');
+          const bindingsByFrame={};
+          const bindingErrorsByFrame={};
+          if(['pilot','remaining','retryFailed'].includes(opName)){
+            const fids=opName==='pilot'
+              ?(batch.representativeFrameIds||[]).slice(0,3)
+              :(batch.frames||[]).filter(fr=>opName==='retryFailed'?fr.failed:!fr.applied).map(fr=>fr.frameId);
+            for(const fid of fids){
+              const tf=p.items.find(x=>x.id===Number(fid));
+              if(!tf){bindingErrorsByFrame[fid]='找不到目标照片 / Target frame missing';continue;}
+              const tBase=(tf.versions[tf.choice]?.qa?.grade?.base??tf.choice)||'original';
+              const baseKey=Object.hasOwn(tf.versions,tBase)?tBase:'original';
+              if(!tf.versions[baseKey]?.file){
+                bindingErrorsByFrame[tf.id]='找不到已显影底图 / Missing developed base version';
+                continue;
+              }
+              try{
+                bindingsByFrame[tf.id]=await buildServerBinding(p,tf,baseKey);
+              }catch(err){
+                bindingErrorsByFrame[tf.id]=String(err?.message||'Base binding verification failed').replace(/[A-Za-z]:[\\/][^\s"'<>|*?]+/g,'[path]').slice(0,180);
+              }
+            }
+          }
+          const out=book.action(p,{
+            op:'burstOp',
+            burstOp:opName,
+            batchId:payload.batchId,
+            frameId:payload.frameId,
+            skip:payload.skip,
+            objects:payload.objects,
+            bindingsByFrame,
+            bindingErrorsByFrame
+          });
+          if(out?.appliedCount>0)void book.drain();
+          return {
+            ...out,
+            batch:{
+              ...out.batch,
+              frames:(out.batch.frames||[]).map(({previousDraft,...fr})=>fr)
+            }
+          };
+        };
+        const pr=burstQueue.then(runApply,runApply);
+        burstQueue=pr.catch(()=>{});
+        return send(res,await pr);
+      }
       if(path==='/grade-agent'){
         const controller=new AbortController();
         res.once('close',()=>controller.abort());
@@ -700,6 +848,9 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         revealFolder(dir);
       }else {
         if(!q('id'))throw Error('请先选择项目');
+        if(['saveBurstBatch','burstOp','saveRegionTemplate'].includes(a.op)){
+          throw Error('请使用专用连拍复用接口 / Use dedicated burst endpoints');
+        }
         if(['saveRegions','clearRegions','restoreRegions'].includes(a.op)){
           let binding=null;
           if(a.op!=='restoreRegions'&&a.baseVersion!==undefined){
