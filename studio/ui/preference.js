@@ -122,10 +122,23 @@ export function comparePreference(d,genre,render,toast,summary){
  const dlg=document.createElement('dialog')
  dlg.className='preference-dialog'
  dlg.setAttribute('aria-labelledby','prefHeading')
- dlg.innerHTML=`<h2 id="prefHeading">${t('prefCompare')}</h2><p>${t('prefHelp',{genre})}</p>
-   <div class="preference-pair"></div>
-   ${closest===null?'':`<details><summary>${t('prefShow')}</summary><p>${t('prefClosest',{look:options[closest].label})}</p></details>`}
-   <button class="pref-close">${t('cancel')}</button>`
+ const make=(tag,text,attrs)=>{
+   const el=document.createElement(tag)
+   if(attrs)for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v)
+   if(text!=null)el.textContent=text
+   return el
+ }
+ dlg.append(
+   make('h2',t('prefCompare'),{id:'prefHeading'}),
+   make('p',t('prefHelp',{genre})),
+   make('div',null,{class:'preference-pair'})
+ )
+ if(closest!==null){
+   const details=make('details')
+   details.append(make('summary',t('prefShow')),make('p',t('prefClosest',{look:options[closest].label})))
+   dlg.append(details)
+ }
+ dlg.append(make('button',t('cancel'),{class:'pref-close'}))
  const selected=[current===0?1:0,current],panels=[]
  function refresh(side){
    const select=panels[side].querySelector('select')

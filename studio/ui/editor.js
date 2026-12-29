@@ -5,22 +5,13 @@ import {
 import { analyzeTone, matchReference } from './reference.js'
 import { toXmp, fromXmp, exportRecipe, parseRecipe, GENRES } from './xmp.js'
 import { t } from './i18n.js'
-import { assistantPanel, runAssistant, checkAssistant, assistantPreference, selectRoles, highlightRisk, shadowRisk } from './assistant.js'
+import { assistantPanel, runAssistant, checkAssistant, assistantPreference, selectRoles, highlightRisk, shadowRisk, ASPECT_LABELS, formatControl as fmt } from './assistant.js'
 import { comparePreference, personalize } from './preference.js'
 
 const $=s=>document.querySelector(s)
-const ASPECT_LABELS=['orig','3:2','16:9','4:5','1:1','4:3','2:3']
 const BAND_SWATCHES={
   red:'#e05252',orange:'#e88b3a',yellow:'#e2c946',green:'#59b86b',
   cyan:'#48b8c4',blue:'#4b84e6',purple:'#8e62e3',magenta:'#d85cb4'
-}
-const fmt=(k,v)=>{
-  if(k==='exposure')return (v>0?'+':'')+(v/100).toFixed(2)+' EV'
-  if(k==='straighten')return (v>0?'+':'')+(v/10).toFixed(1)+'°'
-  if(k==='cropZoom')return v+'%'
-  if(k==='shadowHue'||k==='highlightHue')return v+'°'
-  if(k==='cropAspect')return v===0?t('aspectOrig'):ASPECT_LABELS[v]
-  return (v>0?'+':'')+v
 }
 const drafts=new Map()
 const maskCache=new Map()

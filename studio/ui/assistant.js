@@ -3,6 +3,16 @@ import {genres} from './genres.js'
 import {personalize,preferenceGain,reviewStyle} from './preference.js'
 import {t,getLang} from './i18n.js'
 
+export const ASPECT_LABELS=['orig','3:2','16:9','4:5','1:1','4:3','2:3']
+export function formatControl(k,v){
+ if(k==='exposure')return (v>0?'+':'')+(v/100).toFixed(2)+' EV'
+ if(k==='straighten')return (v>0?'+':'')+(v/10).toFixed(1)+'°'
+ if(k==='cropZoom')return v+'%'
+ if(k==='shadowHue'||k==='highlightHue')return v+'°'
+ if(k==='cropAspect')return v===0?t('aspectOrig'):ASPECT_LABELS[v]
+ return (v>0?'+':'')+v
+}
+
 const labels=()=>({local:t('assistLocal'),codex:'Codex · '+t('assistVision'),agyVision:'Antigravity · '+t('assistVision'),agy:'Antigravity · '+t('assistStats')})
 const vision=id=>id==='codex'||id==='agyVision'
 const $=s=>document.querySelector(s)
@@ -24,7 +34,7 @@ function providerSelect(id,label,value){
 function reviewDetails(result){
  return (result.decisions||[]).map(({n,params})=>{
    const controls=Object.entries(params).filter(([,v])=>v).map(([k,v])=>
-     `<span data-control="${k}">${t('tone_'+k)} <data value="${v}">${v}</data></span>`)
+     `<span data-control="${k}">${t('tone_'+k)} <data value="${v}">${formatControl(k,v)}</data></span>`)
    return `<details class="review-params" data-round="${n}"><summary>${t('assistParams',{n})}</summary>${controls.join('')||t('prefNeutral')}</details>`
  }).join('')
 }

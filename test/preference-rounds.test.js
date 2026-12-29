@@ -3,8 +3,36 @@ import assert from 'node:assert/strict'
 import sharp from 'sharp'
 import {settings} from '../studio/ui/color.js'
 import {personalize,reviewStyle} from '../studio/ui/preference.js'
-import {optimize,shadowRisk,decidePair} from '../studio/ui/assistant.js'
+import {assistantPanel,optimize,shadowRisk,decidePair} from '../studio/ui/assistant.js'
 import {createGradeAgent} from '../studio/agent-grade.js'
+
+test('assistantPanel formats control values while preserving raw data.value', () => {
+  const params = { exposure: 15, contrast: -12 }
+  const d = {
+    base: 'raw-1',
+    maskScope: 'full',
+    maskVersion: 1,
+    params,
+    assistantResult: {
+      base: 'raw-1',
+      scope: 'full',
+      mask: 1,
+      params,
+      summary: 'Balanced',
+      editor: 'local',
+      reviewer: 'local',
+      history: ['Local review'],
+      decisions: [
+        { n: 1, params: { exposure: 15, contrast: -12 } },
+        { n: 2, params: { exposure: -15 } }
+      ]
+    }
+  }
+  const html = assistantPanel(d, (id, label) => `<button data-id="${id}">${label}</button>`, s => String(s ?? ''))
+  assert.match(html, /<data value="15">\+0\.15 EV<\/data>/)
+  assert.match(html, /<data value="-15">-0\.15 EV<\/data>/)
+  assert.match(html, /<data value="-12">-12<\/data>/)
+})
 
 const preferences={count:3,targets:{temperature:{value:-24,n:3},saturation:{value:-16,n:3}}}
 const stats={mean:92,blackPct:0,whitePct:0,contrast:36,saturation:30}
