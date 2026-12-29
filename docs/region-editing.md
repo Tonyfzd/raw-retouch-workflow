@@ -2,9 +2,9 @@
 
 [开发路线图](roadmap.md) · [离线标注原型](prototypes/region-notes.html) · [工作台指南](studio.md)
 
-**适用范围**　以下操作以开发分支 `feature/v2.6.1-region-safety` 为准（`v2.6.1` 源码与自动化回归已完成，Windows 新包验收待执行）。v2.4 Beta 至 v2.6.1 表示功能里程碑。当前根包与桌面包元数据仍为 `2.4.0-alpha.2`，此前打包的同名程序可能没有新功能。请在调色页检查是否有「多对象局部」入口。
+**适用版本**　[v2.9.0-rc.1](https://github.com/Tonyfzd/raw-retouch-workflow/releases/tag/v2.9.0-rc.1) Windows 预发布版。进入「调色工作室 → 多对象局部」，即可分别标注、调整和保护画面中的对象。下文按功能加入的版本组织。
 
-**English summary.** The development branch supports independent selections, notes, review decisions per object, and `v2.6.1` source safety (import preflight, base fingerprint binding, stale async-result isolation, atomic draft recovery, and read-only unknown-schema protection). Windows candidate packaging verification remains pending. Download the [offline demo](prototypes/region-notes.html) and open it locally; it exports annotations without running AI. Import the JSON on the same photo and verify alignment before editing. `v2.7–v2.9` cover local noise reduction, burst transfer, and Adobe handoff as future plans, not release dates.
+**English summary.** Open **Color Studio → Local Regions** to select subjects and add notes. You can lock pixels, review adjustments independently and reuse edits across a burst. The [offline demo](prototypes/region-notes.html) exports notes only. Import them on the same frame, check alignment and confirm before applying.
 
 ## 从一张照片开始
 
@@ -24,11 +24,11 @@
 | 03 编号 | 放大后单独套索 | 锁定不改「保持字形和颜色」 | 与同一底图的锁定区逐像素比对 |
 | 04 尾烟 | 多个断开的选区 | 只检查「检查高光截断」 | 不生成该对象的调色动作 |
 
-「保留细节」限制部分参数幅度，不能保证像素完全相同。「只检查」不主动修改像素，其他对象的调色仍可能覆盖此区域。要求完全不变时用「锁定不改」。当前局部参数以色调和色彩为主，独立区域降噪、锐化和跨图追踪见后续规划。
+「保留细节」限制部分参数幅度，不能保证像素完全相同。「只检查」不主动修改像素，其他对象的调色仍可能覆盖此区域。要求完全不变时用「锁定不改」。需要处理暗部颗粒时，在局部降噪面板对比平坦区和细节区。
 
 ### 离线原型和工作台如何衔接
 
-打开 HTML，用示例图或自己的 JPEG、PNG、WebP 试画，支持框选、套索、合并、多条要求及撤销。保存 JSON 后，在工作台的**同一张、同构图、同方向**照片上使用「导入标注单」。先导出当前草稿，导入会替换当前对象列表。换图、刷新或关闭原型前先保存。
+打开 HTML，用示例图或自己的 JPEG、PNG、WebP 试画，支持框选、套索、合并、多条要求及撤销。保存 JSON 后，在工作台的**同一张、同构图、同方向**照片上使用「导入标注单」。先导出当前草稿，再在导入预检中选择替换或合并副本。换图、刷新或关闭原型前先保存。
 
 原型不联网、不调用模型、不修改照片。标注单保存对象名称、要求和归一化坐标，不打包原图或本机路径。自由文字可能含个人信息。工作台导出的共享 JSON 仍保持白名单脱敏（不含源路径、`binding`、`baseSha256`、`draftRev`、`previous`）。从 `v2.6.1` 起，导入将先打开「导入标注预检」弹窗（展示旧/新/结果对象数、叠层预览与差异原因，支持取消、替换、合并副本）：项目内草稿通过 `projectId`、`frameId`、`baseVersion`、`baseSha256`、`orientation`、`canvas` 与几何参数校验底图身份，不匹配时拦截；缺少本机身份的旧版或原型 JSON 标为「来源未确认」，需人工勾选对齐确认后方可执行。
 
@@ -40,13 +40,13 @@
 | v2.6.1 · `27725f6` | 底图指纹绑定与导入预检、修订快照与过期异步隔离、CAS 并发保存与单层 `previous` 恢复、未知新版只读保护、HTTP 测试清理修复 | [安全核心](../studio/ui/region-safety.js) · [评审隔离](../studio/ui/region-review.js) · [存储](../studio/book.js) · [服务](../studio/server.js) · [核心测试](../test/regions-safety.test.js) · [UI 集成测试](../test/regions-safety-ui.test.js) |
 | v2.7 · `3115f77` | 按区域局部降噪、细节保护、平坦/细节样区固定（`F`/`D`）、重叠热区与防双叠加、100%/200% 联动缩放与否决建议、16 位渲染与 `chroma` 优雅回退 | [局部细节核心](../studio/ui/region-detail.js) · [16 位管线](../studio/process.js) · [服务分析](../studio/server.js) · [四场景测试](../test/regions-v27-core.test.js) · [HTTP/Worker 测试](../test/regions-v27-http.test.js) |
 | v2.8 · `5073359` | 脱敏连拍模板（默认不含坐标/备注/路径）、逐帧感知重定位、三栏联系表、3 图试跑确认门禁、错配/丢锁拦截、单帧纠错、仅重算失败、幂等恢复与整批撤回 | [模板与指标](../studio/ui/region-burst.js) · [定位引擎](../studio/region-burst.js) · [联系表弹窗](../studio/ui/region-burst-panel.js) · [核心测试](../test/regions-v28-burst-core.test.js) · [HTTP/E2E 测试](../test/regions-v28-burst-http.test.js) |
-| v2.9 · 源码已完成（待实机 Adobe 与打包验收） | Photoshop 每对象分层/蒙版/JSX 交接包、Lightroom 全局 XMP 纯净与独立 16 位 TIFF、脱敏交付归档与目录迁移/坏蒙版/缺插件/取消交接四项恢复 | [交接与归档](../studio/region-handoff.js) · [PS 桥接](../studio/photoshop.js) · [LR 旁车](../studio/sidecar.js) · [交接弹窗](../studio/ui/region-handoff-panel.js) · [测试](../test/regions-v29-handoff.test.js) |
+| v2.9 · `58cfa93` | Photoshop 每对象分层/蒙版/JSX 交接包、Lightroom 全局 XMP 纯净与独立 16 位 TIFF、脱敏交付归档与目录迁移/坏蒙版/缺插件/取消交接四项恢复 | [交接与归档](../studio/region-handoff.js) · [PS 桥接](../studio/photoshop.js) · [LR 旁车](../studio/sidecar.js) · [交接弹窗](../studio/ui/region-handoff-panel.js) · [测试](../test/regions-v29-handoff.test.js) |
 
-## 接下来四个版本
+## 功能里程碑与验收标准
 
-优先顺序为保护人工标注、提升局部画质、跨图复用、跨应用交接。每个版本先在单张合成图上验证，再做隔离实拍和桌面入口验收。`v2.6.1` 源码与自动化回归已完成（Windows 新包、升级/回滚/签名与安装入口实测单独待执行），`v2.7–v2.9` 仍为待开发或待验收项目。
+下表和示例记录各阶段的设计目标与验收条件。请在独立副本上验证依赖特定硬件、模型或 Adobe 版本的操作。
 
-### v2.6.1　让标注与正确的照片、版本绑定（源码已完成，待打包验收）
+### v2.6.1　让标注与正确的照片、版本绑定
 
 **优先级 P0。** 摄影师应能放心导入、修改、撤销，尤其是在 AI 仍在评审时。
 
@@ -60,7 +60,7 @@
 
 **模块边界**　涉及 [数据结构](../studio/ui/regions.js)、[安全状态机](../studio/ui/region-safety.js)、[导入与评审 UI](../studio/ui/region-editor.js)、[项目存储](../studio/book.js)、[服务绑定端点](../studio/server.js) 与 [评审卡片](../studio/ui/region-review.js)。共享标注默认不携带源路径或可追踪的文件指纹。本地绑定和跨图模板分别保存。
 
-### v2.7　按区域处理暗部噪点与细节（源码已完成，待打包与实拍验收）
+### v2.7　按区域处理暗部噪点与细节
 
 **优先级 P0。** 同一张照片中，机腹需要减轻颗粒，天空需要平滑，编号和机翼边缘需要保护。先分辨噪声、局部过锐、失焦和运动模糊，避免把高频纹理都当作噪声。
 
@@ -71,7 +71,9 @@
 
 **验收**　至少覆盖阴天飞机、羽毛、逆光树林、夜景点光源四类场景，兼顾 RAW 和 FINE JPEG。以同一几何、同一色彩空间的无损底图核实锁定区和无调整区最大通道差为 0。检查羽化交界无明显光晕、色带或断层。JPEG 仅做视觉与交付校验，不用压缩像素验证无损锁定。记录峰值内存和耗时，模型缺失或失败可回到本地基础方案。
 
-### v2.8　把一次标注复用到连拍组（源码已完成，待打包与实拍验收）
+<a id="burst-transfer"></a>
+
+### v2.8　把一次标注复用到连拍组
 
 **优先级 P1，依赖 v2.6.1 的身份校验与 v2.7 的合成规则。** 首张照片只提供对象语义和修图意图。其他照片必须重新定位。
 
@@ -81,7 +83,7 @@
 
 **验收**　准备含移动、缩放、交叉、异图混入和空画面的序列。错配测试帧不得自动应用。人工修正一帧不污染其他帧。中途中断后恢复不重复交付。报告正确匹配、误匹配、跳过、人工修正和平均每帧用时，不能把跳过计入成功。
 
-### v2.9　Photoshop 分层与 Lightroom 交接（源码已完成，待实机 Adobe 与打包验收）
+### v2.9　Photoshop 分层与 Lightroom 交接
 
 **优先级 P1。** 先支持可编辑的本地文件交付，再考虑目录自动化。
 

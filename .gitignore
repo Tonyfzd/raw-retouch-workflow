@@ -15,6 +15,8 @@ output/
 *.tif
 *.tiff
 *.png
+!docs/assets/studio-zh.png
+!docs/assets/studio-en.png
 *.webp
 *.nef
 *.nrw

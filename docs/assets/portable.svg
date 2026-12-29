@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="212" height="50" viewBox="0 0 212 50">
+  <rect x=".5" y=".5" width="211" height="49" rx="10" fill="#1b332f" stroke="#4f7c68"/>
+  <g transform="translate(20 14)" fill="none" stroke="#daf4e1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M11 1v13m-5-5 5 5 5-5M2 14v5q0 1 1 1h16q1 0 1-1v-5"/>
+  </g>
+  <text x="124" y="31" text-anchor="middle" fill="#daf4e1" font-family="Arial,Helvetica,sans-serif" font-weight="bold" font-size="16">Windows · Portable</text>
+</svg>
