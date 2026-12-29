@@ -508,6 +508,15 @@ export class Book {
       result={batch:cleanBatch};
     }else if(a.op==='burstOp'){
       result=this.applyBurstOp(p,a);
+    }else if(a.op==='recordRegionArchive'){
+      const ar=a.archive;
+      if(!ar||typeof ar.id!=='string'||!/^[a-f0-9-]{8,64}$/i.test(ar.id)||typeof ar.dirName!=='string'||!/^reg-archive-[a-f0-9-]{8,64}$/i.test(ar.dirName)||typeof ar.manifestSha256!=='string'||!/^[a-f0-9]{64}$/i.test(ar.manifestSha256)){
+        throw Error('归档记录格式无效 / Invalid region archive record');
+      }
+      if(!Array.isArray(p.regionArchives))p.regionArchives=[];
+      const rec={id:ar.id,dirName:ar.dirName,count:Number(ar.count)||0,maskCount:Number(ar.maskCount)||0,manifestSha256:String(ar.manifestSha256||''),created:Date.now()};
+      p.regionArchives=[rec,...p.regionArchives.filter(x=>x.id!==rec.id)].slice(0,10);
+      result={archive:rec};
     }else if(a.op==='rename'){
       const name=typeof a.name==='string'?a.name.trim().slice(0,80):'';
       if(!name)throw Error('请输入项目名称');
@@ -1068,6 +1077,7 @@ export class Book {
       ...b,
       frames:(b.frames||[]).map(({previousDraft,...fr})=>fr)
     }));
-    return {projects,paused,rev,items,jobs,id:p.id,genre:p.genre??'general',name:p.name,meta:normalizeProjectMeta(p.meta),batches:p.batches,sidecars:p.sidecars??[],archives:p.archives??[],regionTemplates:p.regionTemplates??[],burstBatches,lastWorkflow:p.lastWorkflow??null,anomalies:detectAnomalies(p),inventory:this.inventory(p),cache:this.cacheStats(p)};
+    const regionArchives=(p.regionArchives||[]).map(({dirName,...ar})=>ar);
+    return {projects,paused,rev,items,jobs,id:p.id,genre:p.genre??'general',name:p.name,meta:normalizeProjectMeta(p.meta),batches:p.batches,sidecars:p.sidecars??[],archives:p.archives??[],regionArchives,regionTemplates:p.regionTemplates??[],burstBatches,lastWorkflow:p.lastWorkflow??null,anomalies:detectAnomalies(p),inventory:this.inventory(p),cache:this.cacheStats(p)};
   }
 }

@@ -39,7 +39,8 @@
 | v2.6 · `04c4009` | 单对象主修与评审、逐条要求记录、故障隔离、单独接受或重做 | [执行](../studio/region-agent.js) · [工作台](../studio/ui/region-editor.js) · [测试](../test/regions-v26.test.js) |
 | v2.6.1 · `27725f6` | 底图指纹绑定与导入预检、修订快照与过期异步隔离、CAS 并发保存与单层 `previous` 恢复、未知新版只读保护、HTTP 测试清理修复 | [安全核心](../studio/ui/region-safety.js) · [评审隔离](../studio/ui/region-review.js) · [存储](../studio/book.js) · [服务](../studio/server.js) · [核心测试](../test/regions-safety.test.js) · [UI 集成测试](../test/regions-safety-ui.test.js) |
 | v2.7 · `3115f77` | 按区域局部降噪、细节保护、平坦/细节样区固定（`F`/`D`）、重叠热区与防双叠加、100%/200% 联动缩放与否决建议、16 位渲染与 `chroma` 优雅回退 | [局部细节核心](../studio/ui/region-detail.js) · [16 位管线](../studio/process.js) · [服务分析](../studio/server.js) · [四场景测试](../test/regions-v27-core.test.js) · [HTTP/Worker 测试](../test/regions-v27-http.test.js) |
-| v2.8 · 源码已完成（待打包与实拍验收） | 脱敏连拍模板（默认不含坐标/备注/路径）、逐帧感知重定位、三栏联系表、3 图试跑确认门禁、错配/丢锁拦截、单帧纠错、仅重算失败、幂等恢复与整批撤回 | [模板与指标](../studio/ui/region-burst.js) · [定位引擎](../studio/region-burst.js) · [联系表弹窗](../studio/ui/region-burst-panel.js) · [核心测试](../test/regions-v28-burst-core.test.js) · [HTTP/E2E 测试](../test/regions-v28-burst-http.test.js) |
+| v2.8 · `5073359` | 脱敏连拍模板（默认不含坐标/备注/路径）、逐帧感知重定位、三栏联系表、3 图试跑确认门禁、错配/丢锁拦截、单帧纠错、仅重算失败、幂等恢复与整批撤回 | [模板与指标](../studio/ui/region-burst.js) · [定位引擎](../studio/region-burst.js) · [联系表弹窗](../studio/ui/region-burst-panel.js) · [核心测试](../test/regions-v28-burst-core.test.js) · [HTTP/E2E 测试](../test/regions-v28-burst-http.test.js) |
+| v2.9 · 源码已完成（待实机 Adobe 与打包验收） | Photoshop 每对象分层/蒙版/JSX 交接包、Lightroom 全局 XMP 纯净与独立 16 位 TIFF、脱敏交付归档与目录迁移/坏蒙版/缺插件/取消交接四项恢复 | [交接与归档](../studio/region-handoff.js) · [PS 桥接](../studio/photoshop.js) · [LR 旁车](../studio/sidecar.js) · [交接弹窗](../studio/ui/region-handoff-panel.js) · [测试](../test/regions-v29-handoff.test.js) |
 
 ## 接下来四个版本
 
@@ -80,7 +81,7 @@
 
 **验收**　准备含移动、缩放、交叉、异图混入和空画面的序列。错配测试帧不得自动应用。人工修正一帧不污染其他帧。中途中断后恢复不重复交付。报告正确匹配、误匹配、跳过、人工修正和平均每帧用时，不能把跳过计入成功。
 
-### v2.9　Photoshop 分层与 Lightroom 交接
+### v2.9　Photoshop 分层与 Lightroom 交接（源码已完成，待实机 Adobe 与打包验收）
 
 **优先级 P1。** 先支持可编辑的本地文件交付，再考虑目录自动化。
 

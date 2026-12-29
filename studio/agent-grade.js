@@ -116,7 +116,7 @@ async function invoke(id, prompt, image, signal) {
     if(id==='agyVision')throw Error('Antigravity 看图失败，请检查 ACP 图片支持、登录与网络。未切换为统计模式。 / Vision failed. Check ACP image support, login and connection.')
     throw Error('CLI 调用未完成，请检查版本、登录与网络 / Check CLI version, login and connection')
   } finally {
-    await rm(cwd,{recursive:true,force:true,maxRetries:3})
+    await rm(cwd,{recursive:true,force:true,maxRetries:5,retryDelay:150}).catch(()=>{})
   }
 }
 

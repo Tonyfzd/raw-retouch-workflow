@@ -1,12 +1,15 @@
 // Lightroom Classic / Camera Raw XMP Sidecar dry-run planner and isolated bundle exporter.
 // Never mutates original photo folders directly; writes verified sidecars + SHA-256 manifest to a fresh folder.
-import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
 import { dirname, join, parse } from 'node:path';
 import { createHash } from 'node:crypto';
 import { hash } from './process.js';
+import { checkTiff } from '../src/prepare.js';
 import { settings } from './ui/color.js';
 import { validateXmpStructure } from './xmp-structure.js';
 import { toSidecarXmp, mergeSidecarXmp } from './ui/xmp.js';
+import { planRegionHandoff } from './region-handoff.js';
 
 const sha256Text = text => createHash('sha256').update(text, 'utf8').digest('hex');
 const RESERVED_WIN_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
@@ -63,7 +66,7 @@ async function liveHash(path) {
 function selectionDigest(project,mark) {
   const frames = project.items.filter(f=>mark==='all'||f.mark===mark).map(f=>{
     const chosen=f.versions?.[f.choice];
-    return [f.id,f.name,f.source,f.mark,f.stars,f.choice,chosen?.file,chosen?.qa?.grade];
+    return [f.id,f.name,f.source,f.mark,f.stars,f.choice,chosen?.file,chosen?.qa?.grade,f.regions?.draftRev,f.regions?.objects?.length];
   });
   return sha256Text(JSON.stringify([project.id,project.name,project.genre,frames]));
 }
@@ -152,6 +155,23 @@ export async function planLightroomSync(project, options = {}) {
       xml = toSidecarXmp(gradeParams, meta);
     }
 
+    const hasRegions = Boolean(chosen?.qa?.grade?.regions?.length || f.regions?.objects?.length);
+    const regionHandoff = hasRegions
+      ? (() => {
+          const rh = planRegionHandoff(f, {
+            version: f.choice,
+            ...(f.regions?.binding?.baseSha256 && { baseSha256: f.regions.binding.baseSha256 }),
+            ...(sourceSha256 && { sourceSha256 })
+          });
+          return {
+            fromDraft: rh.fromDraft,
+            standaloneTiffRequired: rh.lightroom.standaloneTiffRequired,
+            recommendedDelivery: rh.lightroom.recommendedDelivery,
+            objects: rh.lightroom.objects
+          };
+        })()
+      : null;
+
     const skipped = skipUnmergeable && Boolean(warning);
     items.push({
       frame: f.id,
@@ -166,6 +186,7 @@ export async function planLightroomSync(project, options = {}) {
       ...(chosen?.qa?.grade?.regions?.length
         ? {localGradeScope:'regions',localRegionCount:chosen.qa.grade.regions.length}
         : (hasGrade && chosen?.qa?.grade?.mask?.scope && {localGradeScope:chosen.qa.grade.mask.scope})),
+      ...(regionHandoff && { regionHandoff }),
       gradeKeys,
       ...(hasGrade && { params: gradeParams }),
       ...(sourceSha256 && { sourceSha256 }),
@@ -214,6 +235,10 @@ export async function exportSidecarBundle(project, outDir, options = {}) {
   await mkdir(outDir);
   const manifestItems = [];
   const skipped = [];
+  const framesById = new Map(project.items.map(f => [f.id, f]));
+  const includeRegionTiffs = options.includeRegionTiffs === true;
+  let tiffDirCreated = false;
+  let standaloneTiffCount = 0;
   for (const item of plan.items) {
     if (item.skipped) {
       const {frame,sidecarName,warning,existingXmpStatus}=item;
@@ -224,8 +249,53 @@ export async function exportSidecarBundle(project, outDir, options = {}) {
     await writeFile(file, item.xml, { encoding: 'utf8', flag: 'wx' });
     const verifiedSha = await hash(file);
     if (verifiedSha !== item.xmpSha256) throw Error(`XMP 写入校验失败: ${item.sidecarName}`);
+    let standaloneTiff = null;
+    if (includeRegionTiffs && item.regionHandoff?.standaloneTiffRequired) {
+      const frameObj = framesById.get(item.frame);
+      const srcTiff = frameObj?.versions && Object.hasOwn(frameObj.versions, frameObj.choice)
+        ? frameObj.versions[frameObj.choice]?.file
+        : null;
+      if (srcTiff) {
+        const srcSt = await lstat(srcTiff);
+        if (srcSt.isSymbolicLink() || !srcSt.isFile()) {
+          throw Error(`无效的 16-bit TIFF 来源: ${sanitizeSidecarStem(parse(frameObj.name).name)}`);
+        }
+        if (!tiffDirCreated) {
+          await mkdir(join(outDir, 'tiffs'));
+          tiffDirCreated = true;
+        }
+        const tiffName = `${sanitizeSidecarStem(parse(frameObj.name).name)}-local-16bit.tif`;
+        const dstTiff = join(outDir, 'tiffs', tiffName);
+        await checkTiff(srcTiff);
+        const expectedTiffSha = await hash(srcTiff);
+        await copyFile(srcTiff, dstTiff, fsConstants.COPYFILE_EXCL);
+        const verifiedTiffSha = await hash(dstTiff);
+        if (verifiedTiffSha !== expectedTiffSha ||
+            (item.versionSha256 && verifiedTiffSha !== item.versionSha256)) {
+          throw Error(`16-bit TIFF 写入校验失败: ${tiffName}`);
+        }
+        standaloneTiff = { file: `tiffs/${tiffName}`, sha256: verifiedTiffSha, rendered: !item.regionHandoff.fromDraft };
+        standaloneTiffCount++;
+      }
+    }
     const { xml, params, ...summary } = item;
-    manifestItems.push({ ...summary, xmpSha256: verifiedSha });
+    manifestItems.push({ ...summary, xmpSha256: verifiedSha, ...(standaloneTiff && { standaloneTiff }) });
+  }
+
+  if (includeRegionTiffs) {
+    const readme = [
+      'ShibaRAW Region Handoff Notes',
+      '=============================',
+      '',
+      'XMP sidecar files carry ONLY global tone parameters, ratings, pick flags, and labels.',
+      'Local region edits (polygon masks, local tone parameters, local denoise/detail refinement,',
+      'and immutable lock-region protection) cannot be represented faithfully as global XMP tags.',
+      '',
+      standaloneTiffCount
+        ? `Standalone 16-bit TIFF deliverables were copied to tiffs/ (${standaloneTiffCount} file(s)) for accurate local-edit handoff.`
+        : 'No standalone 16-bit TIFF files were copied for this batch.'
+    ].join('\n') + '\n';
+    await writeFile(join(outDir, 'README-handoff.txt'), readme, { encoding: 'utf8', flag: 'wx' });
   }
 
   const manifest = {
@@ -246,6 +316,7 @@ export async function exportSidecarBundle(project, outDir, options = {}) {
     conflictCount: plan.conflictCount,
     ...(plan.warningCount && { warningCount: plan.warningCount }),
     note: 'Isolated non-destructive Lightroom XMP Sidecar batch. Review conflicts before copying beside RAW files or importing via lightroom-mcp.',
+    ...(includeRegionTiffs && { standaloneTiffCount }),
     items: manifestItems
   };
 

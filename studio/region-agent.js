@@ -66,7 +66,7 @@ async function invokeExternalCli(id, prompt, imageBuf, signal) {
     if ((await stat(output)).size > 8192) throw Error('Response too large');
     return await readFile(output, 'utf8');
   } finally {
-    await rm(cwd, { recursive: true, force: true, maxRetries: 3 });
+    await rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 }).catch(() => {});
   }
 }
 

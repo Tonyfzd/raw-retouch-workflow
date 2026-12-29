@@ -21,6 +21,7 @@ import {
   renderObjectReviewCard, reviewStatusBadge
 } from './region-review.js';
 import { openBurstDialog } from './region-burst-panel.js';
+import { openHandoffDialog } from './region-handoff-panel.js';
 
 export const REGION_COLORS = ['#ffbd75', '#a8f6cc', '#aac5ff', '#ffb2dc', '#ebee8e', '#9de5f0'];
 export const REGION_LOCAL_SLIDERS = [
@@ -455,6 +456,7 @@ export function regionPanelHtml(d,f,state,btn,esc){
     <div class="row region-assist-bar">
       ${btn('reg-saveTemplate',t('regBurstSaveTpl'),'wide-half',list.length&&!unsupported?'':'disabled')}
       ${btn('reg-openBurst',t('regBurstOpenBtn'),'wide-half',unsupported?'disabled':'')}
+      ${btn('reg-openHandoff',t('regHandoffBtn'),'wide-half',unsupported?'disabled':'')}
     </div>
     <div class="region-agent-bar">
       <div class="row reg-agent-selects">
@@ -1188,6 +1190,12 @@ export async function handleRegionCommand(op,value,editor,helpers){
       id,f,d,state:editor.state,getState:editor.getState,toast,render,
       jumpToFrame:editor.jumpToFrame,
       refreshState:editor.refreshState
+    });
+  }
+  if(op==='openHandoff'){
+    return openHandoffDialog({
+      id,f,d,state:editor.state,toast,
+      psEnabled:Boolean(editor.state?.photoshop)
     });
   }
   if(op==='save'){
