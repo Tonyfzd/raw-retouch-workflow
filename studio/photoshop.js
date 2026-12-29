@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import sharp from 'sharp';
 import { checkTiff, prepare } from '../src/prepare.js';
+import { preparePhotoshopRegionBundle } from './region-handoff.js';
 
 const execFileAsync = promisify(execFile);
 const PS_TIMEOUT = 300_000;
@@ -250,4 +251,112 @@ export async function handoffPhotoshop(
     return { dir, psd, jpeg, mix: finalMix, edges: finalEdges, tiff, ...extras };
   }
   return { dir, psd, jpeg, mix: finalMix, edges: finalEdges, ...extras };
+}
+
+function psCancelledError() {
+  return Object.assign(Error('Photoshop 交接已取消 / Handoff cancelled'), { code: 'PS_CANCELLED' });
+}
+
+async function runRegionJsx(dir, jsxFile, { signal, platform = process.platform, env = process.env } = {}) {
+  const safePathArg = JSON.stringify({ path: dir.replace(/\\/g, '/') })
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+  if (platform === 'darwin') {
+    const app = findMacPhotoshop('/Applications', env);
+    if (!app) throw Error('未检测到本机 Adobe Photoshop.app，可通过 RETOUCH_PHOTOSHOP_APP 指定路径');
+    const jxa = [
+      'ObjC.import("Foundation");',
+      'function run(argv) {',
+      '  var content = $.NSString.stringWithContentsOfFileEncodingError($(argv[1]), $.NSUTF8StringEncoding, null);',
+      '  if (!content || content.isNil()) throw new Error("Unable to read region JSX script");',
+      '  var src = ObjC.unwrap(content).replace(/\\}\\)\\(\\);\\s*$/, function() { return "})(" + argv[2] + ");"; });',
+      '  Application(argv[0]).doJavascript(src);',
+      '  return "OK";',
+      '}'
+    ].join('\n');
+    await execFileAsync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', jxa, app, jsxFile, safePathArg], {
+      timeout: PS_TIMEOUT,
+      signal
+    });
+    return;
+  }
+  if (platform !== 'win32') {
+    throw Error('Photoshop 自动化仅支持 Windows 与 macOS');
+  }
+  const ps = join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const cmd = '$ErrorActionPreference = "Stop"; $raw = Get-Content -LiteralPath $env:RETOUCH_JSX_PATH -Raw -Encoding UTF8; $opt = $env:RETOUCH_JSX_OPT; $s = [regex]::Replace($raw, "\\}\\)\\(\\);\\s*$", [System.Text.RegularExpressions.MatchEvaluator]{ param($m) "})(" + $opt + ");" }); $p = New-Object -ComObject Photoshop.Application; $p.DoJavaScript($s)';
+  await execFileAsync(ps, ['-NoProfile', '-NonInteractive', '-Command', cmd], {
+    windowsHide: true,
+    timeout: PS_TIMEOUT,
+    signal,
+    env: { ...env, RETOUCH_JSX_PATH: jsxFile, RETOUCH_JSX_OPT: safePathArg }
+  });
+}
+
+export async function handoffRegionPhotoshop(srcFile, dir, regions, opts = {}, runner = null) {
+  const {
+    launch = false,
+    requireTiff = false,
+    requirePsd,
+    enabled,
+    signal,
+    platform = process.platform,
+    env = process.env
+  } = opts || {};
+
+  if (signal?.aborted) throw psCancelledError();
+  const allowed = typeof enabled === 'boolean' ? enabled : photoshopEnabled(platform, env);
+  if (launch && !runner && !allowed) {
+    throw Object.assign(
+      Error('未启用 Photoshop 自动化 / Photoshop plugin disabled (set RETOUCH_PHOTOSHOP=1)'),
+      { code: 'PS_DISABLED' }
+    );
+  }
+
+  const bundle = await preparePhotoshopRegionBundle(srcFile, dir, regions, opts);
+  if (signal?.aborted) throw psCancelledError();
+
+  const shouldLaunch = Boolean(launch || runner);
+  if (!shouldLaunch) {
+    return { ok: true, dir, bundle, launched: false };
+  }
+
+  try {
+    if (runner) {
+      await runner(dir, bundle, { signal });
+    } else {
+      await runRegionJsx(dir, bundle.jsxFile, { signal, platform, env });
+    }
+  } catch (err) {
+    if (signal?.aborted || err?.name === 'AbortError' || err?.code === 'ABORT_ERR') {
+      throw psCancelledError();
+    }
+    throw err;
+  }
+
+  if (signal?.aborted) throw psCancelledError();
+
+  if (requirePsd === true || (!runner && shouldLaunch)) {
+    const psdPath = resolve(dir, 'natural-regions.psd');
+    const psdSt = await lstat(psdPath).catch(() => null);
+    if (!psdSt || !psdSt.isFile() || psdSt.size === 0) {
+      throw Error('Photoshop did not produce a valid layered PSD: natural-regions.psd');
+    }
+  }
+
+  const tiff = resolve(dir, 'natural.tif');
+  const hasTiff = await exists(tiff);
+  let tiffSha256;
+  if (hasTiff || requireTiff === true) {
+    await validateReturnTiff(tiff, { width: bundle.manifest.width, height: bundle.manifest.height });
+    tiffSha256 = await sha256File(tiff);
+  }
+
+  return {
+    ok: true,
+    dir,
+    bundle,
+    ...(tiffSha256 && { tiff, tiffSha256 }),
+    launched: true
+  };
 }

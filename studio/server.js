@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { readdir, realpath, readFile, stat, statfs, unlink } from 'node:fs/promises';
+import { lstat, readdir, realpath, readFile, rm, stat, statfs, unlink } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { randomUUID } from 'node:crypto';
@@ -36,7 +36,10 @@ import {
   createRegionTemplate, normalizeRegionTemplate, MAX_BURST_FRAMES
 } from './ui/region-burst.js';
 import { extractAnchorFeatures, planBurstReuse, BURST_MODEL_ID } from './region-burst.js';
-import { isLockedObject, hasCheckNote, hasPreserveNote, hasAdjustNote, normalizeRegionList } from './ui/regions.js';
+import { planRegionHandoff, exportRegionDeliveryArchive, verifyAndRestoreRegionArchive } from './region-handoff.js';
+import { handoffRegionPhotoshop } from './photoshop.js';
+import { isLockedObject, hasCheckNote, hasPreserveNote, hasAdjustNote, normalizeRegionList, REGION_SCHEMA, REGION_DEMO_SCHEMA, REGION_DRAFT_SCHEMA } from './ui/regions.js';
+const SUPPORTED_REGION_SCHEMAS = new Set([REGION_SCHEMA, REGION_DEMO_SCHEMA, REGION_DRAFT_SCHEMA]);
 import { genres } from './ui/genres.js';
 import { chromaGuidedDenoise16 } from '../src/chroma-guided.js';
 import { hash } from './process.js';
@@ -197,7 +200,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         res.setHeader('Content-Type','text/javascript; charset=utf-8');
         return res.end(await readFile(join(import.meta.dirname,path.slice(1))));
       }
-      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/assistant.js','/preference.js','/regions.js','/region-safety.js','/region-detail.js','/region-burst.js','/region-burst-panel.js','/region-editor.js','/region-review.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/delivery.js','/brands.js','/xmp.js','/quad.js','/source.js','/cull-preview.js'].includes(path)){
+      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/assistant.js','/preference.js','/regions.js','/region-safety.js','/region-detail.js','/region-burst.js','/region-burst-panel.js','/region-handoff-panel.js','/region-editor.js','/region-review.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/delivery.js','/brands.js','/xmp.js','/quad.js','/source.js','/cull-preview.js'].includes(path)){
         res.setHeader('Content-Type',(path==='/'?'text/html':path.endsWith('.css')?'text/css':'text/javascript')+'; charset=utf-8');
         return res.end(await readFile(join(ui,path==='/'?'index.htm':path.slice(1))));
       }
@@ -206,6 +209,15 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         if(path==='/region-binding'){
           const f=p?.items.find(x=>x.id===Number(q('f')));
           return send(res,{binding:await buildServerBinding(p,f,q('v'))});
+        }
+        if(path==='/region-handoff-plan'){
+          if(!p)throw Error('请先选择项目');
+          const f=p.items.find(x=>x.id===Number(q('f')));
+          if(!f)throw Error('无此图像');
+          const verKey=q('v')||f.choice||'original';
+          const binding=await buildServerBinding(p,f,verKey);
+          const plan=planRegionHandoff(f,{version:verKey,baseSha256:binding.baseSha256});
+          return send(res,{plan});
         }
         if(path==='/ping')return send(res,{app:'raw-retouch-studio',api:STUDIO_API_VERSION});
         if(path==='/profiles')return send(res,{profiles:profiles.list()});
@@ -355,6 +367,101 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         }
       }
       if(req.method!=='POST'||req.headers['x-studio']!=='local'||req.headers.origin!=='http://'+host)throw Error('Invalid local action');
+      if(path==='/region-handoff-ps'||path==='/region-handoff-archive'||path==='/region-handoff-verify'){
+        if(!p)throw Error('请先选择项目');
+        const payload=await body(req);
+        if(!payload||typeof payload!=='object'||Array.isArray(payload))throw Error('请求格式无效 / Invalid JSON payload');
+        if(path==='/region-handoff-ps'){
+          book.assertEditable(p);
+          if(projectLocks.has(p.id))throw Error('该项目正在执行导出或归档操作，请稍候');
+          const f=p.items.find(x=>x.id===Number(payload.frame));
+          if(!f)throw Error('无此图像');
+          const verKey=typeof payload.version==='string'?payload.version:(f.choice||'original');
+          const binding=await buildServerBinding(p,f,verKey);
+          checkExpectedHash(binding,payload.expectedBaseSha256);
+          const ver=Object.hasOwn(f.versions,verKey)?f.versions[verKey]:null;
+          const hasRenderedRegions=Boolean(ver?.qa?.grade?.regions?.length);
+          if(!hasRenderedRegions&&f.regions?.schema!=null&&!SUPPORTED_REGION_SCHEMAS.has(f.regions.schema)){
+            throw Error('不支持的标注草稿版本，禁止交接 / Unsupported region draft schema');
+          }
+          const regions=hasRenderedRegions?ver.qa.grade.regions:(f.regions?.objects||[]);
+          if(!regions.length)throw Error('当前照片没有可交接的局部对象 / No region objects to hand off');
+          const launch=payload.launch===true;
+          if(launch&&!book.photoshopAllowed){
+            throw Object.assign(Error('未启用 Photoshop 自动化（请先配置 RETOUCH_PHOTOSHOP=1） / Photoshop plugin disabled'),{code:'PS_DISABLED'});
+          }
+          const baseKey=hasRenderedRegions&&Object.hasOwn(f.versions,ver.qa.grade.base)&&f.versions[ver.qa.grade.base]?.file
+            ? ver.qa.grade.base : verKey;
+          const srcFile=f.versions[baseKey].file;
+          const renderedFile=hasRenderedRegions&&ver.file!==srcFile?ver.file:undefined;
+          const outDir=join(root,p.id,'reg-ps-'+randomUUID());
+          const controller=new AbortController();
+          res.once('close',()=>{if(!res.writableEnded)controller.abort();});
+          projectLocks.add(p.id);
+          try{
+            const psRes=await handoffRegionPhotoshop(srcFile,outDir,regions,{
+              renderedFile,
+              version:verKey,
+              baseSha256:binding.baseSha256,
+              frameId:f.id,
+              enabled:book.photoshopAllowed,
+              launch,
+              signal:controller.signal
+            });
+            return send(res,{
+              ok:true,
+              launched:psRes.launched,
+              bundle:{
+                count:psRes.bundle?.plan?.objectCount??regions.length,
+                maskCount:psRes.bundle?.masks?.length??0,
+                manifestSha256:psRes.bundle?.manifestSha256||''
+              }
+            });
+          }catch(err){
+            await rm(outDir,{recursive:true,force:true}).catch(()=>{});
+            throw err;
+          }finally{projectLocks.delete(p.id);}
+        }
+        if(path==='/region-handoff-archive'){
+          book.assertEditable(p);
+          if(projectLocks.has(p.id))throw Error('该项目正在执行导出或归档操作，请稍候');
+          projectLocks.add(p.id);
+          const archiveId=randomUUID();
+          const dirName='reg-archive-'+archiveId;
+          const outDir=join(root,p.id,dirName);
+          try{
+            const arch=await exportRegionDeliveryArchive(p,outDir,{includeLocalMeta:false});
+            book.action(p,{op:'recordRegionArchive',archive:{id:archiveId,dirName,count:arch.count,maskCount:arch.maskCount,manifestSha256:arch.manifestSha256}});
+            return send(res,{
+              archive:{
+                archiveId,
+                count:arch.count,
+                maskCount:arch.maskCount,
+                manifestSha256:arch.manifestSha256
+              }
+            });
+          }catch(err){
+            await rm(outDir,{recursive:true,force:true}).catch(()=>{});
+            throw err;
+          }finally{projectLocks.delete(p.id);}
+        }
+        // /region-handoff-verify
+        const archiveId=typeof payload.archiveId==='string'?payload.archiveId:'';
+        const rec=(p.regionArchives||[]).find(x=>x.id===archiveId);
+        if(!rec||!/^reg-archive-[a-f0-9-]{8,64}$/i.test(rec.dirName||'')){
+          throw Error('找不到该区域交付归档 / Region archive not found');
+        }
+        const projRoot=await realpath(join(root,p.id));
+        const archDir=join(projRoot,rec.dirName);
+        const archSt=await lstat(archDir).catch(()=>null);
+        if(!archSt||archSt.isSymbolicLink()||!archSt.isDirectory())throw Error('归档路径异常 / Invalid archive path');
+        const realArchDir=await realpath(archDir);
+        if(!realArchDir.startsWith(projRoot.endsWith(sep)?projRoot:projRoot+sep)||dirname(realArchDir)!==projRoot){
+          throw Error('归档路径异常 / Invalid archive path');
+        }
+        const verify=await verifyAndRestoreRegionArchive(realArchDir,{corruptTolerance:true});
+        return send(res,{verify});
+      }
       if(path==='/region-burst-template'||path==='/region-burst-plan'||path==='/region-burst-apply'){
         if(!p)throw Error('请先选择项目');
         const payload=await body(req);
@@ -848,8 +955,8 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         revealFolder(dir);
       }else {
         if(!q('id'))throw Error('请先选择项目');
-        if(['saveBurstBatch','burstOp','saveRegionTemplate'].includes(a.op)){
-          throw Error('请使用专用连拍复用接口 / Use dedicated burst endpoints');
+        if(['saveBurstBatch','burstOp','saveRegionTemplate','recordRegionArchive'].includes(a.op)){
+          throw Error('请使用专用连拍复用或交接接口 / Use dedicated burst/handoff endpoints');
         }
         if(['saveRegions','clearRegions','restoreRegions'].includes(a.op)){
           let binding=null;
@@ -865,7 +972,12 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
       send(res,{id:project.id,...outcome});
     }catch(e){
       if(res.headersSent)return res.destroy();
-      res.statusCode=400;send(res,{error:e.message});
+      const rawMsg=String(e?.message||'Request failed');
+      const safeMsg=rawMsg
+        .replace(/\bfile:\/\/\S+/gi,'[path]')
+        .replace(/[A-Za-z]:[\\/][^\s"'<>|*?]+/g,'[path]')
+        .replace(/(^|\s)\/(?:Users|home|var|tmp|mnt|media|Volumes|etc|opt|srv|root|private)\/[^\s"'<>]+/gi,'$1[path]');
+      res.statusCode=400;send(res,{error:root?safeMsg.replaceAll(root,'[studio]'):safeMsg});
     }
   });
   server.once('close',()=>{for(const st of Object.values(modelInstalls)){if(st?.child){try{st.child.kill();}catch{}}}});
