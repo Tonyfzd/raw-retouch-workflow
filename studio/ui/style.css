@@ -511,9 +511,11 @@ dialog:has(.env-grid){max-width:min(94vw,660px)}
 .danger-link{color:#fca5a5}
 /* v2.6 Per-object AI grading & review */
 .region-agent-bar{padding:7px 8px;border-radius:8px;border:1px solid var(--line);background:rgba(0,0,0,.16);display:flex;flex-direction:column;gap:6px}
-.reg-agent-selects{display:grid;grid-template-columns:1fr 1fr auto;gap:5px;align-items:end}
-.reg-agent-selects label{display:flex;flex-direction:column;gap:2px;font-size:11px;color:var(--dim);min-width:0}
-.reg-agent-selects select{font-size:11.5px;padding:3px 5px;width:100%}
+.reg-agent-selects{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;align-items:end}
+.reg-agent-selects label{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--dim);min-width:0}
+.reg-agent-selects label:last-child{grid-column:1 / -1;flex-direction:row;align-items:center;justify-content:space-between;gap:8px}
+.reg-agent-selects label:last-child select{width:76px;flex:none}
+.reg-agent-selects select{font-size:11.5px;padding:4px 6px;width:100%;min-width:0}
 .reg-badge-pending{background:rgba(96,165,250,.16);color:#93c5fd;border:1px solid rgba(96,165,250,.38)}
 .reg-badge-muted{background:rgba(148,163,184,.12);color:#94a3b8;border:1px solid rgba(148,163,184,.26)}
 .region-review-card{padding:8px 9px;border-radius:8px;border:1px solid rgba(96,165,250,.35);background:rgba(96,165,250,.06);display:flex;flex-direction:column;gap:6px}
@@ -561,10 +563,11 @@ dialog:has(.env-grid){max-width:min(94vw,660px)}
 .reg-detail-head strong{font-size:12.5px}
 .reg-detail-seg{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
 .reg-detail-seg button{padding:4px 6px;font-size:11.5px}
-.reg-detail-row{display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center}
-.reg-detail-row label{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--dim);min-width:0}
-.reg-detail-row select,.reg-detail-row input[type=number]{font-size:11.5px;padding:3px 5px}
-.reg-detail-row input[type=number]{width:58px}
+.reg-detail-row{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;align-items:center}
+.reg-detail-row label{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--dim);min-width:0}
+.reg-detail-row label>span{white-space:nowrap;flex:none}
+.reg-detail-row select,.reg-detail-row input[type=number]{font-size:11.5px;padding:3px 6px;min-width:0;max-width:168px}
+.reg-detail-row input[type=number]{width:68px}
 .reg-pin-row{display:flex;flex-wrap:wrap;gap:5px}
 .reg-pin-row button{flex:1 1 auto;padding:4px 7px;font-size:11.5px}
 .reg-overlap-banner{padding:6px 8px;border-radius:8px;background:rgba(249,115,22,.11);border:1px solid rgba(249,115,22,.38);color:#fdba74;font-size:11.5px;line-height:1.45}
@@ -636,10 +639,10 @@ dialog:has(.env-grid){max-width:min(94vw,660px)}
 @media (max-width:900px){.reg-burst-cols{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:620px){.reg-burst-dialog{padding:14px}.reg-burst-cols{grid-template-columns:1fr}}
 /* v2.9 Region handoff & privacy-safe delivery archive dialog */
-.reg-handoff-dialog{width:min(860px,94vw);max-width:min(860px,94vw);max-height:92vh;background:var(--panel);color:var(--fg);border:1px solid var(--edge);border-radius:14px;padding:20px;overflow:auto}
+.reg-handoff-dialog{width:min(860px,94vw);max-width:min(860px,94vw);max-height:92vh;background:var(--panel);color:var(--fg);border:1px solid var(--edge);border-radius:14px;padding:0 20px 20px;overflow:auto}
 .reg-handoff-dialog::backdrop{background:rgba(0,0,0,.72)}
 .reg-handoff-wrap{display:flex;flex-direction:column;gap:14px}
-.reg-handoff-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.reg-handoff-head{position:sticky;top:0;z-index:2;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:18px 0 10px;background:var(--panel);border-bottom:1px solid var(--edge)}
 .reg-handoff-head h2{margin:0;font-size:19px;font-weight:600}
 .reg-handoff-privacy{margin:4px 0 0;font-size:12px;color:var(--dim);line-height:1.45}
 .reg-handoff-close{flex:none;padding:6px 11px;font-size:12.5px}
