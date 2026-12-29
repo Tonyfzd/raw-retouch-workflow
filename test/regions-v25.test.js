@@ -305,6 +305,8 @@ test('v2.5 Studio HTTP routes enforce local origin and serve click-segment & not
     book.add(p, [{ file: scene, name: 'scene.png' }]);
     await book.drain();
     const f = p.items[0];
+    book.action(p, { op: 'trial', frame: f.id, engines: ['original'] });
+    await book.drain();
 
     // Cross-origin / missing header blocked
     const badRes = await fetch(url + '/region-segment?id=' + p.id, {

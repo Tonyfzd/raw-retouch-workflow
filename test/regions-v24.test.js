@@ -303,14 +303,16 @@ test('v2.4 Beta end-to-end 16-bit TIFF render, persistence, withdraw, and XMP si
     assert.equal(scPlan.items[0].localGradeScope, 'regions');
     assert.equal(scPlan.items[0].localRegionCount, 3);
 
-    // 5. Withdraw annotations cleanly while keeping non-destructive version reversible
+    // 5. Withdraw annotations cleanly while keeping previous backup and non-destructive version reversible
     reloaded.action(rp, { op: 'clearRegions', frame: rf.id });
-    assert.equal(rf.regions, undefined);
+    assert.equal(rf.regions.objects.length, 0);
+    assert.equal(rf.regions.previous.objects.length, 3);
     reloaded.action(rp, { op: 'mark', frame: rf.id, choice: 'original' });
     assert.equal(rf.choice, 'original');
 
     const reloaded2 = new Book(studioRoot);
-    assert.equal(reloaded2.project(proj.id).items[0].regions, undefined);
+    assert.equal(reloaded2.project(proj.id).items[0].regions.objects.length, 0);
+    assert.equal(reloaded2.project(proj.id).items[0].regions.previous.objects.length, 3);
     assert.equal(await hash(photo), origSha, 'Original photo must never be touched');
   } finally {
     await rm(dir, { recursive: true, force: true });

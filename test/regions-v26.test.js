@@ -293,6 +293,8 @@ test('v2.6 review UI card escapes XSS, displays per-note traceability, and HTTP 
     const p = book.create('HTTP V26');
     book.add(p, [{ file: scene, name: 'scene.png' }]);
     await book.drain();
+    book.action(p, { op: 'trial', frame: 1, engines: ['original'] });
+    await book.drain();
 
     // Cross-origin rejected
     const bad = await fetch(url + '/region-grade-agent?id=' + p.id, {

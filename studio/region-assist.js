@@ -580,6 +580,9 @@ export async function assistRegions(imagePath, rawObjects, options = {}) {
   }
 
   return {
+    ...(options.requestContext !== undefined && { requestContext: options.requestContext }),
+    ...(options.baseSha256 !== undefined && { baseSha256: options.baseSha256 }),
+    ...(options.snapshot !== undefined && { snapshot: options.snapshot }),
     engine,
     modelStatus: { ...modelStatus, subjectPriorUsed },
     ...(visionNotice && { notice: visionNotice }),

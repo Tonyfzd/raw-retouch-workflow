@@ -11,7 +11,7 @@ assert.ok(process.versions.electron && process.resourcesPath, 'Use ELECTRON_RUN_
 const load = createRequire(join(root, 'package.json'));
 const pkg = load('./package.json');
 assert.equal(pkg.version, JSON.parse(await readFile(new URL('../desktop/package.json',import.meta.url))).version);
-for (const file of ['main.js','preload.cjs','studio/server.js','studio/worker.js','studio/agent-grade.js','studio/agy-vision.js','studio/region-segment.js','studio/region-assist.js','studio/region-agent.js','studio/ui/assistant.js','studio/ui/preference.js','studio/ui/regions.js','studio/ui/region-editor.js','studio/ui/region-review.js','studio/xmp-structure.js','studio/onnx-child.js','studio/onnx-runner.js','denoise/onnx-phases.js','agent/grades.json','scripts/setup-subject.js','scripts/setup-denoise.js']) {
+for (const file of ['main.js','preload.cjs','studio/server.js','studio/worker.js','studio/agent-grade.js','studio/agy-vision.js','studio/region-segment.js','studio/region-assist.js','studio/region-agent.js','studio/ui/assistant.js','studio/ui/preference.js','studio/ui/regions.js','studio/ui/region-safety.js','studio/ui/region-editor.js','studio/ui/region-review.js','studio/xmp-structure.js','studio/onnx-child.js','studio/onnx-runner.js','denoise/onnx-phases.js','agent/grades.json','scripts/setup-subject.js','scripts/setup-denoise.js']) {
   assert.ok((await readFile(join(root,file))).length, file);
 }
 for (const lib of ['sharp','onnxruntime-node','onnxruntime-web']) {
@@ -47,12 +47,37 @@ try {
   const regions = await fetch(started.url+'/regions.js');
   assert.equal(regions.status,200);
   assert.match(regions.headers.get('content-type'), /javascript/);
+  const regionSafety = await fetch(started.url+'/region-safety.js');
+  assert.equal(regionSafety.status,200);
+  assert.match(regionSafety.headers.get('content-type'), /javascript/);
   const regionEditor = await fetch(started.url+'/region-editor.js');
   assert.equal(regionEditor.status,200);
   assert.match(regionEditor.headers.get('content-type'), /javascript/);
   const regionReview = await fetch(started.url+'/region-review.js');
   assert.equal(regionReview.status,200);
   assert.match(regionReview.headers.get('content-type'), /javascript/);
+  // Real /region-binding smoke test (no false positive from a missing project lookup).
+  const sharp = load('sharp');
+  const sampleFile = join(dir, 'smoke.tif');
+  await sharp({ create: { width: 16, height: 16, channels: 3, background: '#446688' } })
+    .toColourspace('rgb16').tiff().toFile(sampleFile);
+  const proj = started.book.create('package-smoke');
+  proj.items.push({
+    id: 1, name: 'smoke.tif', source: sampleFile, mark: 'edit', choice: 'original',
+    versions: { original: { file: sampleFile, qa: { width: 16, height: 16 } } }
+  });
+  started.book.save();
+  const regionBinding = await fetch(started.url+`/region-binding?id=${encodeURIComponent(proj.id)}&f=1&v=original`);
+  assert.equal(regionBinding.status,200);
+  assert.match(regionBinding.headers.get('content-type'), /application\/json/);
+  const bindPayload = await regionBinding.json();
+  assert.equal(bindPayload.binding?.baseVersion, 'original');
+  assert.deepEqual(bindPayload.binding?.canvas, { width: 16, height: 16 });
+  assert.match(bindPayload.binding?.baseSha256 || '', /^[a-f0-9]{64}$/);
+  const badBinding = await fetch(started.url+`/region-binding?id=${encodeURIComponent(proj.id)}&f=1&v=nonexistent`);
+  assert.equal(badBinding.status,400);
+  const badJson = await badBinding.json();
+  assert.match(badJson.error || '', /Invalid base version|无效/);
   const icon = await fetch(started.url+'/shibaraw.svg');
   assert.equal(icon.status,200);
   assert.match(icon.headers.get('content-type'), /^image\/svg\+xml/);

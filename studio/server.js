@@ -28,6 +28,8 @@ import { planConsistencyAlignment, applyConsistencyAlignment } from './consisten
 import { segmentClickRegion } from './region-segment.js';
 import { assistRegions, inspectLocalVisionStatus } from './region-assist.js';
 import { createRegionAgent } from './region-agent.js';
+import { hash } from './process.js';
+import { normalizeGeometry } from './ui/region-safety.js';
 import { hasCrop } from './ui/color.js';
 import { samples } from './demo.js';
 import { inspectPatch } from './vision.js';
@@ -75,6 +77,49 @@ function overlapsDir(a,b){
 
 const STUDIO_API_VERSION=6;
 const ui=join(import.meta.dirname,'ui');
+const baseHashes = new Map();
+async function computeBaseSha256(filePath) {
+  const file = resolve(filePath);
+  const { size, mtimeMs } = await stat(file);
+  const key = JSON.stringify([file, size, mtimeMs]);
+  if (baseHashes.has(key)) return baseHashes.get(key);
+  const pending = hash(file).then(async digest => {
+    const after = await stat(file);
+    if (after.size !== size || after.mtimeMs !== mtimeMs) {
+      throw Error('BASE_HASH_MISMATCH: 底图已变化 / Base image changed');
+    }
+    return digest;
+  });
+  baseHashes.set(key, pending);
+  if (baseHashes.size > 64) baseHashes.delete(baseHashes.keys().next().value);
+  try {
+    return await pending;
+  } catch (error) {
+    if (baseHashes.get(key) === pending) baseHashes.delete(key);
+    throw error;
+  }
+}
+
+async function buildServerBinding(p, f, verKey) {
+  if (!p || !f) throw Error('无此图像 / Image not found');
+  if (typeof verKey !== 'string' || !Object.hasOwn(f.versions, verKey) || !f.versions[verKey]?.file) {
+    throw Error('无效的底图版本 / Invalid base version');
+  }
+  const version = f.versions[verKey];
+  const [baseSha256, meta] = await Promise.all([computeBaseSha256(version.file), sharp(version.file).metadata()]);
+  const orientation = meta.orientation || 1;
+  const { width, height } = meta.autoOrient ?? (orientation >= 5 ? { width: meta.height, height: meta.width } : meta);
+  const grade = version.qa?.grade;
+  const geometry = normalizeGeometry({ ...grade?.params, rotationVersion: grade?.rotationVersion || 0 });
+  return { projectId: p.id, frameId: f.id, baseVersion: verKey, baseSha256, orientation, canvas: { width, height }, geometry };
+}
+
+function checkExpectedHash(binding, expected) {
+  if (expected !== undefined && binding?.baseSha256 !== expected) {
+    throw Error('BASE_HASH_MISMATCH: 底图已变化 / Base image changed');
+  }
+}
+
 async function body(req){
   let text='';
   req.setEncoding('utf8');
@@ -135,12 +180,16 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         res.setHeader('Content-Type','image/svg+xml');
         return res.end(await readFile(join(ui,'shibaraw.svg')));
       }
-      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/assistant.js','/preference.js','/regions.js','/region-editor.js','/region-review.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/delivery.js','/brands.js','/xmp.js','/quad.js','/source.js','/cull-preview.js'].includes(path)){
+      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/assistant.js','/preference.js','/regions.js','/region-safety.js','/region-editor.js','/region-review.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/delivery.js','/brands.js','/xmp.js','/quad.js','/source.js','/cull-preview.js'].includes(path)){
         res.setHeader('Content-Type',(path==='/'?'text/html':path.endsWith('.css')?'text/css':'text/javascript')+'; charset=utf-8');
         return res.end(await readFile(join(ui,path==='/'?'index.htm':path.slice(1))));
       }
       const p=q('id')?book.project(q('id')):book.data.projects[0];
       if(req.method==='GET'){
+        if(path==='/region-binding'){
+          const f=p?.items.find(x=>x.id===Number(q('f')));
+          return send(res,{binding:await buildServerBinding(p,f,q('v'))});
+        }
         if(path==='/ping')return send(res,{app:'raw-retouch-studio',api:STUDIO_API_VERSION});
         if(path==='/profiles')return send(res,{profiles:profiles.list()});
         if(path==='/workflows')return send(res,{workflows:workflows.list()});
@@ -299,14 +348,16 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         const payload=await body(req);
         const f=p.items.find(x=>x.id===Number(payload.frame));
         if(!f)throw Error('无此图像');
-        const verKey=typeof payload.version==='string'&&Object.hasOwn(f.versions,payload.version)?payload.version:f.choice;
-        const ver=Object.hasOwn(f.versions,verKey)?f.versions[verKey]:null;
-        const imgPath=ver?.preview||f.preview||ver?.file;
-        if(!imgPath)throw Error('请等待预览生成后再标注');
+        const binding=await buildServerBinding(p,f,payload.version);
+        checkExpectedHash(binding,payload.expectedBaseSha256);
+        const ver=f.versions[payload.version];
+        const imgPath=ver.preview||ver.file;
+        const context={requestContext:payload.requestContext,snapshot:payload.snapshot,baseSha256:binding.baseSha256};
+        const respond=result=>send(res,{...result,binding});
         const subKey=!ver?.qa?.cropped?Object.keys(f.versions).findLast(k=>f.versions[k]?.qa?.subject&&f.versions[k]?.file):null;
         const subjectMaskPath=subKey?join(dirname(f.versions[subKey].file),'subject.png'):null;
         if(path==='/region-segment'){
-          return send(res,await segmentClickRegion(imgPath,payload.point,{
+          return respond(await segmentClickRegion(imgPath,payload.point,{
             tolerance:payload.tolerance,
             useModel:payload.useModel!==false,
             subjectMaskPath
@@ -315,7 +366,8 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         const controller=new AbortController();
         res.once('close',()=>controller.abort());
         if(path==='/region-grade-agent'){
-          return send(res,await regionAgent(imgPath,payload.objects,{
+          return respond(await regionAgent(imgPath,payload.objects,{
+            ...context,
             objectId:payload.objectId,
             editor:payload.editor,
             reviewer:payload.reviewer,
@@ -328,7 +380,8 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
             signal:controller.signal
           }));
         }
-        return send(res,await assistRegions(imgPath,payload.objects,{
+        return respond(await assistRegions(imgPath,payload.objects,{
+          ...context,
           genre:payload.genre||p.genre||'general',
           mode:payload.mode,
           subjectMaskPath,
@@ -550,7 +603,15 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         revealFolder(dir);
       }else {
         if(!q('id'))throw Error('请先选择项目');
-        outcome=book.action(p,a);
+        if(['saveRegions','clearRegions','restoreRegions'].includes(a.op)){
+          let binding=null;
+          if(a.op!=='restoreRegions'&&a.baseVersion!==undefined){
+            const f=p.items.find(x=>x.id===a.frame);
+            binding=await buildServerBinding(p,f,a.baseVersion);
+            checkExpectedHash(binding,a.expectedBaseSha256);
+          }
+          outcome=book.action(p,{...a,binding});
+        }else outcome=book.action(p,a);
       }
       void book.drain();
       send(res,{id:project.id,...outcome});

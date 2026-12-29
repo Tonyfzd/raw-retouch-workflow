@@ -5,6 +5,7 @@ import { settings, transform, hasTone, limits } from './color.js';
 
 export const REGION_SCHEMA = 'shibaraw-region-notes/1';
 export const REGION_DEMO_SCHEMA = 'shibaraw-region-notes-demo/1';
+export const REGION_DRAFT_SCHEMA = 'shibaraw-region-draft/1';
 export const REGION_NOTE_TYPES = ['adjust', 'preserve', 'lock', 'check'];
 export const MAX_REGION_OBJECTS = 12;
 export const MAX_POLYGONS_PER_OBJECT = 12;
@@ -256,7 +257,12 @@ export function exportRegionNotes(objects, dimensions = [0, 0]) {
       name: o.name,
       polygons: o.polygons,
       ...(o.strokes?.length && { strokes: o.strokes }),
-      ...(o.clickMask && { clickMask: o.clickMask }),
+      ...(o.clickMask && { clickMask: {
+        ...o.clickMask,
+        // Emit only decoded mask bytes, even if a permissive base64 reader
+        // accepted extra text after the padding.
+        bytesB64: encodeMaskBytes(decodeMaskBytes(o.clickMask.bytesB64, o.clickMask.width * o.clickMask.height))
+      } }),
       notes: o.notes,
       params: o.params,
       feather: o.feather,
@@ -265,15 +271,63 @@ export function exportRegionNotes(objects, dimensions = [0, 0]) {
   };
 }
 
-export function parseRegionNotes(doc) {
-  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw Error('标注单格式无效 / Invalid region notes JSON');
-  if (doc.schema !== REGION_SCHEMA && doc.schema !== REGION_DEMO_SCHEMA) {
+const plainObject = value => value !== null && typeof value === 'object' &&
+  [Object.prototype, null].includes(Object.getPrototypeOf(value));
+const positiveInt = value => Number.isSafeInteger(value) && value > 0;
+const nonempty = value => typeof value === 'string' && value.trim().length > 0;
+
+// Shared with region-safety.js. Keep the wire format validators here so the
+// document parser has no dependency on the editor state machine.
+export function normalizeGeometry(raw) {
+  const geometry = {};
+  for (const key of GEOM_KEYS) geometry[key] = Number.isFinite(raw?.[key]) ? raw[key] : 0;
+  geometry.rotationVersion = geometry.straighten || raw?.rotationVersion === 2 ? 2 : 0;
+  return geometry;
+}
+
+export function normalizeBinding(raw) {
+  if (!plainObject(raw)) return null;
+  const { projectId, frameId, baseVersion, baseSha256, orientation, canvas, geometry } = raw;
+  if (!nonempty(projectId) || !(positiveInt(frameId) || nonempty(frameId)) ||
+      !nonempty(baseVersion) || typeof baseSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(baseSha256) ||
+      !positiveInt(orientation) || orientation > 8 || !plainObject(canvas) ||
+      !positiveInt(canvas.width) || !positiveInt(canvas.height) || !plainObject(geometry)) return null;
+  for (const key of GEOM_KEYS) {
+    if (Object.hasOwn(geometry, key) && !Number.isFinite(geometry[key])) return null;
+  }
+  if (Object.hasOwn(geometry, 'rotationVersion') && ![0, 2].includes(geometry.rotationVersion)) return null;
+  return { projectId, frameId, baseVersion, baseSha256, orientation,
+    canvas: { width: canvas.width, height: canvas.height }, geometry: normalizeGeometry(geometry) };
+}
+
+export function parseRegionNotesWithMeta(doc) {
+  if (!plainObject(doc)) throw Error('标注单格式无效 / Invalid region notes JSON');
+  const { schema } = doc;
+  const draft = schema === REGION_DRAFT_SCHEMA;
+  if (!draft && schema !== REGION_SCHEMA && schema !== REGION_DEMO_SCHEMA) {
     throw Error('不支持的标注单版本 / Unsupported region notes schema');
   }
-  if (doc.coordinates !== 'upright-image-normalized') {
+  if ((!draft || doc.coordinates !== undefined) && doc.coordinates !== 'upright-image-normalized') {
     throw Error('不支持的坐标系 / Unsupported coordinate space');
   }
-  return normalizeRegionList(doc.objects);
+  if (!Array.isArray(doc.objects)) throw Error('对象列表无效 / Invalid region objects');
+  if (doc.dimensions !== undefined && (!Array.isArray(doc.dimensions) || doc.dimensions.length !== 2 ||
+      !positiveInt(doc.dimensions[0]) || !positiveInt(doc.dimensions[1]))) {
+    throw Error('标注单尺寸无效 / Invalid region dimensions');
+  }
+  const rawBinding = draft ? doc.binding ?? null : null;
+  if (draft && ((rawBinding !== null && !normalizeBinding(rawBinding)) ||
+      (doc.draftRev !== undefined && (!Number.isSafeInteger(doc.draftRev) || doc.draftRev < 0)))) {
+    throw Error('草稿绑定或版本无效 / Invalid draft binding or revision');
+  }
+  const dimensions = draft
+    ? (rawBinding ? [rawBinding.canvas.width, rawBinding.canvas.height] : (doc.dimensions?.slice() ?? null))
+    : doc.dimensions?.slice() ?? null;
+  return { schema, dimensions, objects: normalizeRegionList(doc.objects), hasLocalIdentity: !!rawBinding, rawBinding };
+}
+
+export function parseRegionNotes(doc) {
+  return parseRegionNotesWithMeta(doc).objects;
 }
 
 // Fast 1D horizontal + vertical box blur on Uint8Array mask inside tight bounding box.
