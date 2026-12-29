@@ -25,6 +25,8 @@ import { preferenceSummary } from './ui/preference.js';
 import { planLightroomSync, exportSidecarBundle } from './sidecar.js';
 import { WorkflowStore, planWorkflow, executeWorkflow } from './workflow.js';
 import { planConsistencyAlignment, applyConsistencyAlignment } from './consistency.js';
+import { segmentClickRegion } from './region-segment.js';
+import { assistRegions, inspectLocalVisionStatus } from './region-assist.js';
 import { hasCrop } from './ui/color.js';
 import { samples } from './demo.js';
 import { inspectPatch } from './vision.js';
@@ -131,7 +133,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         res.setHeader('Content-Type','image/svg+xml');
         return res.end(await readFile(join(ui,'shibaraw.svg')));
       }
-      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/assistant.js','/preference.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/delivery.js','/brands.js','/xmp.js','/quad.js','/source.js','/cull-preview.js'].includes(path)){
+      if(req.method==='GET'&&['/','/app.js','/style.css','/color.js','/editor.js','/assistant.js','/preference.js','/regions.js','/region-editor.js','/i18n.js','/reference.js','/genres.js','/recovery.js','/delivery.js','/brands.js','/xmp.js','/quad.js','/source.js','/cull-preview.js'].includes(path)){
         res.setHeader('Content-Type',(path==='/'?'text/html':path.endsWith('.css')?'text/css':'text/javascript')+'; charset=utf-8');
         return res.end(await readFile(join(ui,path==='/'?'index.htm':path.slice(1))));
       }
@@ -185,7 +187,7 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
           if(q('rev')===String(book.data.rev)&&(p?.id||'')===(q('id')||''))return send(res,{unchanged:true});
           const toggles=book.engineToggles();
           const es=engineState();
-          return send(res,{...book.view(p),subject:installed(),converter:canConvert(),photoshop:book.photoshopAllowed,profiles:profiles.list(),workflows:workflows.list(),watermarks:book.watermarks.list(),engines:capabilities(null,undefined,toggles),engineState:es,onnxCpuSession:book.onnxCpuSessionState(),source:source&&basename(source),waifu:es.waifu2x.installed&&es.waifu2x.enabled});
+          return send(res,{...book.view(p),subject:installed(),regionAssist:inspectLocalVisionStatus(),converter:canConvert(),photoshop:book.photoshopAllowed,profiles:profiles.list(),workflows:workflows.list(),watermarks:book.watermarks.list(),engines:capabilities(null,undefined,toggles),engineState:es,onnxCpuSession:book.onnxCpuSessionState(),source:source&&basename(source),waifu:es.waifu2x.installed&&es.waifu2x.enabled});
         }
         if(path==='/cache'){
           if(!p)throw Error('请先选择项目');
@@ -289,6 +291,33 @@ export async function serve(root,{port=4317,source,open=false,agent=false}={}){
         const controller=new AbortController();
         res.once('close',()=>controller.abort());
         return send(res,await gradeAgent(await body(req),controller.signal));
+      }
+      if(path==='/region-segment'||path==='/region-assist'){
+        if(!p)throw Error('请先选择项目');
+        const payload=await body(req);
+        const f=p.items.find(x=>x.id===Number(payload.frame));
+        if(!f)throw Error('无此图像');
+        const verKey=typeof payload.version==='string'&&Object.hasOwn(f.versions,payload.version)?payload.version:f.choice;
+        const ver=Object.hasOwn(f.versions,verKey)?f.versions[verKey]:null;
+        const imgPath=ver?.preview||f.preview||ver?.file;
+        if(!imgPath)throw Error('请等待预览生成后再标注');
+        const subKey=!ver?.qa?.cropped?Object.keys(f.versions).findLast(k=>f.versions[k]?.qa?.subject&&f.versions[k]?.file):null;
+        const subjectMaskPath=subKey?join(dirname(f.versions[subKey].file),'subject.png'):null;
+        if(path==='/region-segment'){
+          return send(res,await segmentClickRegion(imgPath,payload.point,{
+            tolerance:payload.tolerance,
+            useModel:payload.useModel!==false,
+            subjectMaskPath
+          }));
+        }
+        const controller=new AbortController();
+        res.once('close',()=>controller.abort());
+        return send(res,await assistRegions(imgPath,payload.objects,{
+          genre:payload.genre||p.genre||'general',
+          mode:payload.mode,
+          subjectMaskPath,
+          signal:controller.signal
+        }));
       }
       if(path==='/agent'){
         if(!token||!matchToken(req.headers['x-studio-session'],token))throw Error('Studio bridge disabled or session expired');

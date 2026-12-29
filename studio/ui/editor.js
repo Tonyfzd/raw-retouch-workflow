@@ -7,6 +7,8 @@ import { toXmp, fromXmp, exportRecipe, parseRecipe, GENRES } from './xmp.js'
 import { t } from './i18n.js'
 import { assistantPanel, runAssistant, checkAssistant, assistantPreference, selectRoles, highlightRisk, shadowRisk, ASPECT_LABELS, formatControl as fmt } from './assistant.js'
 import { comparePreference, personalize } from './preference.js'
+import { applyRegionEdits, hasActiveRegionEdits, normalizeRegionList } from './regions.js'
+import { regionToolbarHtml, regionPanelHtml, mountRegionOverlay, paintRegionOverlay, handleRegionCommand, handleRegionInput, cloneRegions } from './region-editor.js'
 
 const $=s=>document.querySelector(s)
 const BAND_SWATCHES={
@@ -24,7 +26,7 @@ function subjectVersions(f){return Object.keys(f.versions).filter(k=>f.versions[
 function titleOf(f,engine,names){
  const qa=f?.versions[engine]
  if(qa?.grade){
-  const scope=qa.grade.mask?.scope==='subject'?' · '+t('scope_subject'):qa.grade.mask?.scope==='background'?' · '+t('scope_background'):''
+  const scope=qa.grade.regions?.length?' · '+t('regVersionSuffix',{n:qa.grade.regions.length}):qa.grade.mask?.scope==='subject'?' · '+t('scope_subject'):qa.grade.mask?.scope==='background'?' · '+t('scope_background'):''
   return t('gradePrefix',{n:grades(f).indexOf(engine)+1,base:titleOf(f,qa.grade.base,names)})+scope
  }
  if(qa?.psReturn)return 'Photoshop · '+(Object.keys(f.versions).filter(k=>f.versions[k].psReturn).indexOf(engine)+1)
@@ -54,9 +56,13 @@ function load(key,f,force){
  let d=drafts.get(key)
  if(!d){
    const initial=f.versions[f.choice]?.grade??{base:f.choice,params:settings()}
+   const initialRegions=cloneRegions(initial.regions||f.regions?.objects||[])
    d={
      base:initial.base,params:settings(initial.params),genre:null,
-     maskScope:initial.mask?.scope||'full',maskVersion:initial.mask?.version||'',
+     maskScope:initialRegions.length?'full':(initial.mask?.scope||'full'),maskVersion:initial.mask?.version||'',
+     regions:initialRegions,regionMode:initialRegions.length>0,activeRegionId:initialRegions[0]?.id??null,
+     regionTool:'rect',regionExtend:false,regionShow:true,regionTolerance:26,regionBrushRadius:0.05,
+     regionUseLocalVision:false,regionAssistResult:null,
      undo:[],redo:[],section:0,hslAxis:'sat',compare:false,split:50,clipping:false,
      refStrength:78,refSkinGuard:true,refAnalysis:null,refName:'',refPalette:null,refNote:''
    }
@@ -67,6 +73,12 @@ function load(key,f,force){
        if(GENRES.includes(v.genre))d.genre=v.genre
        if(['full','subject','background'].includes(v.maskScope))d.maskScope=v.maskScope
        if(typeof v.maskVersion==='string')d.maskVersion=v.maskVersion
+       if(Array.isArray(v.regions)){
+         try{
+           d.regions=normalizeRegionList(v.regions)
+           if(d.regions.length){d.maskScope='full';d.activeRegionId=d.regions[0].id}
+         }catch{}
+       }
      }
    }catch{}
    drafts.set(key,d)
@@ -75,7 +87,9 @@ function load(key,f,force){
  if(force&&Object.hasOwn(f.versions,force)){
    const g=f.versions[force].grade
    if(g){
-     update(d,settings(g.params),g.base,d.genre,g.mask?.scope||'full',g.mask?.version||d.maskVersion)
+     const nextRegs=cloneRegions(g.regions||[])
+     update(d,settings(g.params),g.base,d.genre,nextRegs.length?'full':(g.mask?.scope||'full'),g.mask?.version||d.maskVersion,nextRegs)
+     if(nextRegs.length){d.regionMode=true;d.activeRegionId=nextRegs[0].id}
    }else{
      update(d,d.params,force)
    }
@@ -84,16 +98,17 @@ function load(key,f,force){
 }
 function persist(d){
  try{localStorage.setItem(editor.key,JSON.stringify({
-   base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion
+   base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion,regions:d.regions||[]
  }))}
  catch{editor.toast(t('draftSaveFailed'))}
 }
-function update(d,params,base=d.base,genre=d.genre,maskScope=d.maskScope,maskVersion=d.maskVersion){
+function update(d,params,base=d.base,genre=d.genre,maskScope=d.maskScope,maskVersion=d.maskVersion,regions=d.regions){
+ const nextRegions=cloneRegions(regions||[])
  if(base===d.base&&d.genre===genre&&maskScope===d.maskScope&&maskVersion===d.maskVersion&&
-    JSON.stringify(d.params)===JSON.stringify(params))return
- d.undo.push({base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion})
+    JSON.stringify(d.params)===JSON.stringify(params)&&JSON.stringify(d.regions||[])===JSON.stringify(nextRegions))return
+ d.undo.push({base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion,regions:cloneRegions(d.regions)})
  if(d.undo.length>40)d.undo.shift()
- d.redo=[];d.params=params;d.base=base;d.genre=genre;d.maskScope=maskScope;d.maskVersion=maskVersion
+ d.redo=[];d.params=params;d.base=base;d.genre=genre;d.maskScope=maskScope;d.maskVersion=maskVersion;d.regions=nextRegions
 }
 function sliderHtml(k,v,swatch=''){
  const label=t('tone_'+k)
@@ -131,11 +146,15 @@ function sameMask(a,b){
  if(!a&&!b)return true
  return a?.version===b?.version&&a?.scope===b?.scope
 }
+function sameRegions(a,b){
+ return JSON.stringify(a||[])===JSON.stringify(b||[])
+}
 function current(d,f){
- const m=activeMask(d,f)
+ const m=d.regions?.length?null:activeMask(d,f)
  return grades(f).find(k=>{
   const g=f.versions[k].grade
-  return (!d.params.straighten||g.rotationVersion===2)&&g.base===d.base&&sameMask(g.mask,m)&&JSON.stringify(g.params)===JSON.stringify(d.params)
+  return (!d.params.straighten||g.rotationVersion===2)&&g.base===d.base&&sameMask(g.mask,m)&&
+    sameRegions(g.regions,d.regions)&&JSON.stringify(g.params)===JSON.stringify(d.params)
  })
 }
 const usePreferences=new Set()
@@ -216,10 +235,13 @@ function gradePage(opts){
  <div class="spacer"></div>${button('undo',t('undo'))}${button('redo',t('redo'))}${button('reset',t('reset'))}</div>
  <div class="color-view" id="colorView">
  <canvas id="after"></canvas><canvas id="before"></canvas>
+ <canvas id="regionMaskCanvas" ${d.regionMode&&d.regionShow!==false?'':'hidden'}></canvas>
+ <svg id="regionLayer" preserveAspectRatio="xMidYMid meet" aria-label="${esc(t('regOverlayLabel'))}" ${d.regionMode?'':'hidden'}></svg>
  <div id="colorLine"></div><input type="range" id="colorSplit" name="colorSplit" aria-label="${t('beforeAfter')}" min="0" max="100" value="${d.split}">
  <em id="colorHint">${t('loadingPreview')}</em></div>
- <div class="toolbar color-tools">${button('compare',icon('eye')+' '+t('beforeAfter'),d.compare?'active':'')}${button('clip',t('clipWarning'),d.clipping?'active':'')}
+ <div class="toolbar color-tools">${button('compare',icon('eye')+' '+t('beforeAfter'),d.compare?'active':'')}${button('clip',t('clipWarning'),d.clipping?'active':'')}${button('regionMode',t('regModeBtn')+(d.regions?.length?' ('+d.regions.length+')':''),d.regionMode?'active':'')}
  <div class="spacer"></div>${button('copy',t('copyParams'))}${button('paste',t('pasteParams'))}</div>
+ ${d.regionMode?regionToolbarHtml(d,btn):''}
  <div class="master-strip" role="group" aria-label="${t('masterLooks')}">
  <div class="color-history"><b>${t('masterLooks')}</b>${button('ref',icon(d.refAnalysis?'refresh':'plus')+t(d.refAnalysis?'replaceRef':'matchRef'),'ref-import')}
  <input type="file" id="refInput" name="refInput" accept="image/jpeg,image/png,image/webp" hidden><span>${t('refFormats')}</span></div>
@@ -242,6 +264,7 @@ function gradePage(opts){
  <div id="tasteInfo">${tasteSummaryHtml(genre)}</div>
  <div class="pref-tools">${button('preference',t('prefCompare'))}${f.preferenceGenre?button('forget',t('prefForget',{genre:esc(genreName(f.preferenceGenre))})):''}</div>
  ${scopeHtml}
+ ${d.regionMode?regionPanelHtml(d,f,opts.state,btn,esc):''}
  <canvas id="hist" width="512" height="112" aria-label="RGB Histogram"></canvas><div id="readout"></div>
  <div class="seg color-tabs">${groups.map((_,i)=>button('section',t('grp_'+i),i===d.section?'active':'',i)).join('')}</div>
  <div id="sliders">${sliders(d)}</div>
@@ -275,12 +298,13 @@ function drawCurveGraph(s){
 function buttons(){
  const {d,f,btn,photo,state}=editor
  const v=current(d,f)
- const m=activeMask(d,f)
+ const m=d.regions?.length?null:activeMask(d,f)
  const waiting=state.jobs.some(j=>j.frame===f.id&&['running','queued'].includes(j.status)&&
-   j.grade?.base===d.base&&sameMask(j.grade?.mask,m)&&JSON.stringify(j.grade.params)===JSON.stringify(d.params))
+   j.grade?.base===d.base&&sameMask(j.grade?.mask,m)&&sameRegions(j.grade?.regions,d.regions)&&JSON.stringify(j.grade.params)===JSON.stringify(d.params))
+ const canRender=hasAnyEdit(d.params)||hasActiveRegionEdits(d.regions)
  $('#saveColor').innerHTML=v?`${btn('tone-choose',f.choice===v&&f.mark==='edit'?t('selectedDelivery'):t('chooseGradeAndMark'),'primary wide',`data-value="${v}"`)}
  <a class="wide" href="${photo(f,'master',v)}" download>${t('downloadTiff')}</a>`:
- btn('tone-save',waiting?t('renderingInQueue'):t('renderFullRes'),'primary wide',waiting||!hasAnyEdit(d.params)?'disabled':'')
+ btn('tone-save',waiting?t('renderingInQueue'):t('renderFullRes'),'primary wide',waiting||!canRender?'disabled':'')
  for(const control of ['undo','redo'])$(`[data-do="tone-${control}"]`).disabled=!d[control].length
  for(const b of document.querySelectorAll('.look'))b.classList.toggle('active',
    JSON.stringify(settings(presets[b.dataset.value][1]))===JSON.stringify(d.params))
@@ -378,6 +402,10 @@ async function ensureMaskAlpha(target){
 function gradedPixels({d,input,maskAlpha},params){
  const copy=new ImageData(new Uint8ClampedArray(input.data),input.width,input.height)
  const data=copy.data
+ if(d.regions?.length){
+  applyRegionEdits(data,input.width,input.height,4,d.regions,hasTone(params)?params:null)
+  return copy
+ }
  if(hasTone(params)&&(d.maskScope==='full'||maskAlpha?.length===input.width*input.height)){
   transform(data,4,params)
   if(d.maskScope!=='full'){
@@ -431,7 +459,8 @@ function paint(){
   }
  }
  drawCurveGraph(d.params)
- $('#colorHint').textContent=d.compare?t('hintCompare'):hasAnyEdit(d.params)?t('hintPreview'):t('hintUnedited')
+ paintRegionOverlay(editor)
+ $('#colorHint').textContent=d.compare?t('hintCompare'):(hasAnyEdit(d.params)||hasActiveRegionEdits(d.regions))?t('hintPreview'):t('hintUnedited')
  buttons()
 }
 function divider(d){
@@ -479,12 +508,41 @@ function applyRefMatch(target,recordUndo=true){
  else d.params=params
  persist(d)
 }
+function regionHelpers(){
+ return {
+  commitRegions(next,recordUndo){
+   if(!editor)return
+   const {d}=editor
+   if(recordUndo){
+    update(d,d.params,d.base,d.genre,next.length?'full':d.maskScope,d.maskVersion,next)
+   }else{
+    d.regions=next
+    if(next.length)d.maskScope='full'
+   }
+   persist(d)
+  },
+  recordUndoOnce(el){
+   if(!editor||point===el)return
+   point=el
+   const {d}=editor
+   d.undo.push({base:d.base,params:d.params,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion,regions:cloneRegions(d.regions)})
+   if(d.undo.length>40)d.undo.shift()
+   d.redo=[]
+  },
+  repaint(){
+   cancelAnimationFrame(frameRequest)
+   frameRequest=requestAnimationFrame(paint)
+  }
+ }
+}
 function mountEditor(){
  const img=$('#toneSource')
  if(!img)return
  const {d}=editor
  const target=editor
  void ensureTaste(target)
+ mountRegionOverlay(target,regionHelpers())
+ $('#regionLayer')?.addEventListener('region-escape',()=>paintRegionOverlay(target))
  $('#recipeInput').onchange=async e=>{
    const file=e.target.files[0]
    e.target.value=''
@@ -590,6 +648,7 @@ function mountEditor(){
 function toneInput(el){
  if(!editor)return
  if(assistantPreference(el))return
+ if(handleRegionInput(el,editor,regionHelpers()))return
  const {d,render}=editor
  if(el.id==='preferenceStrength'){
    strengths.set(d.genre??editor.state.genre??'general',Number(el.value))
@@ -657,6 +716,15 @@ async function toneCommand(op,value){
  const {f,d,render,toast,action,selected,input,ask}=editor
  const params=d.params
  const genre=d.genre??editor.state.genre??'general'
+ if(op==='regionMode'){
+  d.regionMode=!d.regionMode
+  if(d.regionMode&&d.maskScope!=='full')d.maskScope='full'
+  persist(d)
+  return render()
+ }
+ if(op.startsWith('reg:')){
+  return handleRegionCommand(op.slice(4),value,editor,regionHelpers())
+ }
  if(op==='forget'){
    await action('clearPreference',{frame:f.id})
    return toast(t('prefForgot'))
@@ -712,7 +780,7 @@ async function toneCommand(op,value){
  }
  if(op==='xmp'){
    if(!hasAnyEdit(params))return toast(t('adjustFirst'))
-   if((d.maskScope!=='full'||hasCrop(params)||(params.mono>0&&params.mono<100))&&
+   if((d.maskScope!=='full'||d.regions?.length||hasCrop(params)||(params.mono>0&&params.mono<100))&&
       !await ask(t('xmpLimits')))return
    const xml=toXmp(params)
    const a=document.createElement('a')
@@ -780,8 +848,11 @@ async function toneCommand(op,value){
  if(op==='undo'||op==='redo'){
    const prior=d[op].pop()
    if(!prior)return
-   d[op==='undo'?'redo':'undo'].push({params,base:d.base,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion})
+   d[op==='undo'?'redo':'undo'].push({params,base:d.base,genre:d.genre,maskScope:d.maskScope,maskVersion:d.maskVersion,regions:cloneRegions(d.regions)})
    Object.assign(d,prior)
+   d.regions=cloneRegions(prior.regions||[])
+   if(d.regions.length&&!d.regions.some(r=>r.id===d.activeRegionId))d.activeRegionId=d.regions[0].id
+   d.regionAssistResult=null
  }
  if(op==='reset')update(d,settings(),d.base,null,'full',d.maskVersion)
  if(op==='resetCrop')update(d,{...params,straighten:0,cropAspect:0,cropZoom:0,cropX:0,cropY:0})
@@ -797,7 +868,9 @@ async function toneCommand(op,value){
  }
  if(op==='restore'){
    const v=f.versions[value].grade
-   update(d,settings(v.params),v.base,d.genre,v.mask?.scope||'full',v.mask?.version||d.maskVersion)
+   const nextRegs=cloneRegions(v.regions||[])
+   update(d,settings(v.params),v.base,d.genre,nextRegs.length?'full':(v.mask?.scope||'full'),v.mask?.version||d.maskVersion,nextRegs)
+   if(nextRegs.length){d.regionMode=true;d.activeRegionId=nextRegs[0].id}
  }
  if(op==='auto'){
    if(!input)return toast(t('waitBaseLoad'))
@@ -809,14 +882,17 @@ async function toneCommand(op,value){
  if(op==='compare')d.compare=!d.compare
  if(op==='clip')d.clipping=!d.clipping
  if(op==='save'||op==='batch'){
-   const mask=activeMask(d,f)
+   const regions=d.regions?.length?d.regions:null
+   const mask=regions?null:activeMask(d,f)
    if(mask&&(!f.versions[mask.version]?.subject||f.versions[d.base]?.cropped||!editor.maskAlpha))
      return toast(t('missingGradeMask'))
    if(op==='batch'){
+     if(regions)return toast(t('regNoBatch'))
      if(!selected)return toast(t('markPicksFirst'))
      if(!await ask(t('syncBatchConfirm',{n:selected})+(mask?' '+t('syncMaskConfirm'):'')))return
    }
-   const result=await action(op==='save'?'grade':'gradeBatch',{frame:f.id,base:d.base,params,...(mask&&{mask})})
+   if(op==='save'&&regions)await action('saveRegions',{frame:f.id,objects:regions})
+   const result=await action(op==='save'?'grade':'gradeBatch',{frame:f.id,base:d.base,params,...(mask&&{mask}),...(regions&&{regions})})
    if(result?.skipped?.length)return toast(t('masksSkipped',{n:result.skipped.length,m:result.matched}))
    return toast(t('queuedGrade'))
  }

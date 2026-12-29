@@ -1,6 +1,6 @@
 // Pure-local personal aesthetic learning across saved style profiles and confirmed project grades.
 // Returns anonymized numerical tendencies only — never file paths, filenames, or camera serials.
-import { settings, limits } from './ui/color.js';
+import { settings, limits, hasTone } from './ui/color.js';
 
 const SKIP_KEYS = new Set([
   'straighten', 'cropAspect', 'cropZoom', 'cropX', 'cropY',
@@ -77,6 +77,7 @@ export function learnTaste(projects = [], profiles = [], targetGenre = 'general'
       const chosen = f?.choice && f?.versions?.[f.choice];
       const grade = chosen?.qa?.grade;
       if (!grade?.params) continue;
+      if (grade.regions?.length && !hasTone(grade.params)) continue;
       if (f.mark === 'skip') continue;
       try {
         rawSamples.push({

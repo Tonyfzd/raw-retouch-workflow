@@ -11,7 +11,7 @@ assert.ok(process.versions.electron && process.resourcesPath, 'Use ELECTRON_RUN_
 const load = createRequire(join(root, 'package.json'));
 const pkg = load('./package.json');
 assert.equal(pkg.version, JSON.parse(await readFile(new URL('../desktop/package.json',import.meta.url))).version);
-for (const file of ['main.js','preload.cjs','studio/server.js','studio/worker.js','studio/agent-grade.js','studio/agy-vision.js','studio/ui/assistant.js','studio/ui/preference.js','studio/xmp-structure.js','studio/onnx-child.js','studio/onnx-runner.js','denoise/onnx-phases.js','agent/grades.json','scripts/setup-subject.js','scripts/setup-denoise.js']) {
+for (const file of ['main.js','preload.cjs','studio/server.js','studio/worker.js','studio/agent-grade.js','studio/agy-vision.js','studio/region-segment.js','studio/region-assist.js','studio/ui/assistant.js','studio/ui/preference.js','studio/ui/regions.js','studio/ui/region-editor.js','studio/xmp-structure.js','studio/onnx-child.js','studio/onnx-runner.js','denoise/onnx-phases.js','agent/grades.json','scripts/setup-subject.js','scripts/setup-denoise.js']) {
   assert.ok((await readFile(join(root,file))).length, file);
 }
 for (const lib of ['sharp','onnxruntime-node','onnxruntime-web']) {
@@ -44,6 +44,12 @@ try {
   const preference = await fetch(started.url+'/preference.js');
   assert.equal(preference.status,200);
   assert.match(preference.headers.get('content-type'), /javascript/);
+  const regions = await fetch(started.url+'/regions.js');
+  assert.equal(regions.status,200);
+  assert.match(regions.headers.get('content-type'), /javascript/);
+  const regionEditor = await fetch(started.url+'/region-editor.js');
+  assert.equal(regionEditor.status,200);
+  assert.match(regionEditor.headers.get('content-type'), /javascript/);
   const icon = await fetch(started.url+'/shibaraw.svg');
   assert.equal(icon.status,200);
   assert.match(icon.headers.get('content-type'), /^image\/svg\+xml/);

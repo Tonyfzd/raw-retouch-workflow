@@ -163,7 +163,9 @@ export async function planLightroomSync(project, options = {}) {
       ...(label && { label }),
       version: f.choice,
       hasGrade,
-      ...(hasGrade && chosen?.qa?.grade?.mask?.scope && {localGradeScope:chosen.qa.grade.mask.scope}),
+      ...(chosen?.qa?.grade?.regions?.length
+        ? {localGradeScope:'regions',localRegionCount:chosen.qa.grade.regions.length}
+        : (hasGrade && chosen?.qa?.grade?.mask?.scope && {localGradeScope:chosen.qa.grade.mask.scope})),
       gradeKeys,
       ...(hasGrade && { params: gradeParams }),
       ...(sourceSha256 && { sourceSha256 }),
