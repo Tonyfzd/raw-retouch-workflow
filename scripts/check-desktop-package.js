@@ -16,7 +16,13 @@ for (const file of ['main.js','preload.cjs','studio/server.js','studio/worker.js
 }
 for (const lib of ['sharp','onnxruntime-node','onnxruntime-web']) {
   assert.ok(load.resolve(lib).startsWith(resolve(root,'node_modules')+sep), 'Missing packaged dependency '+lib);
-  load(lib);
+  const runtime = load(lib);
+  if (lib.startsWith('onnxruntime-')) {
+    const backend = lib.slice('onnxruntime-'.length);
+    const expected = pkg.dependencies[lib];
+    assert.equal(runtime.env.versions[backend], expected, lib + ' version mismatch');
+    assert.equal(runtime.env.versions.common, expected, lib + ' loaded incompatible onnxruntime-common');
+  }
 }
 
 const dir = await mkdtemp(join(tmpdir(),'shibaraw-package-'));

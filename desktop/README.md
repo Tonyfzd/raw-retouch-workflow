@@ -58,9 +58,13 @@ Open **Models & Runtime → Verify offline package**. Keep the original installe
 
 ## GitHub artifact attestations / GitHub 构建证明
 
+v2.9.1 pins the desktop native ONNX runtime to 1.30.0 for Windows multi-model exit testing. Web inference stays on 1.31.1. The packaged smoke test checks that each backend loads its matching common library. DirectML first-run failures can still occur. Inspect retry diagnostics separately from GPU completions.
+
+桌面版 v2.9.1 将原生 ONNX 运行库锁定到 1.30.0，Web 端仍使用 1.31.1。打包测试分别核对两个后端及其公共库的实际加载版本。DirectML 首块推理仍可能异常，验收时单独记录 CPU 恢复和 GPU 完成次数。
+
 The desktop workflow signs the installers, checksums and update manifest together on GitHub-hosted runners. A separate job checks the artifacts from the same run and issues SLSA build provenance on main or v2 tags. It cannot publish a release. Before publishing, verify the workflow, source ref, commit and SHA-256 for every file, then check the uploaded assets against those same digests. Use the tag for a tag build or `refs/heads/main` for a manual build.
 
-桌面构建完成后，独立任务会为安装包、校验文件和更新清单生成 GitHub 构建证明。请从可信的发布说明确认构建提交和引用，再用 GitHub CLI 逐个验证。以下示例用于 v2.9.0 标签的 Windows x64 安装包，在下载目录运行。其他版本请使用对应的引用。
+桌面构建完成后，独立任务会为安装包、校验文件和更新清单生成 GitHub 构建证明。请从可信的发布说明确认构建提交和引用，再用 GitHub CLI 逐个验证。以下示例用于 v2.9.1 标签的 Windows x64 安装包，在下载目录运行。其他版本请使用对应的引用。
 
 ```powershell
 $repo = 'Tonyfzd/raw-retouch-workflow'
@@ -70,7 +74,7 @@ $files = @(Get-ChildItem -File -Filter 'ShibaRAW-*.exe')
 if ($files.Count -ne 2) { throw 'Expected Setup and Portable' }
 $files += Get-Item -ErrorAction Stop SHA256SUMS.txt, update-manifest.json
 foreach ($file in $files) {
-  gh attestation verify $file.FullName -R $repo --deny-self-hosted-runners --signer-workflow "$repo/.github/workflows/release-desktop.yml" --source-ref refs/tags/v2.9.0 --source-digest $commit
+  gh attestation verify $file.FullName -R $repo --deny-self-hosted-runners --signer-workflow "$repo/.github/workflows/release-desktop.yml" --source-ref refs/tags/v2.9.1 --source-digest $commit
   if ($LASTEXITCODE -ne 0) { throw "Verification failed for $file" }
 }
 ```

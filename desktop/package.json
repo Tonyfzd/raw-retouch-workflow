@@ -1,6 +1,6 @@
 {
   "name": "shibaraw-desktop",
-  "version": "2.9.0",
+  "version": "2.9.1",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -18,7 +18,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "libraw-wasm": "1.6.0",
-    "onnxruntime-node": "1.31.1",
+    "onnxruntime-node": "1.30.0",
     "onnxruntime-web": "1.31.1",
     "sharp": "0.35.5",
     "zod": "4.6.7"
