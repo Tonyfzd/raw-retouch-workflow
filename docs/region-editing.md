@@ -2,7 +2,7 @@
 
 [开发路线图](roadmap.md) · [离线标注原型](prototypes/region-notes.html) · [工作台指南](studio.md)
 
-**适用版本**　[v2.9.0-rc.1](https://github.com/Tonyfzd/raw-retouch-workflow/releases/tag/v2.9.0-rc.1) Windows 预发布版。进入「调色工作室 → 多对象局部」，即可分别标注、调整和保护画面中的对象。下文按功能加入的版本组织。
+**适用版本**　[v2.9.1](https://github.com/Tonyfzd/raw-retouch-workflow/releases/tag/v2.9.1) Windows 正式版。进入「调色工作室 → 多对象局部」，即可分别标注、调整和保护画面中的对象。下文按功能加入的版本组织。
 
 **English summary.** Open **Color Studio → Local Regions** to select subjects and add notes. You can lock pixels, review adjustments independently and reuse edits across a burst. The [offline demo](prototypes/region-notes.html) exports notes only. Import them on the same frame, check alignment and confirm before applying.
 

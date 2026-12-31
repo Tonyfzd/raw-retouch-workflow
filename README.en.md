@@ -15,12 +15,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Tonyfzd/raw-retouch-workflow/releases/download/v2.9.0-rc.1/ShibaRAW-Setup-2.9.0-rc.1-x64.exe"><img src="docs/assets/setup.svg" width="164" alt="Download the Windows x64 installer"></a>
-  <a href="https://github.com/Tonyfzd/raw-retouch-workflow/releases/download/v2.9.0-rc.1/ShibaRAW-Portable-2.9.0-rc.1-x64.exe"><img src="docs/assets/portable.svg" width="164" alt="Download Windows x64 portable"></a>
+  <a href="https://github.com/Tonyfzd/raw-retouch-workflow/releases/download/v2.9.1/ShibaRAW-Setup-2.9.1-x64.exe"><img src="docs/assets/setup.svg" width="164" alt="Download the Windows x64 installer"></a>
+  <a href="https://github.com/Tonyfzd/raw-retouch-workflow/releases/download/v2.9.1/ShibaRAW-Portable-2.9.1-x64.exe"><img src="docs/assets/portable.svg" width="164" alt="Download Windows x64 portable"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Tonyfzd/raw-retouch-workflow/releases/tag/v2.9.0-rc.1">v2.9.0-rc.1</a> · Unsigned Windows x64 pre-release · <a href="https://github.com/Tonyfzd/raw-retouch-workflow/releases/download/v2.9.0-rc.1/SHA256SUMS.txt">SHA-256 checksums</a>
+  <a href="https://github.com/Tonyfzd/raw-retouch-workflow/releases/tag/v2.9.1">v2.9.1</a> · Windows x64 stable · No Windows Authenticode signature · <a href="https://github.com/Tonyfzd/raw-retouch-workflow/releases/download/v2.9.1/SHA256SUMS.txt">SHA-256 checksums</a>
 </p>
 
 ## One photo, three instructions
@@ -39,7 +39,7 @@ Open **Color Studio → Local Regions** to give different parts of a photo their
 
 ## Get started
 
-**Windows** users can choose Setup or Portable above. Verify the download against the checksums on the [release page](https://github.com/Tonyfzd/raw-retouch-workflow/releases/tag/v2.9.0-rc.1). Open the built-in demo to explore Studio without camera files, Adobe apps or a dedicated GPU.
+**Windows** users can choose Setup or Portable above. Verify the GitHub build provenance and SHA-256 as described on the [release page](https://github.com/Tonyfzd/raw-retouch-workflow/releases/tag/v2.9.1). Windows may show an unknown publisher warning. Open the built-in demo to explore Studio without camera files, Adobe apps or a dedicated GPU.
 
 **From source**, install Node.js 22.12 or newer, npm and Git. If PowerShell blocks `npm.ps1`, use `npm.cmd`.
 

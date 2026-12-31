@@ -15,12 +15,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Tonyfzd/raw-retouch-workflow/releases/download/v2.9.0-rc.1/ShibaRAW-Setup-2.9.0-rc.1-x64.exe"><img src="docs/assets/setup.svg" width="164" alt="下载 Windows x64 安装版"></a>
-  <a href="https://github.com/Tonyfzd/raw-retouch-workflow/releases/download/v2.9.0-rc.1/ShibaRAW-Portable-2.9.0-rc.1-x64.exe"><img src="docs/assets/portable.svg" width="164" alt="下载 Windows x64 便携版"></a>
+  <a href="https://github.com/Tonyfzd/raw-retouch-workflow/releases/download/v2.9.1/ShibaRAW-Setup-2.9.1-x64.exe"><img src="docs/assets/setup.svg" width="164" alt="下载 Windows x64 安装版"></a>
+  <a href="https://github.com/Tonyfzd/raw-retouch-workflow/releases/download/v2.9.1/ShibaRAW-Portable-2.9.1-x64.exe"><img src="docs/assets/portable.svg" width="164" alt="下载 Windows x64 便携版"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Tonyfzd/raw-retouch-workflow/releases/tag/v2.9.0-rc.1">v2.9.0-rc.1</a> · Windows x64 未签名预发布版 · <a href="https://github.com/Tonyfzd/raw-retouch-workflow/releases/download/v2.9.0-rc.1/SHA256SUMS.txt">校验 SHA-256</a>
+  <a href="https://github.com/Tonyfzd/raw-retouch-workflow/releases/tag/v2.9.1">v2.9.1</a> · Windows x64 正式版 · 未使用 Windows Authenticode 签名 · <a href="https://github.com/Tonyfzd/raw-retouch-workflow/releases/download/v2.9.1/SHA256SUMS.txt">校验 SHA-256</a>
 </p>
 
 ## 一张照片，三个局部要求
@@ -39,7 +39,7 @@
 
 ## 第一次使用
 
-**Windows 用户**可选上方的安装版（Setup）或免安装便携版（Portable）。运行前请对照 [发布页](https://github.com/Tonyfzd/raw-retouch-workflow/releases/tag/v2.9.0-rc.1) 的校验文件。打开工作台后点「试用合成示例」，无需自己的照片、Adobe 软件或独立显卡。
+**Windows 用户**可选上方的安装版（Setup）或免安装便携版（Portable）。运行前请按 [发布页](https://github.com/Tonyfzd/raw-retouch-workflow/releases/tag/v2.9.1) 的说明验证 GitHub 构建证明和 SHA-256。Windows 可能显示未知发布者提示。打开工作台后点「试用合成示例」，无需自己的照片、Adobe 软件或独立显卡。
 
 **从源码启动**需要 Node.js 22.12+、npm 和 Git。若 PowerShell 限制运行 `npm.ps1`，可改用 `npm.cmd`。
 

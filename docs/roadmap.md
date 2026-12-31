@@ -36,7 +36,7 @@ v2.0 Windows x64 本地候选版冻结在 RC3。签名、macOS 实机验收和 D
 
 ### 多对象修图与后续版本
 
-以下功能已合入 `main`。Windows x64 安装版及便携版见 [v2.9.0-rc.1](https://github.com/Tonyfzd/raw-retouch-workflow/releases/tag/v2.9.0-rc.1)。详见 [上手流程与验收标准](region-editing.md)。[离线标注原型](prototypes/region-notes.html) 可下载后打开，生成的 JSON 可导入工作台。
+以下功能已合入 `main`。Windows x64 安装版及便携版见 [v2.9.1](https://github.com/Tonyfzd/raw-retouch-workflow/releases/tag/v2.9.1)。详见 [上手流程与验收标准](region-editing.md)。[离线标注原型](prototypes/region-notes.html) 可下载后打开，生成的 JSON 可导入工作台。
 
 | 阶段 | 摄影师可以完成的任务 | 验收重点 |
 | --- | --- | --- |
